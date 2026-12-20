@@ -572,9 +572,18 @@ def generate_pdf_report(
     if config.require_ema_trend:
         trend_parts.append("EMA9>=20")
     trend_label = "+".join(trend_parts) if trend_parts else "Disabled"
+    base_mode = str(getattr(config, "volume_baseline_mode", "median"))
+    rvol_label = (
+        f"{config.rvol_threshold:g}x {base_mode}({config.baseline_bars})"
+        + (
+            f" | Dry<={config.max_prior_vol_ratio:.2f}x ({config.dry_days}d)"
+            if getattr(config, "max_prior_vol_ratio", None)
+            else ""
+        )
+    )
     cfg_rows = [
         ["Rule / Parameter", "Setting", "Rule / Parameter", "Setting"],
-        ["Entry Rule", f"Completed {timeframe} breakout candle close", "Min RVOL Threshold", f"{config.rvol_threshold:g}x median baseline"],
+        ["Entry Rule", f"Completed {timeframe} breakout candle close", "Volume / Dryness", rvol_label],
         ["Stop Loss (SL)", f"Entry candle low - {config.sl_buffer_pct * 100:.2f}% buffer", "Min Turnover / Vol", turnover_label],
         ["TP1 Target", f"1:{config.tp1_rr:g} R:R (book {config.tp1_partial_pct * 100:.0f}% partial)", "Breakout Range", f"{config.breakout_lookback} bars (+{config.breakout_buffer_pct * 100:.2f}%)"],
         ["Trailing Target", trail_mode, "Candle Quality", candle_label],

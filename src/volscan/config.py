@@ -6,10 +6,14 @@ class StrategyConfig:
     """SIGACHI-style massive volume breakout and backtest parameters (all configurable)."""
 
     # Signal detection — tuned to isolate rare, explosive SIGACHI-like institutional breakouts
-    rvol_threshold: float = 12.0           # Massive volume surge (>= 12x median baseline)
+    rvol_threshold: float = 12.0           # Massive volume surge (>= 12x baseline)
     breakout_lookback: int = 12            # Prior 12 bars (1h on 5m) consolidation range
-    baseline_bars: int = 20                # Volume baseline lookback
+    baseline_bars: int = 20                # Volume baseline lookback (use 50 for SMA(50))
+    volume_baseline_mode: str = "median"   # 'median' (same-slot), 'sma' (prior N bars), or 'sma_inclusive' (Chartink)
     min_baseline_observations: int = 3
+    dry_days: int = 5                      # Recent completed days checked for dry volume
+    dry_baseline_days: int = 20            # Reference daily volume baseline window (days)
+    max_prior_vol_ratio: float | None = None  # e.g. 0.80 => last dry_days avg vol <= 80% of 20d avg (None = off)
     min_close: float = 10.0                # Ignore sub-₹10 penny stocks
     min_volume: float = 25_000.0           # Minimum candle share volume
     min_turnover: float = 2_500_000.0      # Minimum candle rupee turnover (₹25 Lakh)

@@ -28,6 +28,10 @@ def config_from_args(args) -> StrategyConfig:
         rvol_threshold=args.rvol,
         breakout_lookback=args.lookback,
         baseline_bars=args.baseline_bars,
+        volume_baseline_mode=args.baseline_mode,
+        dry_days=args.dry_days,
+        dry_baseline_days=args.dry_baseline_days,
+        max_prior_vol_ratio=args.max_prior_vol_ratio,
         min_close=args.min_price,
         min_volume=args.min_volume,
         min_turnover=args.min_turnover,
@@ -57,7 +61,21 @@ def config_from_args(args) -> StrategyConfig:
 def add_strategy_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--rvol", type=float, default=12.0, help="Minimum relative volume; default 12x (SIGACHI-style)")
     parser.add_argument("--lookback", type=int, default=12, help="Prior bars required for range breakout")
-    parser.add_argument("--baseline-bars", type=int, default=20, help="Lookback for volume baseline")
+    parser.add_argument("--baseline-bars", type=int, default=20, help="Lookback for volume baseline (e.g. 50 for SMA50)")
+    parser.add_argument(
+        "--baseline-mode",
+        choices=["median", "sma", "sma_inclusive"],
+        default="median",
+        help="Volume baseline mode: median (same-slot), sma (prior N bars), or sma_inclusive (Chartink)",
+    )
+    parser.add_argument("--dry-days", type=int, default=5, help="Recent completed trading days to measure dry volume (default 5)")
+    parser.add_argument("--dry-baseline-days", type=int, default=20, help="Reference daily volume window for dryness check (default 20)")
+    parser.add_argument(
+        "--max-prior-vol-ratio",
+        type=float,
+        default=None,
+        help="Require prior dry-days avg daily vol <= ratio * 20d avg (e.g. 0.80 = 20%% drier; default disabled)",
+    )
     parser.add_argument("--min-price", type=float, default=10.0, help="Ignore prices below this value (default ₹10)")
     parser.add_argument("--min-volume", type=float, default=25000.0, help="Min candle share volume (default 25,000)")
     parser.add_argument("--min-turnover", type=float, default=2500000.0, help="Min candle rupee turnover (default ₹25L)")

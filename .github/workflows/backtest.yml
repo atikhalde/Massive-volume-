@@ -52,9 +52,28 @@ on:
         default: true
         type: boolean
       rvol:
-        description: "Minimum RVOL threshold (default 12.0x for SIGACHI-style massive volume)"
+        description: "Minimum RVOL threshold (default 12.0x; use 5.0 with baseline_mode=sma_inclusive & baseline_bars=50)"
         required: false
         default: "12.0"
+        type: string
+      baseline_mode:
+        description: "Volume baseline mode: median (same-slot), sma (prior N bars), or sma_inclusive (Chartink)"
+        required: false
+        default: "median"
+        type: choice
+        options:
+          - median
+          - sma
+          - sma_inclusive
+      baseline_bars:
+        description: "Volume baseline lookback bars (default 20; use 50 for Chartink SMA(50))"
+        required: false
+        default: "20"
+        type: string
+      max_prior_vol_ratio:
+        description: "Optional dry-volume filter: max prior 5d/20d daily vol ratio (e.g. 0.80; leave empty to disable)"
+        required: false
+        default: ""
         type: string
       min_turnover:
         description: "Min 5m candle rupee turnover (default 2500000 = ₹25 Lakh; kills illiquid noise)"
@@ -132,6 +151,9 @@ jobs:
       INPUT_CSV_PATH: ${{ inputs.csv_path || '' }}
       INPUT_COMMIT_REPORT: ${{ github.event_name == 'pull_request' && 'false' || (inputs.commit_report != '' && inputs.commit_report || 'true') }}
       INPUT_RVOL: ${{ inputs.rvol || '12.0' }}
+      INPUT_BASELINE_MODE: ${{ inputs.baseline_mode || 'median' }}
+      INPUT_BASELINE_BARS: ${{ inputs.baseline_bars || '20' }}
+      INPUT_MAX_PRIOR_VOL_RATIO: ${{ inputs.max_prior_vol_ratio || '' }}
       INPUT_MIN_TURNOVER: ${{ inputs.min_turnover || '2500000' }}
       INPUT_MIN_BODY: ${{ inputs.min_body || '1.5' }}
       INPUT_MIN_ATR_MULT: ${{ inputs.min_atr_mult || '3.0' }}
@@ -180,10 +202,17 @@ jobs:
 
       - name: Run backtest engine & generate PDF report
         run: |
+          DRY_FLAG=()
+          if [ -n "$INPUT_MAX_PRIOR_VOL_RATIO" ]; then
+            DRY_FLAG=(--max-prior-vol-ratio "$INPUT_MAX_PRIOR_VOL_RATIO")
+          fi
           if [ "$INPUT_MODE" = "optimize" ]; then
             volscan optimize \
               --csv runs/engine/ohlcv.csv \
               --timeframe "$INPUT_INTERVAL" \
+              --baseline-mode "$INPUT_BASELINE_MODE" \
+              --baseline-bars "$INPUT_BASELINE_BARS" \
+              "${DRY_FLAG[@]}" \
               --min-turnover "$INPUT_MIN_TURNOVER" \
               --min-body "$INPUT_MIN_BODY" \
               --min-atr-mult "$INPUT_MIN_ATR_MULT" \
@@ -199,6 +228,9 @@ jobs:
               --csv runs/engine/ohlcv.csv \
               --timeframe "$INPUT_INTERVAL" \
               --rvol "$INPUT_RVOL" \
+              --baseline-mode "$INPUT_BASELINE_MODE" \
+              --baseline-bars "$INPUT_BASELINE_BARS" \
+              "${DRY_FLAG[@]}" \
               --min-turnover "$INPUT_MIN_TURNOVER" \
               --min-body "$INPUT_MIN_BODY" \
               --min-atr-mult "$INPUT_MIN_ATR_MULT" \

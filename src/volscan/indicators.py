@@ -48,17 +48,51 @@ def add_features(bars: pd.DataFrame, config) -> pd.DataFrame:
         lambda s: s.shift(1).rolling(config.breakout_lookback, min_periods=config.breakout_lookback).min()
     )
 
-    # Same-time-of-day baseline across sessions, with a rolling-bar fallback for new history.
-    same_slot = df.groupby(["symbol", "timeframe", "clock_slot"], sort=False)["volume"]
-    same_slot_base = same_slot.transform(
-        lambda s: s.shift(1).rolling(config.baseline_bars, min_periods=config.min_baseline_observations).median()
-    )
-    rolling_base = by_symbol["volume"].transform(
-        lambda s: s.shift(1).rolling(config.baseline_bars, min_periods=config.min_baseline_observations).median()
-    )
-    df["volume_baseline"] = same_slot_base.fillna(rolling_base)
+    # Volume baseline: same-clock-slot median (default), rolling prior SMA, or Chartink inclusive SMA.
+    base_mode = str(getattr(config, "volume_baseline_mode", "median")).lower().strip()
+    min_obs = int(config.min_baseline_observations)
+    if base_mode == "sma_inclusive":
+        df["volume_baseline"] = by_symbol["volume"].transform(
+            lambda s: s.rolling(config.baseline_bars, min_periods=min_obs).mean()
+        )
+    elif base_mode == "sma":
+        df["volume_baseline"] = by_symbol["volume"].transform(
+            lambda s: s.shift(1).rolling(config.baseline_bars, min_periods=min_obs).mean()
+        )
+    else:
+        same_slot = df.groupby(["symbol", "timeframe", "clock_slot"], sort=False)["volume"]
+        same_slot_base = same_slot.transform(
+            lambda s: s.shift(1).rolling(config.baseline_bars, min_periods=min_obs).median()
+        )
+        rolling_base = by_symbol["volume"].transform(
+            lambda s: s.shift(1).rolling(config.baseline_bars, min_periods=min_obs).median()
+        )
+        df["volume_baseline"] = same_slot_base.fillna(rolling_base)
     df["rvol"] = df["volume"] / df["volume_baseline"].replace(0, np.nan)
     df["turnover"] = df["close"] * df["volume"]
+
+    # No-lookahead prior-days volume dryness: avg daily volume of last N completed sessions / 20d avg
+    dry_days = max(1, int(getattr(config, "dry_days", 5)))
+    dry_base_days = max(dry_days + 1, int(getattr(config, "dry_baseline_days", 20)))
+    daily_vol = (
+        df.groupby(["symbol", "timeframe", "session"], sort=False)["volume"]
+        .sum()
+        .reset_index(name="session_volume")
+    )
+    by_sym_day = daily_vol.groupby(gkeys, sort=False)["session_volume"]
+    daily_vol["recent_daily_vol"] = by_sym_day.transform(
+        lambda s: s.shift(1).rolling(dry_days, min_periods=min(2, dry_days)).mean()
+    )
+    daily_vol["baseline_daily_vol"] = by_sym_day.transform(
+        lambda s: s.shift(1).rolling(dry_base_days, min_periods=min(5, dry_base_days)).mean()
+    )
+    daily_vol["prior_vol_dry_ratio"] = daily_vol["recent_daily_vol"] / daily_vol["baseline_daily_vol"].replace(0, np.nan)
+    df = df.merge(
+        daily_vol[["symbol", "timeframe", "session", "recent_daily_vol", "baseline_daily_vol", "prior_vol_dry_ratio"]],
+        on=["symbol", "timeframe", "session"],
+        how="left",
+    )
+    by_symbol = df.groupby(gkeys, sort=False, group_keys=False)
 
     # Candle expansion & quality metrics (prevents flat dojis and upper-wick fakeouts)
     candle_range = (df["high"] - df["low"]).replace(0, np.nan)
@@ -146,6 +180,9 @@ def qualify_signals(features: pd.DataFrame, config) -> pd.Series:
         valid &= features["above_vwap"]
     if getattr(config, "require_ema_trend", False):
         valid &= features["ema_trend_ok"]
+    max_dry = getattr(config, "max_prior_vol_ratio", None)
+    if max_dry is not None and max_dry > 0:
+        valid &= features["prior_vol_dry_ratio"].notna() & features["prior_vol_dry_ratio"].le(max_dry)
 
     # Apply intraday-only filters (Day High breakout & entry time window) only on intraday timeframes.
     is_intraday = ~features["timeframe"].astype(str).str.lower().isin(MULTIDAY_TIMEFRAMES)
