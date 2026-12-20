@@ -1,108 +1,108 @@
 {
-  "total_signals": 126,
-  "trades": 116,
-  "signal_conversion_rate": 0.9206349206349206,
-  "wins": 42,
-  "losses": 74,
+  "total_signals": 121,
+  "trades": 112,
+  "signal_conversion_rate": 0.9256198347107438,
+  "wins": 41,
+  "losses": 71,
   "breakeven": 0,
-  "win_rate": 0.3620689655172414,
-  "gross_win_rate": 0.3879310344827586,
-  "tp1_hits": 27,
-  "tp1_hit_rate": 0.23275862068965517,
-  "directional_accuracy": 0.49137931034482757,
-  "profit_factor": 1.0097449882230025,
-  "payoff_ratio": 1.779074503059576,
-  "expectancy_pct": 0.0001325724564637881,
-  "expectancy_r": 0.007239841910190838,
-  "avg_gross_return": 0.0021325724564637883,
-  "avg_net_return": 0.0001325724564637881,
-  "avg_win_return": 0.03793956874372877,
-  "avg_loss_return": -0.02132545246333525,
-  "total_gross_return": 0.24737840494979943,
-  "total_net_return": 0.015378404949799418,
-  "compounded_net_return": -0.04586098292637536,
-  "cost_drag_total": 0.232,
+  "win_rate": 0.36607142857142855,
+  "gross_win_rate": 0.39285714285714285,
+  "tp1_hits": 26,
+  "tp1_hit_rate": 0.23214285714285715,
+  "directional_accuracy": 0.49107142857142855,
+  "profit_factor": 1.01565258103018,
+  "payoff_ratio": 1.758813006174214,
+  "expectancy_pct": 0.00021258209539414878,
+  "expectancy_r": 0.013705716783784723,
+  "avg_gross_return": 0.0022125820953941494,
+  "avg_net_return": 0.00021258209539414878,
+  "avg_win_return": 0.037680795709644783,
+  "avg_loss_return": -0.021423991963539314,
+  "total_gross_return": 0.24780919468414472,
+  "total_net_return": 0.023809194684144663,
+  "compounded_net_return": -0.0360320088160803,
+  "cost_drag_total": 0.22400000000000006,
   "median_net_return": -0.008521188669929495,
   "best_net_return": 0.0858718089905152,
   "worst_net_return": -0.04259513555743759,
-  "avg_gross_r": 0.07899240951408448,
-  "avg_net_r": 0.007239841910190838,
-  "total_net_r": 0.8398216615821372,
-  "max_drawdown": 0.37704737498111485,
-  "sharpe_trade": 0.0039928419841381265,
-  "sortino_trade": 0.005446210111711361,
+  "avg_gross_r": 0.0849911285303285,
+  "avg_net_r": 0.013705716783784723,
+  "total_net_r": 1.535040279783889,
+  "max_drawdown": 0.39895282421351197,
+  "sharpe_trade": 0.006383823266102933,
+  "sortino_trade": 0.008686910569211342,
   "max_consecutive_wins": 5,
   "max_consecutive_losses": 8,
-  "avg_holding_bars": 27.42241379310345,
-  "avg_risk_pct": 0.029737488022916526,
-  "avg_mfe_pct": 0.03133386093531024,
-  "avg_mae_pct": -0.019855927421743184,
-  "avg_mfe_r": 1.0995996483954704,
-  "avg_mae_r": -0.6823018584555067,
-  "capture_efficiency": 0.004230964602079781,
-  "stop_exits": 38,
+  "avg_holding_bars": 27.857142857142858,
+  "avg_risk_pct": 0.029945488480734785,
+  "avg_mfe_pct": 0.03168083182911972,
+  "avg_mae_pct": -0.019764123635737846,
+  "avg_mfe_r": 1.108267942161659,
+  "avg_mae_r": -0.6723119700503329,
+  "capture_efficiency": 0.00671011722611248,
+  "stop_exits": 36,
   "tp1_exits": 0,
-  "ema9_trail_exits": 24,
-  "eod_exits": 54,
+  "ema9_trail_exits": 23,
+  "eod_exits": 53,
   "end_of_data_exits": 0,
   "be_stop_exits": 0,
   "stop_after_tp1_exits": 0,
-  "stop_rate": 0.3275862068965517,
-  "ema9_trail_rate": 0.20689655172413793,
-  "eod_rate": 0.46551724137931033,
+  "stop_rate": 0.32142857142857145,
+  "ema9_trail_rate": 0.20535714285714285,
+  "eod_rate": 0.4732142857142857,
   "stopped_then_tp1_count": 1,
-  "stopped_then_tp1_rate": 0.02631578947368421,
+  "stopped_then_tp1_rate": 0.027777777777777776,
   "start_date": "2026-11-03",
   "end_date": "2026-12-18",
   "by_year": [
     {
       "bucket": "2026",
-      "trades": 116,
+      "trades": 112,
       "share_pct": 1.0,
-      "win_rate": 0.3620689655172414,
-      "tp1_hit_rate": 0.23275862068965517,
-      "avg_net_return": 0.0001325724564637881,
-      "total_net_return": 0.015378404949799418,
-      "avg_net_r": 0.007239841910190838
+      "win_rate": 0.36607142857142855,
+      "tp1_hit_rate": 0.23214285714285715,
+      "avg_net_return": 0.00021258209539414878,
+      "total_net_return": 0.023809194684144663,
+      "avg_net_r": 0.013705716783784723
     }
   ],
   "by_exit_reason": [
     {
       "bucket": "eod",
-      "trades": 54,
-      "share_pct": 0.46551724137931033,
-      "win_rate": 0.3333333333333333,
-      "tp1_hit_rate": 0.05555555555555555,
-      "avg_net_return": -0.0004354724812988182,
-      "total_net_return": -0.023515513990136183,
-      "avg_net_r": -0.00924302497365792
+      "trades": 53,
+      "share_pct": 0.4732142857142857,
+      "win_rate": 0.33962264150943394,
+      "tp1_hit_rate": 0.05660377358490566,
+      "avg_net_return": -0.00031370939574549433,
+      "total_net_return": -0.0166265979745112,
+      "avg_net_r": -0.0036193649346484007
     },
     {
       "bucket": "stop",
-      "trades": 38,
-      "share_pct": 0.3275862068965517,
+      "trades": 36,
+      "share_pct": 0.32142857142857145,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
-      "avg_net_return": -0.030424805670819375,
-      "total_net_return": -1.1561426154911363,
-      "avg_net_r": -1.07389492280098
+      "avg_net_return": -0.030723652184201214,
+      "total_net_return": -1.1060514786312436,
+      "avg_net_r": -1.0730991300035415
     },
     {
       "bucket": "ema9_trail",
-      "trades": 24,
-      "share_pct": 0.20689655172413793,
+      "trades": 23,
+      "share_pct": 0.20535714285714285,
       "win_rate": 1.0,
       "tp1_hit_rate": 1.0,
-      "avg_net_return": 0.049793188934628,
-      "total_net_return": 1.195036534431072,
-      "avg_net_r": 1.7561230031915374
+      "avg_net_return": 0.04984727266477826,
+      "total_net_return": 1.1464872712899,
+      "avg_net_r": 1.7547145783238154
     }
   ],
   "by_session_window": [
     {
       "bucket": "09:15-10:15 (Open)",
       "trades": 12,
-      "share_pct": 0.10344827586206896,
+      "share_pct": 0.10714285714285714,
       "win_rate": 0.5,
       "tp1_hit_rate": 0.4166666666666667,
       "avg_net_return": 0.007827149526675967,
@@ -111,28 +111,28 @@
     },
     {
       "bucket": "10:15-13:00 (Mid)",
-      "trades": 68,
-      "share_pct": 0.5862068965517241,
-      "win_rate": 0.38235294117647056,
-      "tp1_hit_rate": 0.25,
-      "avg_net_return": 0.0020442438998201974,
-      "total_net_return": 0.13900858518777343,
-      "avg_net_r": 0.06824308961840074
+      "trades": 65,
+      "share_pct": 0.5803571428571429,
+      "win_rate": 0.38461538461538464,
+      "tp1_hit_rate": 0.24615384615384617,
+      "avg_net_return": 0.0020554163865759557,
+      "total_net_return": 0.1336020651274371,
+      "avg_net_r": 0.06488766095913075
     },
     {
       "bucket": "13:00-14:30 (Afternoon)",
-      "trades": 34,
-      "share_pct": 0.29310344827586204,
-      "win_rate": 0.29411764705882354,
-      "tp1_hit_rate": 0.14705882352941177,
-      "avg_net_return": -0.00583271926354068,
-      "total_net_return": -0.1983124549603831,
-      "avg_net_r": -0.18194107561449416
+      "trades": 33,
+      "share_pct": 0.29464285714285715,
+      "win_rate": 0.30303030303030304,
+      "tp1_hit_rate": 0.15151515151515152,
+      "avg_net_return": -0.005590155914112168,
+      "total_net_return": -0.18447514516570154,
+      "avg_net_r": -0.15357411578737257
     },
     {
       "bucket": "14:30-15:30 (Late)",
       "trades": 2,
-      "share_pct": 0.017241379310344827,
+      "share_pct": 0.017857142857142856,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.00962175979885123,
@@ -143,40 +143,40 @@
   "by_rvol_bucket": [
     {
       "bucket": "10x-25x",
-      "trades": 40,
-      "share_pct": 0.3448275862068966,
-      "win_rate": 0.45,
-      "tp1_hit_rate": 0.25,
-      "avg_net_return": 0.0026359544201777925,
-      "total_net_return": 0.1054381768071117,
-      "avg_net_r": 0.08009363570719288
+      "trades": 41,
+      "share_pct": 0.36607142857142855,
+      "win_rate": 0.43902439024390244,
+      "tp1_hit_rate": 0.24390243902439024,
+      "avg_net_return": 0.0023396274319732904,
+      "total_net_return": 0.09592472471090491,
+      "avg_net_r": 0.07109391954701927
     },
     {
       "bucket": "25x-50x",
-      "trades": 55,
-      "share_pct": 0.47413793103448276,
-      "win_rate": 0.34545454545454546,
-      "tp1_hit_rate": 0.23636363636363636,
-      "avg_net_return": 0.0007721440711101835,
-      "total_net_return": 0.04246792391106009,
-      "avg_net_r": 0.01352031342200054
+      "trades": 52,
+      "share_pct": 0.4642857142857143,
+      "win_rate": 0.36538461538461536,
+      "tp1_hit_rate": 0.25,
+      "avg_net_return": 0.0018293099824635154,
+      "total_net_return": 0.0951241190881028,
+      "avg_net_r": 0.0461191655482952
     },
     {
       "bucket": "50x+",
-      "trades": 21,
-      "share_pct": 0.1810344827586207,
-      "win_rate": 0.23809523809523808,
-      "tp1_hit_rate": 0.19047619047619047,
-      "avg_net_return": -0.006310842655636781,
-      "total_net_return": -0.1325276957683724,
-      "avg_net_r": -0.1479781430912195
+      "trades": 19,
+      "share_pct": 0.16964285714285715,
+      "win_rate": 0.21052631578947367,
+      "tp1_hit_rate": 0.15789473684210525,
+      "avg_net_return": -0.008802086795519106,
+      "total_net_return": -0.16723964911486303,
+      "avg_net_r": -0.19884247527132898
     }
   ],
   "by_symbol": [
     {
       "bucket": "DHANBANK",
       "trades": 2,
-      "share_pct": 0.017241379310344827,
+      "share_pct": 0.017857142857142856,
       "win_rate": 1.0,
       "tp1_hit_rate": 1.0,
       "avg_net_return": 0.05625991688115793,
@@ -186,7 +186,7 @@
     {
       "bucket": "BUILDPRO",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 1.0,
       "tp1_hit_rate": 1.0,
       "avg_net_return": 0.0858718089905152,
@@ -196,7 +196,7 @@
     {
       "bucket": "SUKHJITS",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 1.0,
       "tp1_hit_rate": 1.0,
       "avg_net_return": 0.07773541975428049,
@@ -206,7 +206,7 @@
     {
       "bucket": "BLSPOLY",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 1.0,
       "tp1_hit_rate": 1.0,
       "avg_net_return": 0.0707622328529513,
@@ -216,7 +216,7 @@
     {
       "bucket": "AGIIL",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 1.0,
       "tp1_hit_rate": 1.0,
       "avg_net_return": 0.06510809782276984,
@@ -226,7 +226,7 @@
     {
       "bucket": "SIGACHI",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 1.0,
       "tp1_hit_rate": 1.0,
       "avg_net_return": 0.06379562965582922,
@@ -236,7 +236,7 @@
     {
       "bucket": "CMLL",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 1.0,
       "tp1_hit_rate": 1.0,
       "avg_net_return": 0.061598022882802,
@@ -246,7 +246,7 @@
     {
       "bucket": "SPMLINFRA",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 1.0,
       "tp1_hit_rate": 1.0,
       "avg_net_return": 0.06111067612434379,
@@ -256,7 +256,7 @@
     {
       "bucket": "INDIAGLYCO",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 1.0,
       "tp1_hit_rate": 1.0,
       "avg_net_return": 0.06102297951969643,
@@ -266,7 +266,7 @@
     {
       "bucket": "AVANTEL",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 1.0,
       "tp1_hit_rate": 1.0,
       "avg_net_return": 0.06101663054436114,
@@ -276,7 +276,7 @@
     {
       "bucket": "ACI",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 1.0,
       "tp1_hit_rate": 1.0,
       "avg_net_return": 0.05925496226022849,
@@ -286,7 +286,7 @@
     {
       "bucket": "BALAJITELE",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 1.0,
       "tp1_hit_rate": 1.0,
       "avg_net_return": 0.05358125366738011,
@@ -296,7 +296,7 @@
     {
       "bucket": "QUADFUTURE",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 1.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": 0.05015645651358993,
@@ -304,19 +304,9 @@
       "avg_net_r": 1.1607788599086988
     },
     {
-      "bucket": "MICEL",
-      "trades": 1,
-      "share_pct": 0.008620689655172414,
-      "win_rate": 1.0,
-      "tp1_hit_rate": 1.0,
-      "avg_net_return": 0.04854926314117221,
-      "total_net_return": 0.04854926314117221,
-      "avg_net_r": 1.7885167751491466
-    },
-    {
       "bucket": "63MOONS",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 1.0,
       "tp1_hit_rate": 1.0,
       "avg_net_return": 0.04811840239808824,
@@ -326,7 +316,7 @@
     {
       "bucket": "COFFEEDAY",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 1.0,
       "tp1_hit_rate": 1.0,
       "avg_net_return": 0.0479185038352738,
@@ -336,7 +326,7 @@
     {
       "bucket": "BANCOINDIA",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 1.0,
       "tp1_hit_rate": 1.0,
       "avg_net_return": 0.04712688897052087,
@@ -346,7 +336,7 @@
     {
       "bucket": "EPACKPEB",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 1.0,
       "tp1_hit_rate": 1.0,
       "avg_net_return": 0.043383363681885403,
@@ -356,7 +346,7 @@
     {
       "bucket": "SUVEN",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 1.0,
       "tp1_hit_rate": 1.0,
       "avg_net_return": 0.0426281312542829,
@@ -366,7 +356,7 @@
     {
       "bucket": "JSWCEMENT",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 1.0,
       "tp1_hit_rate": 1.0,
       "avg_net_return": 0.04153595126865477,
@@ -376,7 +366,7 @@
     {
       "bucket": "SUBROS",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 1.0,
       "tp1_hit_rate": 1.0,
       "avg_net_return": 0.038202282760864674,
@@ -386,7 +376,7 @@
     {
       "bucket": "INDNIPPON",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 1.0,
       "tp1_hit_rate": 1.0,
       "avg_net_return": 0.03807370132875805,
@@ -396,7 +386,7 @@
     {
       "bucket": "JYOTISTRUC",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 1.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": 0.036277567416790085,
@@ -406,7 +396,7 @@
     {
       "bucket": "SWANCORP",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 1.0,
       "tp1_hit_rate": 1.0,
       "avg_net_return": 0.032085732341283923,
@@ -416,7 +406,7 @@
     {
       "bucket": "DREDGECORP",
       "trades": 2,
-      "share_pct": 0.017241379310344827,
+      "share_pct": 0.017857142857142856,
       "win_rate": 0.5,
       "tp1_hit_rate": 0.5,
       "avg_net_return": 0.015377829606827242,
@@ -426,7 +416,7 @@
     {
       "bucket": "BEML",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 1.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": 0.029480679781291687,
@@ -436,7 +426,7 @@
     {
       "bucket": "BAJAJHCARE",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 1.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": 0.02900148165942565,
@@ -446,7 +436,7 @@
     {
       "bucket": "KOPRAN",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 1.0,
       "tp1_hit_rate": 1.0,
       "avg_net_return": 0.027789447125671086,
@@ -456,7 +446,7 @@
     {
       "bucket": "NAVA",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 1.0,
       "tp1_hit_rate": 1.0,
       "avg_net_return": 0.026403780680380705,
@@ -466,7 +456,7 @@
     {
       "bucket": "GREAVESCOT",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 1.0,
       "tp1_hit_rate": 1.0,
       "avg_net_return": 0.02299787545998489,
@@ -476,7 +466,7 @@
     {
       "bucket": "PARAGMILK",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 1.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": 0.022307338328825227,
@@ -486,7 +476,7 @@
     {
       "bucket": "SURAKSHA",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 1.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": 0.015492254362437069,
@@ -496,7 +486,7 @@
     {
       "bucket": "HGINFRA",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 1.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": 0.011595629831110819,
@@ -506,7 +496,7 @@
     {
       "bucket": "MPIMANIPAL",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 1.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": 0.00988367309112234,
@@ -516,7 +506,7 @@
     {
       "bucket": "AVTNPL",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 1.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": 0.0050558443309849975,
@@ -526,7 +516,7 @@
     {
       "bucket": "KALAMANDIR",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 1.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": 0.0013564059405917544,
@@ -536,7 +526,7 @@
     {
       "bucket": "MEDPLUS",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 1.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": 0.00044616523591894334,
@@ -546,7 +536,7 @@
     {
       "bucket": "CEMPRO",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 1.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": 0.0003720060040751632,
@@ -556,7 +546,7 @@
     {
       "bucket": "IRB",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 1.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": 0.0002308425821478978,
@@ -566,7 +556,7 @@
     {
       "bucket": "SPORTKING",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 1.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": 0.00022907852548214062,
@@ -576,7 +566,7 @@
     {
       "bucket": "MUNJALAU",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.0017956453919127015,
@@ -586,7 +576,7 @@
     {
       "bucket": "RHETAN",
       "trades": 2,
-      "share_pct": 0.017241379310344827,
+      "share_pct": 0.017857142857142856,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.000901594391430271,
@@ -596,7 +586,7 @@
     {
       "bucket": "ONIXSOLAR",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.0030044794880281474,
@@ -606,7 +596,7 @@
     {
       "bucket": "GODREJAGRO",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.0033536172469860407,
@@ -616,7 +606,7 @@
     {
       "bucket": "RAMKY",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.0036535077242232632,
@@ -626,7 +616,7 @@
     {
       "bucket": "ABLBL",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.004034117145438794,
@@ -636,7 +626,7 @@
     {
       "bucket": "RBA",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.004801085639340733,
@@ -646,7 +636,7 @@
     {
       "bucket": "KANSAINER",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.006127343776507354,
@@ -656,7 +646,7 @@
     {
       "bucket": "NITCO",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.006260480433598497,
@@ -664,19 +654,9 @@
       "avg_net_r": -0.18071775259808445
     },
     {
-      "bucket": "PSB",
-      "trades": 1,
-      "share_pct": 0.008620689655172414,
-      "win_rate": 0.0,
-      "tp1_hit_rate": 0.0,
-      "avg_net_return": -0.006888916015625,
-      "total_net_return": -0.006888916015625,
-      "avg_net_r": -0.3072970070411625
-    },
-    {
       "bucket": "AEQUS",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.007676869221649836,
@@ -686,7 +666,7 @@
     {
       "bucket": "CAMPUS",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.008196140051259264,
@@ -696,7 +676,7 @@
     {
       "bucket": "VINCOFE",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.008453226901057898,
@@ -706,7 +686,7 @@
     {
       "bucket": "NAZARA",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.009009345794392522,
@@ -716,7 +696,7 @@
     {
       "bucket": "VARROC",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.010694099563871254,
@@ -726,7 +706,7 @@
     {
       "bucket": "LAXMIINDIA",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.012,
@@ -736,7 +716,7 @@
     {
       "bucket": "SKYWAYS",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.013084852745039805,
@@ -746,7 +726,7 @@
     {
       "bucket": "EPACK",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.01430753579761499,
@@ -756,7 +736,7 @@
     {
       "bucket": "OLECTRA",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.015422470236598854,
@@ -766,7 +746,7 @@
     {
       "bucket": "IKIO",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.01692389694879832,
@@ -776,7 +756,7 @@
     {
       "bucket": "PACEDIGITK",
       "trades": 2,
-      "share_pct": 0.017241379310344827,
+      "share_pct": 0.017857142857142856,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.008482864970217168,
@@ -786,7 +766,7 @@
     {
       "bucket": "GPTINFRA",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.019351722967213617,
@@ -796,7 +776,7 @@
     {
       "bucket": "DYCL",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.019366565419261565,
@@ -806,7 +786,7 @@
     {
       "bucket": "ANANTRAJ",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.019577901442405635,
@@ -816,7 +796,7 @@
     {
       "bucket": "AUGMONT",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.020354829639073736,
@@ -826,7 +806,7 @@
     {
       "bucket": "HINDOILEXP",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.020951787375257318,
@@ -836,7 +816,7 @@
     {
       "bucket": "MTNL",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.02123816869577789,
@@ -846,7 +826,7 @@
     {
       "bucket": "PASUPTAC",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.02153075241886357,
@@ -856,7 +836,7 @@
     {
       "bucket": "PROSTARM",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.021921702195070253,
@@ -866,7 +846,7 @@
     {
       "bucket": "PITTIENG",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.022893028322440084,
@@ -874,19 +854,9 @@
       "avg_net_r": -1.0957257114255623
     },
     {
-      "bucket": "ASHIANA",
-      "trades": 1,
-      "share_pct": 0.008620689655172414,
-      "win_rate": 0.0,
-      "tp1_hit_rate": 0.0,
-      "avg_net_return": -0.023212745762711887,
-      "total_net_return": -0.023212745762711887,
-      "avg_net_r": -1.0942829383038017
-    },
-    {
       "bucket": "CENTENKA",
       "trades": 2,
-      "share_pct": 0.017241379310344827,
+      "share_pct": 0.017857142857142856,
       "win_rate": 0.5,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.011737321052776927,
@@ -896,7 +866,7 @@
     {
       "bucket": "CSM",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.02417537187142694,
@@ -906,7 +876,7 @@
     {
       "bucket": "FISCHER",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.024245366003383423,
@@ -916,7 +886,7 @@
     {
       "bucket": "SSWL",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.024345379301093963,
@@ -926,7 +896,7 @@
     {
       "bucket": "MHRIL",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.025163937438286953,
@@ -936,7 +906,7 @@
     {
       "bucket": "WELSPUNLIV",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.025400205532241003,
@@ -944,19 +914,9 @@
       "avg_net_r": -1.0854693347562434
     },
     {
-      "bucket": "RGL",
-      "trades": 1,
-      "share_pct": 0.008620689655172414,
-      "win_rate": 0.0,
-      "tp1_hit_rate": 0.0,
-      "avg_net_return": -0.025788472734871462,
-      "total_net_return": -0.025788472734871462,
-      "avg_net_r": -1.0840743339133414
-    },
-    {
       "bucket": "LEAPIND",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.026312145312422243,
@@ -966,7 +926,7 @@
     {
       "bucket": "THYROCARE",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.026612591967978126,
@@ -976,7 +936,7 @@
     {
       "bucket": "KNACK",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.02710855222633831,
@@ -986,7 +946,7 @@
     {
       "bucket": "KIRLPNU",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.027351682106520225,
@@ -996,7 +956,7 @@
     {
       "bucket": "INDOBORAX",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.028243994211287954,
@@ -1006,7 +966,7 @@
     {
       "bucket": "RICOAUTO",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.028503038697245298,
@@ -1016,7 +976,7 @@
     {
       "bucket": "ROLEXRINGS",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.02861606171837873,
@@ -1026,7 +986,7 @@
     {
       "bucket": "SHANKESH",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.02877529753654228,
@@ -1036,7 +996,7 @@
     {
       "bucket": "SINGERIND",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.02907034091345983,
@@ -1046,7 +1006,7 @@
     {
       "bucket": "JGCHEM",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.02978465778918952,
@@ -1056,7 +1016,7 @@
     {
       "bucket": "TVSELECT",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.03096755865019861,
@@ -1066,7 +1026,7 @@
     {
       "bucket": "RPSGVENT",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.03244615376789514,
@@ -1076,7 +1036,7 @@
     {
       "bucket": "RATNAVEER",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.032690249022701505,
@@ -1086,7 +1046,7 @@
     {
       "bucket": "PARACABLES",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.033608993489762574,
@@ -1096,7 +1056,7 @@
     {
       "bucket": "UGROCAP",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.03434714282144449,
@@ -1106,7 +1066,7 @@
     {
       "bucket": "ADROITIND",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.03445685324753474,
@@ -1114,9 +1074,19 @@
       "avg_net_r": -1.0616202681371123
     },
     {
+      "bucket": "IPL",
+      "trades": 1,
+      "share_pct": 0.008928571428571428,
+      "win_rate": 0.0,
+      "tp1_hit_rate": 0.0,
+      "avg_net_return": -0.035163908702901765,
+      "total_net_return": -0.035163908702901765,
+      "avg_net_r": -1.0603065223076376
+    },
+    {
       "bucket": "RAJOOENG",
       "trades": 2,
-      "share_pct": 0.017241379310344827,
+      "share_pct": 0.017857142857142856,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.017980162202638116,
@@ -1126,7 +1096,7 @@
     {
       "bucket": "FRONTSP",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.03598061993559186,
@@ -1134,19 +1104,9 @@
       "avg_net_r": -1.058857078057754
     },
     {
-      "bucket": "BHAGERIA",
-      "trades": 1,
-      "share_pct": 0.008620689655172414,
-      "win_rate": 0.0,
-      "tp1_hit_rate": 0.0,
-      "avg_net_return": -0.036253827065210895,
-      "total_net_return": -0.036253827065210895,
-      "avg_net_r": -1.0583876364002331
-    },
-    {
       "bucket": "FAZE3Q",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.03759811172305277,
@@ -1156,7 +1116,7 @@
     {
       "bucket": "STCINDIA",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.03804169050643553,
@@ -1166,7 +1126,7 @@
     {
       "bucket": "PANORAMA",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.03879589971249828,
@@ -1176,7 +1136,7 @@
     {
       "bucket": "JISLJALEQS",
       "trades": 2,
-      "share_pct": 0.017241379310344827,
+      "share_pct": 0.017857142857142856,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.01985450071529864,
@@ -1186,7 +1146,7 @@
     {
       "bucket": "ORIRAIL",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.04027945644530228,
@@ -1196,7 +1156,7 @@
     {
       "bucket": "IZMO",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.04044735566381035,
@@ -1206,7 +1166,7 @@
     {
       "bucket": "WELSPLSOL",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.04092756573344232,
@@ -1216,7 +1176,7 @@
     {
       "bucket": "SIS",
       "trades": 2,
-      "share_pct": 0.017241379310344827,
+      "share_pct": 0.017857142857142856,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.02061189679298971,
@@ -1226,7 +1186,7 @@
     {
       "bucket": "KECL",
       "trades": 1,
-      "share_pct": 0.008620689655172414,
+      "share_pct": 0.008928571428571428,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.04259513555743759,
@@ -1236,7 +1196,7 @@
     {
       "bucket": "FEDDERSHOL",
       "trades": 2,
-      "share_pct": 0.017241379310344827,
+      "share_pct": 0.017857142857142856,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.03064816331911924,
