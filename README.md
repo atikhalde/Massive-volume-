@@ -42,12 +42,12 @@ Yahoo download (backtest research only)
 Yahoo Finance is a starting source for historical testing, not for live breakout alerts. Its NSE quotes are reported as delayed (often ~15 minutes), the public interface is unofficial, and intraday history is limited (roughly 30 days for 1m, 60 days for 5m). Save downloaded data locally if you want to build a longer history.
 
 ```bash
-# Last 5 years of NSE daily (1d) history
+# Last 5 years of ALL NSE EQ symbols (daily 1d history)
 volscan download-yahoo \
-  --tickers SIGACHI,RELIANCE,TCS,SBIN,INFY \
+  --all-nse \
   --years 5 \
   --interval 1d \
-  --out data/nse_5yr_1d.csv
+  --out data/nse_all_5yr_1d.csv
 
 # Recent 5-minute intraday history (Yahoo caps 5m at ~60 days)
 volscan download-yahoo \
@@ -143,11 +143,13 @@ Cloud template
 
 Dockerfile and compose.yml are deployment scaffolding. They need a selected provider adapter and cloud secrets before live mode can run. Keep the worker in the same region/network as the provider when possible, and add a restart policy, persistent alert log, health monitoring and clock sync for production.
 
-GitHub Actions workflows
+GitHub Actions workflow
 
-- **5-Year NSE Backtest Report** (`.github/workflows/backtest-5yr.yml`): runs automatically on push, weekly, or via manual **Run workflow**. Downloads the last **5 years** of NSE `1d` history from Yahoo Finance (or uses a custom `csv_path` if you supply a 5-year `5m` broker CSV), runs the backtester, publishes overall + **Year-by-Year** metrics in the Job Summary, and uploads `backtest_report_5yr.pdf`, `trades.csv`, `metrics.json`, and `nse_5yr.csv` as the `backtest-5yr-report` artifact.
-- **CI Tests & Sample Backtest** (`.github/workflows/ci.yml`): runs automatically on every push and PR, executes `pytest`, generates the SIGACHI 5m sample PDF report, prints summary metrics in the job summary, and uploads `backtest_report.pdf`, `trades.csv`, and `metrics.json` as workflow artifacts.
-- **Yahoo Backtest & Strategy Optimizer** (`.github/workflows/backtest-yahoo.yml`): manual **Run workflow** trigger in the GitHub **Actions** tab (defaults to 5 years on `1d`, or supports `5m`/`15m`/`1h`/`1m` within Yahoo's history limits). Runs either `backtest` or `optimize` with your chosen tickers/parameters and uploads the generated PDF report and CSV/JSON outputs as downloadable artifacts.
+The repository keeps **one single unified workflow** (`.github/workflows/backtest.yml` — **NSE Backtest Engine**):
+
+- Runs automatically on push, PR, weekly schedule, or via **Actions → NSE Backtest Engine → Run workflow**.
+- Executes `pytest`, downloads the **full active NSE EQ universe by default** (`symbols: ALL` via official NSE `EQUITY_L.csv`, falling back to `config/symbols.txt`) over the last **5 years** (`interval: 1d` for Yahoo 5-year history, or `5m`/`15m`/`1h`/`1m`, or a custom `csv_path` for a 5-year `5m` broker CSV).
+- Supports both `backtest` and `optimize` modes, prints Overall + **Year-by-Year** + **Top 10 Symbols** tables in the Job Summary, and uploads `backtest_report.pdf`, `trades.csv`, and `metrics.json` as the `nse-backtest-report` artifact.
 
 Tests
 

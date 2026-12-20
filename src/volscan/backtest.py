@@ -217,12 +217,14 @@ def compute_metrics(
     else:
         payoff_ratio = 0.0
 
-    # Compounded equity curve and max drawdown (100% allocated sequentially per trade).
-    equity = (1.0 + net).cumprod()
-    peak = equity.cummax()
-    drawdown = (equity - peak) / peak
-    max_dd = float(abs(drawdown.min())) if len(drawdown) else 0.0
-    compounded = float(equity.iloc[-1] - 1.0) if len(equity) else 0.0
+    # Overflow-safe drawdown via log-equity, plus compounded return when finite.
+    clipped_net = np.clip(net.to_numpy(dtype=float), -0.9999, None)
+    log_eq = np.cumsum(np.log1p(clipped_net))
+    log_peak = np.maximum.accumulate(np.concatenate(([0.0], log_eq)))[1:]
+    drawdown = 1.0 - np.exp(log_eq - log_peak)
+    max_dd = float(np.max(drawdown)) if len(drawdown) else 0.0
+    final_log = float(log_eq[-1]) if len(log_eq) else 0.0
+    compounded: float | None = float(math.expm1(final_log)) if final_log < 12.0 else None
 
     std_net = float(net.std(ddof=1)) if n >= 2 else 0.0
     sharpe_trade = float(net.mean() / std_net) if std_net > 0 else 0.0
@@ -368,6 +370,8 @@ def run_backtest(
     for (symbol, timeframe), group in features.groupby(["symbol", "timeframe"], sort=False):
         g = group.sort_values("timestamp").reset_index(drop=True)
         n = len(g)
+        if n < 2:
+            continue
         is_multiday = str(timeframe).lower() in MULTIDAY_TIMEFRAMES
 
         # Precompute last bar index of each trading session for intraday EOD exits.
@@ -381,21 +385,35 @@ def run_backtest(
                     end_idx = int(sgrp.index[-1])
                 session_end_map[sess] = end_idx
 
+        is_sig = g["is_signal"].to_numpy(dtype=bool)
+        if not is_sig.any():
+            continue
+
+        highs = g["high"].to_numpy(dtype=float)
+        lows = g["low"].to_numpy(dtype=float)
+        closes = g["close"].to_numpy(dtype=float)
+        emas = g["trail_ema"].to_numpy(dtype=float)
+        atrs = g["atr"].to_numpy(dtype=float)
+        rvols = g["rvol"].to_numpy(dtype=float)
+        blines = g["breakout_line"].to_numpy(dtype=float)
+        vwaps = g["vwap"].to_numpy(dtype=float)
+        timestamps = g["timestamp"].to_numpy()
+        sessions = g["session"].to_numpy()
+
         next_available_idx = 0
-        for i in range(n):
-            if not bool(g.at[i, "is_signal"]):
-                continue
+        for i in np.flatnonzero(is_sig):
+            i = int(i)
             if i < next_available_idx:
                 continue
 
-            sess = g.at[i, "session"]
+            sess = sessions[i]
             horizon_end_idx = (n - 1) if is_multiday else session_end_map[sess]
             # Need at least one subsequent bar after entry close.
             if i >= horizon_end_idx:
                 continue
 
-            entry_price = float(g.at[i, "close"])
-            entry_low = float(g.at[i, "low"])
+            entry_price = float(closes[i])
+            entry_low = float(lows[i])
             stop_price = entry_low * (1.0 - config.sl_buffer_pct)
             risk = entry_price - stop_price
             if entry_price <= 0 or risk <= 0:
@@ -416,10 +434,10 @@ def run_backtest(
             min_low = entry_price
 
             for j in range(i + 1, horizon_end_idx + 1):
-                hi = float(g.at[j, "high"])
-                lo = float(g.at[j, "low"])
-                cl = float(g.at[j, "close"])
-                ema_val = g.at[j, "trail_ema"]
+                hi = float(highs[j])
+                lo = float(lows[j])
+                cl = float(closes[j])
+                ema_val = float(emas[j])
 
                 max_high = max(max_high, hi)
                 min_low = min(min_low, lo)
@@ -439,7 +457,7 @@ def run_backtest(
                 # 2) TP1 (1:2 R:R) check.
                 if not tp1_hit and hi >= tp1_price:
                     tp1_hit = True
-                    tp1_time = g.at[j, "timestamp"]
+                    tp1_time = pd.Timestamp(timestamps[j])
                     tp1_bars = int(j - i)
                     if config.tp1_partial_pct >= 1.0:
                         exit_idx = j
@@ -453,7 +471,7 @@ def run_backtest(
 
                 # 3) EMA9 trailing target exit: any candle close below EMA9.
                 can_trail = tp1_hit or (not config.trail_after_tp1_only)
-                if can_trail and pd.notna(ema_val) and cl < float(ema_val):
+                if can_trail and not math.isnan(ema_val) and cl < ema_val:
                     exit_idx = j
                     runner_exit_price = cl
                     exit_reason = "ema9_trail"
@@ -462,7 +480,7 @@ def run_backtest(
             # 4) EOD exit (intraday) or end-of-data exit (multi-day) if neither SL nor trail hit.
             if exit_idx is None:
                 exit_idx = horizon_end_idx
-                runner_exit_price = float(g.at[exit_idx, "close"])
+                runner_exit_price = float(closes[exit_idx])
                 exit_reason = "end_of_data" if is_multiday else "eod"
 
             # Blend partial TP1 booking + runner exit.
@@ -475,7 +493,7 @@ def run_backtest(
             stopped_then_tp1 = False
             if exit_reason == "stop" and exit_idx < horizon_end_idx:
                 lookahead_end = min(exit_idx + 10, horizon_end_idx) if is_multiday else horizon_end_idx
-                later_high = float(g.loc[exit_idx + 1 : lookahead_end, "high"].max())
+                later_high = float(np.max(highs[exit_idx + 1 : lookahead_end + 1]))
                 stopped_then_tp1 = later_high >= tp1_price
 
             gross_ret = (exit_price - entry_price) / entry_price
@@ -488,15 +506,16 @@ def run_backtest(
             mfe_r = (max_high - entry_price) / risk
             mae_r = (min_low - entry_price) / risk
 
-            atr_val = g.at[i, "atr"]
+            entry_ts = pd.Timestamp(timestamps[i])
+            exit_ts = pd.Timestamp(timestamps[exit_idx])
             trades.append(
                 {
                     "symbol": symbol,
                     "timeframe": timeframe,
                     "session": str(sess),
-                    "signal_time": g.at[i, "timestamp"],
-                    "entry_time": g.at[i, "timestamp"],
-                    "exit_time": g.at[exit_idx, "timestamp"],
+                    "signal_time": entry_ts,
+                    "entry_time": entry_ts,
+                    "exit_time": exit_ts,
                     "entry_price": entry_price,
                     "entry_candle_low": entry_low,
                     "stop_price": stop_price,
@@ -509,12 +528,12 @@ def run_backtest(
                     "tp1_partial_pct": float(config.tp1_partial_pct),
                     "runner_exit_price": float(runner_exit_price),
                     "exit_price": float(exit_price),
-                    "entry_ema9": float(g.at[i, "trail_ema"]) if pd.notna(g.at[i, "trail_ema"]) else np.nan,
-                    "exit_ema9": float(g.at[exit_idx, "trail_ema"]) if pd.notna(g.at[exit_idx, "trail_ema"]) else np.nan,
-                    "atr": float(atr_val) if pd.notna(atr_val) else np.nan,
-                    "rvol": float(g.at[i, "rvol"]),
-                    "breakout_line": float(g.at[i, "breakout_line"]),
-                    "vwap": float(g.at[i, "vwap"]),
+                    "entry_ema9": float(emas[i]) if not math.isnan(emas[i]) else np.nan,
+                    "exit_ema9": float(emas[exit_idx]) if not math.isnan(emas[exit_idx]) else np.nan,
+                    "atr": float(atrs[i]) if not math.isnan(atrs[i]) else np.nan,
+                    "rvol": float(rvols[i]),
+                    "breakout_line": float(blines[i]),
+                    "vwap": float(vwaps[i]),
                     "exit_reason": exit_reason,
                     "gross_return": gross_ret,
                     "net_return": net_ret,

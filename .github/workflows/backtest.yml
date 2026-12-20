@@ -1,0 +1,254 @@
+name: NSE Backtest Engine
+
+on:
+  push:
+    branches:
+      - main
+      - "arena/**"
+  pull_request:
+    branches:
+      - main
+  schedule:
+    - cron: "0 14 * * 0"
+  workflow_dispatch:
+    inputs:
+      symbols:
+        description: "NSE symbols: 'ALL' for full NSE universe (default) or comma-separated list (e.g. SIGACHI,RELIANCE)"
+        required: true
+        default: "ALL"
+        type: string
+      years:
+        description: "Lookback years from today (default 5; Yahoo caps 5m/15m at ~58d, 1h at ~720d, 1m at ~7d)"
+        required: true
+        default: "5"
+        type: string
+      interval:
+        description: "Candle interval (1d for full 5-year Yahoo history; 5m for intraday or custom broker 5m CSV)"
+        required: true
+        default: "1d"
+        type: choice
+        options:
+          - "1d"
+          - "5m"
+          - "15m"
+          - "1h"
+          - "1m"
+      mode:
+        description: "Execution mode: single backtest or grid optimization"
+        required: true
+        default: "backtest"
+        type: choice
+        options:
+          - "backtest"
+          - "optimize"
+      csv_path:
+        description: "Optional repo CSV path (e.g. 5-year 5m broker CSV; skips Yahoo download when set)"
+        required: false
+        default: ""
+        type: string
+      rvol:
+        description: "Minimum RVOL threshold (default 3.0)"
+        required: false
+        default: "3.0"
+        type: string
+      sl_buffer:
+        description: "SL buffer % below entry candle low (default 0.02)"
+        required: false
+        default: "0.02"
+        type: string
+      tp1_rr:
+        description: "TP1 risk-to-reward multiple (default 2.0 for 1:2)"
+        required: false
+        default: "2.0"
+        type: string
+      tp1_partial:
+        description: "Fraction booked at TP1 (0.0=trail 100%, 0.5=50%, 1.0=100%)"
+        required: false
+        default: "0.5"
+        type: string
+      trail_ema:
+        description: "Trailing EMA period (default 9)"
+        required: false
+        default: "9"
+        type: string
+      rvol_grid:
+        description: "Optimize mode: RVOL grid (comma-separated)"
+        required: false
+        default: "2,3,4,5"
+        type: string
+      sl_buffer_grid:
+        description: "Optimize mode: SL buffer % grid"
+        required: false
+        default: "0.02,0.05,0.10"
+        type: string
+      tp1_rr_grid:
+        description: "Optimize mode: TP1 R:R grid"
+        required: false
+        default: "1.5,2.0,3.0"
+        type: string
+      tp1_partial_grid:
+        description: "Optimize mode: TP1 partial fraction grid"
+        required: false
+        default: "0.0,0.5,1.0"
+        type: string
+      trail_ema_grid:
+        description: "Optimize mode: trailing EMA grid"
+        required: false
+        default: "9,15,20"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  backtest-engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      INPUT_SYMBOLS: ${{ inputs.symbols || 'ALL' }}
+      INPUT_YEARS: ${{ inputs.years || '5' }}
+      INPUT_INTERVAL: ${{ inputs.interval || '1d' }}
+      INPUT_MODE: ${{ inputs.mode || 'backtest' }}
+      INPUT_CSV_PATH: ${{ inputs.csv_path || '' }}
+      INPUT_RVOL: ${{ inputs.rvol || '3.0' }}
+      INPUT_SL_BUFFER: ${{ inputs.sl_buffer || '0.02' }}
+      INPUT_TP1_RR: ${{ inputs.tp1_rr || '2.0' }}
+      INPUT_TP1_PARTIAL: ${{ inputs.tp1_partial || '0.5' }}
+      INPUT_TRAIL_EMA: ${{ inputs.trail_ema || '9' }}
+      INPUT_RVOL_GRID: ${{ inputs.rvol_grid || '2,3,4,5' }}
+      INPUT_SL_BUFFER_GRID: ${{ inputs.sl_buffer_grid || '0.02,0.05,0.10' }}
+      INPUT_TP1_RR_GRID: ${{ inputs.tp1_rr_grid || '1.5,2.0,3.0' }}
+      INPUT_TP1_PARTIAL_GRID: ${{ inputs.tp1_partial_grid || '0.0,0.5,1.0' }}
+      INPUT_TRAIL_EMA_GRID: ${{ inputs.trail_ema_grid || '9,15,20' }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install package with dev & Yahoo Finance support
+        run: pip install -e ".[yahoo,dev]"
+
+      - name: Run unit tests
+        run: pytest -v
+
+      - name: Prepare NSE OHLCV dataset (ALL symbols default)
+        run: |
+          mkdir -p runs/engine
+          if [ -n "$INPUT_CSV_PATH" ]; then
+            echo "Using custom CSV: $INPUT_CSV_PATH"
+            cp "$INPUT_CSV_PATH" runs/engine/ohlcv.csv
+          else
+            volscan download-yahoo \
+              --tickers "$INPUT_SYMBOLS" \
+              --symbols-file config/symbols.txt \
+              --years "$INPUT_YEARS" \
+              --interval "$INPUT_INTERVAL" \
+              --batch-size 80 \
+              --out runs/engine/ohlcv.csv
+          fi
+
+      - name: Run backtest engine & generate PDF report
+        run: |
+          if [ "$INPUT_MODE" = "optimize" ]; then
+            volscan optimize \
+              --csv runs/engine/ohlcv.csv \
+              --timeframe "$INPUT_INTERVAL" \
+              --rvol-grid "$INPUT_RVOL_GRID" \
+              --sl-buffer-grid "$INPUT_SL_BUFFER_GRID" \
+              --tp1-rr-grid "$INPUT_TP1_RR_GRID" \
+              --tp1-partial-grid "$INPUT_TP1_PARTIAL_GRID" \
+              --trail-ema-grid "$INPUT_TRAIL_EMA_GRID" \
+              --out runs/engine \
+              --pdf-out runs/engine/backtest_report.pdf
+          else
+            volscan backtest \
+              --csv runs/engine/ohlcv.csv \
+              --timeframe "$INPUT_INTERVAL" \
+              --rvol "$INPUT_RVOL" \
+              --sl-buffer "$INPUT_SL_BUFFER" \
+              --tp1-rr "$INPUT_TP1_RR" \
+              --tp1-partial "$INPUT_TP1_PARTIAL" \
+              --trail-ema "$INPUT_TRAIL_EMA" \
+              --out runs/engine \
+              --pdf-out runs/engine/backtest_report.pdf
+          fi
+
+      - name: Publish backtest report summary
+        run: |
+          python - << 'PY'
+          import json, os
+          from pathlib import Path
+
+          m = json.loads(Path("runs/engine/metrics.json").read_text())
+          pf = "Inf" if m["profit_factor"] is None else f"{m['profit_factor']:.2f}"
+          span = f"{m.get('start_date') or 'N/A'} to {m.get('end_date') or 'N/A'}"
+          sym_count = len(m.get("by_symbol", []))
+          lines = [
+              f"## NSE Backtest Engine Report (`{os.environ['INPUT_MODE']}` | `{os.environ['INPUT_INTERVAL']}` | `{os.environ['INPUT_YEARS']}y`)",
+              f"Universe: `{os.environ['INPUT_SYMBOLS']}` ({sym_count} symbols with executed trades) | Span: `{span}`",
+              "",
+              "### Overall Performance & Accuracy",
+              "| Metric | Value |",
+              "| --- | --- |",
+              f"| Signals / Executed Trades | `{m['total_signals']}` / `{m['trades']}` |",
+              f"| Net Win Rate | `{m['win_rate'] * 100:.2f}%` ({m['wins']}W / {m['losses']}L) |",
+              f"| TP1 (1:{os.environ['INPUT_TP1_RR']}) Accuracy | `{m['tp1_hit_rate'] * 100:.2f}%` ({m['tp1_hits']} trades) |",
+              f"| Directional Accuracy (>=0.5R) | `{m['directional_accuracy'] * 100:.2f}%` |",
+              f"| Profit Factor | `{pf}` |",
+              f"| Total Net Return (Fixed Notional) | `{m['total_net_return'] * 100:+.2f}%` |",
+              f"| Expectancy / Trade | `{m['expectancy_r']:+.2f}R` (`{m['avg_net_return'] * 100:+.2f}%`) |",
+              f"| Max Drawdown | `{m['max_drawdown'] * 100:.2f}%` |",
+              f"| Avg MFE / MAE | `{m['avg_mfe_r']:+.2f}R` / `{m['avg_mae_r']:+.2f}R` (Capture `{m['capture_efficiency'] * 100:.1f}%`) |",
+              f"| SL / EMA Trail / EOD Exits | `{m['stop_exits']}` / `{m['ema9_trail_exits']}` / `{m['eod_exits'] + m.get('end_of_data_exits', 0)}` |",
+              f"| SL Shakeouts (Hit TP1 Later) | `{m['stopped_then_tp1_count']}` (`{m['stopped_then_tp1_rate'] * 100:.1f}%` of SL exits) |",
+              "",
+          ]
+          if m.get("by_year"):
+              lines.extend([
+                  "### Year-by-Year Breakdown",
+                  "| Year | Trades | Win Rate | TP1 Accuracy | Avg Net % | Total Net % | Avg Net R |",
+                  "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+              ])
+              for y in m["by_year"]:
+                  lines.append(
+                      f"| {y['bucket']} | {y['trades']} | {y['win_rate'] * 100:.1f}% | "
+                      f"{y['tp1_hit_rate'] * 100:.1f}% | {y['avg_net_return'] * 100:+.2f}% | "
+                      f"{y['total_net_return'] * 100:+.2f}% | {y['avg_net_r']:+.2f}R |"
+                  )
+              lines.append("")
+          if m.get("by_symbol"):
+              lines.extend([
+                  "### Top 10 Symbols by Total Net Return",
+                  "| Symbol | Trades | Win Rate | TP1 Accuracy | Avg Net % | Total Net % | Avg Net R |",
+                  "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+              ])
+              for s in m["by_symbol"][:10]:
+                  lines.append(
+                      f"| {s['bucket']} | {s['trades']} | {s['win_rate'] * 100:.1f}% | "
+                      f"{s['tp1_hit_rate'] * 100:.1f}% | {s['avg_net_return'] * 100:+.2f}% | "
+                      f"{s['total_net_return'] * 100:+.2f}% | {s['avg_net_r']:+.2f}R |"
+                  )
+              lines.append("")
+          lines.append(
+              "Download **`backtest_report.pdf`**, `trades.csv`, and `metrics.json` from **Artifacts** below."
+          )
+          Path(os.environ["GITHUB_STEP_SUMMARY"]).write_text("\n".join(lines) + "\n")
+          PY
+
+      - name: Upload PDF report & backtest outputs
+        uses: actions/upload-artifact@v4
+        with:
+          name: nse-backtest-report
+          path: |
+            runs/engine/backtest_report.pdf
+            runs/engine/trades.csv
+            runs/engine/metrics.json
+            runs/engine/optimization_results.csv
+          if-no-files-found: ignore
+          retention-days: 30

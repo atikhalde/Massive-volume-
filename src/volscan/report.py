@@ -169,8 +169,15 @@ def _make_equity_and_returns_chart(trades_df: pd.DataFrame) -> io.BytesIO:
 
     df = trades_df.sort_values("entry_time").reset_index(drop=True)
     x = np.arange(1, len(df) + 1)
-    cum_net = ((1.0 + df["net_return"]).cumprod() - 1.0) * 100.0
-    cum_gross = ((1.0 + df["gross_return"]).cumprod() - 1.0) * 100.0
+    use_additive = len(df) > 40
+    if use_additive:
+        cum_net = df["net_return"].cumsum() * 100.0
+        cum_gross = df["gross_return"].cumsum() * 100.0
+        eq_title = "Cumulative Return Curve — Fixed Notional (Net vs Gross)"
+    else:
+        cum_net = ((1.0 + df["net_return"]).cumprod() - 1.0) * 100.0
+        cum_gross = ((1.0 + df["gross_return"]).cumprod() - 1.0) * 100.0
+        eq_title = "Compounded Equity Curve (Net vs Gross)"
     net_pct = df["net_return"] * 100.0
 
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(9.2, 3.1), dpi=180)
@@ -186,7 +193,7 @@ def _make_equity_and_returns_chart(trades_df: pd.DataFrame) -> io.BytesIO:
     ax1.fill_between(x_eq, 0, y_net, where=(y_net >= 0), color="#1B7F4C", alpha=0.12)
     ax1.fill_between(x_eq, 0, y_net, where=(y_net < 0), color="#C0392B", alpha=0.12)
     ax1.axhline(0, color="#627D98", linewidth=0.8)
-    ax1.set_title("Compounded Equity Curve (Net vs Gross)", fontsize=9.5, fontweight="bold", color="#0F2537", pad=8)
+    ax1.set_title(eq_title, fontsize=9.2, fontweight="bold", color="#0F2537", pad=8)
     ax1.set_xlabel("Trade #", fontsize=8, color="#334E68")
     ax1.set_ylabel("Cumulative Return (%)", fontsize=8, color="#334E68")
     if len(df) <= 12:
@@ -496,11 +503,16 @@ def generate_pdf_report(
     pf_val = _fmt_num(metrics["profit_factor"], 2) if metrics["profit_factor"] is not None else "Inf (0 loss)"
 
     card_w = CONTENT_WIDTH / 4.0
+    comp_sub = (
+        f"Compounded {_fmt_pct(metrics['compounded_net_return'], True)}"
+        if metrics["compounded_net_return"] is not None
+        else f"Total Net R: {_fmt_num(metrics['total_net_r'], 1, 'R', True)}"
+    )
     kpi_rows = [
         [
             kpi_cell("Net Win Rate", _fmt_pct(metrics["win_rate"]), f"{metrics['wins']}W / {metrics['losses']}L (Gross {_fmt_pct(metrics['gross_win_rate'])})", wr_col),
             kpi_cell(f"TP1 (1:{config.tp1_rr:g}) Accuracy", _fmt_pct(metrics["tp1_hit_rate"]), f"{metrics['tp1_hits']}/{metrics['trades']} reached TP1 | Dir {_fmt_pct(metrics['directional_accuracy'])}", tp1_col),
-            kpi_cell("Total Net Return", _fmt_pct(metrics["total_net_return"], True), f"Compounded {_fmt_pct(metrics['compounded_net_return'], True)}", net_col),
+            kpi_cell("Total Net Return", _fmt_pct(metrics["total_net_return"], True), comp_sub, net_col),
             kpi_cell("Expectancy / Trade", _fmt_num(metrics["expectancy_r"], 2, "R", True), f"Avg Net {_fmt_pct(metrics['avg_net_return'], True)}", net_col),
         ],
         [
