@@ -38,6 +38,10 @@ class StrategyConfig:
     max_coil_spread_pct: float | None = 0.008  # Anti-late-chase guard: prior-bar (EMA9, EMA15, VWAP) spread <= 0.8%
     max_prior_range_pct: float | None = None   # Optional max prior consolidation range (high-low)/close
     min_local_rvol: float | None = None        # Optional min volume vs prior 12-bar quiet coil average
+    max_low_above_cluster_pct: float | None = None  # Optional max (low - max(EMA9,EMA15,VWAP))/close (<=0 means literal cross through cluster)
+    max_body_pct: float | None = None          # Optional upper cap on body_pct to block climax exhaustion bars
+    max_rvol: float | None = None              # Optional upper cap on RVOL to block climax exhaustion spikes
+    max_session_high_ext_pct: float | None = None  # Optional upper cap on (close - prior_session_high)/prior_session_high
     entry_start_time: str | None = "10:00" # Entry allowed only after 10:00 IST
     entry_end_time: str | None = "14:30"   # Skip late-session exhaustion (14:35-15:30)
     skip_lunch_window: bool = True         # Skip 12:30-13:30 IST lunchtime chop (boosts WR + PF in Nov & Dec)

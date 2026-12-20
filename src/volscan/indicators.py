@@ -175,6 +175,27 @@ def add_features(bars: pd.DataFrame, config) -> pd.DataFrame:
         run = (run + 1) if not_above[idx] else 0
     df["bars_below_all3"] = bars_below
 
+    # Count consecutive bars ABOVE all 3 (1 = strict first cross candle, 2 = 2nd bar, 3 = 3rd bar, etc.).
+    bars_above = np.zeros(len(df), dtype=np.int32)
+    above_arr = df["above_all3"].to_numpy(dtype=bool)
+    sess_ids = df["session"].to_numpy()
+    run_up = 0
+    for idx in range(len(df)):
+        if idx > 0 and (
+            sym_ids[idx] != sym_ids[idx - 1]
+            or tf_ids[idx] != tf_ids[idx - 1]
+            or sess_ids[idx] != sess_ids[idx - 1]
+        ):
+            run_up = 0
+        run_up = (run_up + 1) if above_arr[idx] else 0
+        bars_above[idx] = run_up
+    df["bars_above_all3"] = bars_above
+
+    # Distance from candle low to top of the (EMA9, EMA15, VWAP) cluster: <= 0.0 means the candle literally crossed through!
+    cluster_top = np.maximum(np.maximum(df["ema9"], df["ema15"]), df["vwap"])
+    df["low_above_cluster_pct"] = (df["low"] - cluster_top) / df["close"].replace(0, np.nan)
+    df["prior_day_high_ext_pct"] = (df["close"] - df["prior_session_high"]) / df["prior_session_high"].replace(0, np.nan)
+
     # Track whether this is the VERY FIRST triple-cross of the session (starting from 09:45+ so open noise is ignored).
     after_open_fc = (df["first_cross_all3"] & (df["clock_slot"] >= "09:45")).astype(int)
     fc_cum = after_open_fc.groupby([df["symbol"], df["timeframe"], df["session"]], sort=False).cumsum()
@@ -213,17 +234,38 @@ def qualify_signals(features: pd.DataFrame, config) -> pd.Series:
         brk_line = features["prior_range_high"] * (1.0 + config.breakout_buffer_pct)
         valid &= brk_line.notna() & features["close"].gt(brk_line)
     if getattr(config, "require_first_cross_all3", False):
-        max_fc_bars = int(getattr(config, "first_cross_max_bars", 1))
+        max_fc_bars = max(1, int(getattr(config, "first_cross_max_bars", 1)))
         min_below = max(1, int(getattr(config, "first_cross_min_below_bars", 1)))
-        if max_fc_bars >= 2 and "first2_cross_all3" in features.columns:
-            valid &= features["first2_cross_all3"]
+        if "bars_above_all3" in features.columns:
+            valid &= (features["bars_above_all3"] >= 1) & (features["bars_above_all3"] <= max_fc_bars)
             if min_below > 1 and "bars_below_all3" in features.columns:
-                prev_bb = features.groupby(["symbol", "timeframe"], sort=False)["bars_below_all3"].shift(1).fillna(0)
-                valid &= (features["bars_below_all3"] >= min_below) | (prev_bb >= min_below)
+                if max_fc_bars == 1:
+                    valid &= features["bars_below_all3"] >= min_below
+                else:
+                    bb_grp = features.groupby(["symbol", "timeframe"], sort=False)["bars_below_all3"]
+                    bb_ok = features["bars_below_all3"] >= min_below
+                    for lag in range(1, max_fc_bars):
+                        bb_ok |= bb_grp.shift(lag).fillna(0) >= min_below
+                    valid &= bb_ok
+        elif max_fc_bars >= 2 and "first2_cross_all3" in features.columns:
+            valid &= features["first2_cross_all3"]
         else:
             valid &= features["first_cross_all3"]
-            if min_below > 1 and "bars_below_all3" in features.columns:
-                valid &= features["bars_below_all3"] >= min_below
+    max_low_clust = getattr(config, "max_low_above_cluster_pct", None)
+    if max_low_clust is not None and "low_above_cluster_pct" in features.columns:
+        valid &= features["low_above_cluster_pct"].notna() & features["low_above_cluster_pct"].le(max_low_clust)
+    max_body = getattr(config, "max_body_pct", None)
+    if max_body is not None and max_body > 0:
+        valid &= features["body_pct"].le(max_body)
+    max_rvol_val = getattr(config, "max_rvol", None)
+    if max_rvol_val is not None and max_rvol_val > 0:
+        valid &= features["rvol"].le(max_rvol_val)
+    max_sh_ext = getattr(config, "max_session_high_ext_pct", None)
+    if max_sh_ext is not None and "prior_day_high_ext_pct" in features.columns:
+        is_intraday_sh = ~features["timeframe"].astype(str).str.lower().isin(MULTIDAY_TIMEFRAMES)
+        valid &= (~is_intraday_sh) | (
+            features["prior_day_high_ext_pct"].notna() & features["prior_day_high_ext_pct"].le(max_sh_ext)
+        )
     if getattr(config, "only_first_cross_of_day", False) and "is_first_cross_of_day" in features.columns:
         valid &= features["is_first_cross_of_day"]
     if getattr(config, "require_flat_base_open", False) and "prior_day_chg_pct" in features.columns:
