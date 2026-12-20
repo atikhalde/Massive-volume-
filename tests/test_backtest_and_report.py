@@ -173,3 +173,78 @@ def test_optimization_and_pdf_report_generation(tmp_path):
     )
     assert empty_pdf.exists()
     assert empty_pdf.read_bytes().startswith(b"%PDF-")
+
+
+def test_multiday_5yr_backtest_and_by_year_pdf(tmp_path):
+    """Verify daily (1d) multi-year backtesting generates trades across years & PDF."""
+    rows = []
+    start = datetime(2022, 1, 3, 9, 15)
+    # Build 5 years (~1250 trading days) with periodic massive-volume breakout waves
+    day_idx = 0
+    for yr in range(5):
+        base_price = 100.0 + yr * 10.0
+        for cycle in range(6):
+            # 15 quiet bars
+            for _ in range(15):
+                ts = start + timedelta(days=day_idx)
+                day_idx += 1
+                rows.append({
+                    "timestamp": ts,
+                    "symbol": "TEST5Y",
+                    "timeframe": "1d",
+                    "open": base_price,
+                    "high": base_price + 0.5,
+                    "low": base_price - 0.5,
+                    "close": base_price,
+                    "volume": 10000,
+                })
+            # Breakout candle: close=base+3, low=base, vol=100000 (10x RVOL)
+            ts = start + timedelta(days=day_idx)
+            day_idx += 1
+            rows.append({
+                "timestamp": ts,
+                "symbol": "TEST5Y",
+                "timeframe": "1d",
+                "open": base_price + 0.2,
+                "high": base_price + 3.2,
+                "low": base_price,
+                "close": base_price + 3.0,
+                "volume": 100000,
+            })
+            # Follow-through hitting TP1 (1:2 = base + 9.04) then EMA9 pullback
+            for step_o, step_h, step_l, step_c in [
+                (base_price + 3.0, base_price + 10.0, base_price + 2.8, base_price + 9.5),
+                (base_price + 9.5, base_price + 11.0, base_price + 9.0, base_price + 10.5),
+                (base_price + 10.5, base_price + 10.6, base_price + 2.0, base_price + 2.2),
+            ]:
+                ts = start + timedelta(days=day_idx)
+                day_idx += 1
+                rows.append({
+                    "timestamp": ts,
+                    "symbol": "TEST5Y",
+                    "timeframe": "1d",
+                    "open": step_o,
+                    "high": step_h,
+                    "low": step_l,
+                    "close": step_c,
+                    "volume": 25000,
+                })
+    df = pd.DataFrame(rows)
+    cfg = StrategyConfig(rvol_threshold=3.0, breakout_lookback=10, baseline_bars=15)
+    trades, metrics = run_backtest(df, cfg)
+    assert len(trades) >= 26
+    assert len(metrics["by_year"]) >= 2
+    assert metrics["tp1_hit_rate"] > 0.5
+    assert metrics["ema9_trail_exits"] >= 1
+
+    pdf_path = generate_pdf_report(
+        trades_df=trades,
+        metrics=metrics,
+        config=cfg,
+        out_path=tmp_path / "report_5y.pdf",
+        dataset_label="synthetic_5y_1d.csv",
+        timeframe="1d",
+    )
+    assert pdf_path.exists()
+    assert pdf_path.read_bytes().startswith(b"%PDF-")
+

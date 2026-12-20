@@ -68,7 +68,17 @@ def add_features(bars: pd.DataFrame, config) -> pd.DataFrame:
     session_keys = ["symbol", "timeframe", "session"]
     df["cum_pv"] = df.groupby(session_keys, sort=False)["price_volume"].cumsum()
     df["cum_volume"] = df.groupby(session_keys, sort=False)["volume"].cumsum()
-    df["vwap"] = df["cum_pv"] / df["cum_volume"].replace(0, np.nan)
+    session_vwap = df["cum_pv"] / df["cum_volume"].replace(0, np.nan)
+
+    # For daily/weekly/monthly bars, each session has 1 bar; use rolling 20-bar VWAP instead.
+    is_multiday = df["timeframe"].astype(str).str.lower().isin({"1d", "1wk", "1mo", "d", "daily"})
+    if is_multiday.any():
+        roll_pv = by_symbol["price_volume"].transform(lambda s: s.rolling(20, min_periods=1).sum())
+        roll_vol = by_symbol["volume"].transform(lambda s: s.rolling(20, min_periods=1).sum())
+        rolling_vwap = roll_pv / roll_vol.replace(0, np.nan)
+        df["vwap"] = np.where(is_multiday, rolling_vwap, session_vwap)
+    else:
+        df["vwap"] = session_vwap
 
     prev_close = by_symbol["close"].shift(1)
     tr = pd.concat(

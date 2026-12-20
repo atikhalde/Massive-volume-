@@ -150,6 +150,17 @@ def _build_insights(metrics: dict, config: StrategyConfig) -> list[str]:
             f"(avg {_fmt_pct(best_r['avg_net_return'], True)}, TP1 {best_r['tp1_hit_rate'] * 100:.0f}%, n={best_r['trades']})."
         )
 
+    years = metrics.get("by_year", [])
+    if len(years) >= 2:
+        pos_years = sum(1 for y in years if y["total_net_return"] > 0)
+        best_y = max(years, key=lambda r: r["total_net_return"])
+        worst_y = min(years, key=lambda r: r["total_net_return"])
+        insights.append(
+            f"Multi-year consistency: {pos_years}/{len(years)} calendar years were net profitable "
+            f"(best: {best_y['bucket']} {_fmt_pct(best_y['total_net_return'], True)}, n={best_y['trades']}; "
+            f"weakest: {worst_y['bucket']} {_fmt_pct(worst_y['total_net_return'], True)}, n={worst_y['trades']})."
+        )
+
     return insights
 
 
@@ -170,7 +181,8 @@ def _make_equity_and_returns_chart(trades_df: pd.DataFrame) -> io.BytesIO:
     y_net = np.concatenate(([0.0], cum_net.to_numpy()))
     y_gross = np.concatenate(([0.0], cum_gross.to_numpy()))
     ax1.plot(x_eq, y_gross, linestyle="--", color="#7B8FA1", linewidth=1.3, label="Gross Cumulative %")
-    ax1.plot(x_eq, y_net, color="#1D6FA5", marker="o", markersize=4, linewidth=2.0, label="Net Cumulative %")
+    marker_style = "o" if len(df) <= 35 else None
+    ax1.plot(x_eq, y_net, color="#1D6FA5", marker=marker_style, markersize=3.5, linewidth=1.9, label="Net Cumulative %")
     ax1.fill_between(x_eq, 0, y_net, where=(y_net >= 0), color="#1B7F4C", alpha=0.12)
     ax1.fill_between(x_eq, 0, y_net, where=(y_net < 0), color="#C0392B", alpha=0.12)
     ax1.axhline(0, color="#627D98", linewidth=0.8)
@@ -183,27 +195,40 @@ def _make_equity_and_returns_chart(trades_df: pd.DataFrame) -> io.BytesIO:
     ax1.legend(fontsize=7.5, frameon=True, loc="best")
     ax1.tick_params(labelsize=7.5)
 
-    # Panel 2: Per-Trade Net Return (%)
-    bar_colors = ["#1B7F4C" if v > 0 else "#C0392B" for v in net_pct]
-    bar_w = 0.45 if len(df) <= 3 else 0.6
-    ax2.bar(x, net_pct, color=bar_colors, width=bar_w, edgecolor="#0F2537", linewidth=0.4)
-    ax2.axhline(0, color="#627D98", linewidth=0.8)
-    ax2.set_title("Per-Trade Net Return (%)", fontsize=9.5, fontweight="bold", color="#0F2537", pad=8)
-    ax2.set_xlabel("Trade #", fontsize=8, color="#334E68")
-    ax2.set_ylabel("Net Return (%)", fontsize=8, color="#334E68")
-    if len(df) <= 12:
-        ax2.set_xticks(x)
-    y_min = min(0.0, float(net_pct.min()))
-    y_max = max(0.0, float(net_pct.max()))
-    span = max(abs(y_max - y_min), 1.0)
-    ax2.set_ylim(y_min - (0.24 * span if y_min < 0 else 0.05 * span), y_max + 0.28 * span)
-    ax2.grid(True, axis="y", linestyle=":", alpha=0.5)
-    ax2.tick_params(labelsize=7.5)
-    if len(df) <= 15:
-        for xi, val, r_val in zip(x, net_pct, df["net_r"]):
-            va = "bottom" if val >= 0 else "top"
-            offset = 0.04 * span if val >= 0 else -0.04 * span
-            ax2.text(xi, val + offset, f"{val:+.1f}%\n({r_val:+.1f}R)", ha="center", va=va, fontsize=6.5, color="#0F2537")
+    # Panel 2: Per-Trade Net Return (%) — bar chart for <=25 trades, histogram for larger multi-year runs
+    if len(df) <= 25:
+        bar_colors = ["#1B7F4C" if v > 0 else "#C0392B" for v in net_pct]
+        bar_w = 0.45 if len(df) <= 3 else 0.6
+        ax2.bar(x, net_pct, color=bar_colors, width=bar_w, edgecolor="#0F2537", linewidth=0.4)
+        ax2.axhline(0, color="#627D98", linewidth=0.8)
+        ax2.set_title("Per-Trade Net Return (%)", fontsize=9.5, fontweight="bold", color="#0F2537", pad=8)
+        ax2.set_xlabel("Trade #", fontsize=8, color="#334E68")
+        ax2.set_ylabel("Net Return (%)", fontsize=8, color="#334E68")
+        if len(df) <= 12:
+            ax2.set_xticks(x)
+        y_min = min(0.0, float(net_pct.min()))
+        y_max = max(0.0, float(net_pct.max()))
+        span = max(abs(y_max - y_min), 1.0)
+        ax2.set_ylim(y_min - (0.24 * span if y_min < 0 else 0.05 * span), y_max + 0.28 * span)
+        ax2.grid(True, axis="y", linestyle=":", alpha=0.5)
+        ax2.tick_params(labelsize=7.5)
+        if len(df) <= 15:
+            for xi, val, r_val in zip(x, net_pct, df["net_r"]):
+                va = "bottom" if val >= 0 else "top"
+                offset = 0.04 * span if val >= 0 else -0.04 * span
+                ax2.text(xi, val + offset, f"{val:+.1f}%\n({r_val:+.1f}R)", ha="center", va=va, fontsize=6.5, color="#0F2537")
+    else:
+        bins = min(24, max(10, int(np.sqrt(len(df)))))
+        ax2.hist(net_pct, bins=bins, color="#1D6FA5", alpha=0.82, edgecolor="#0F2537", linewidth=0.4)
+        ax2.axvline(0, color="#C0392B", linewidth=1.1, linestyle="--", label="Breakeven (0%)")
+        mean_val = float(net_pct.mean())
+        ax2.axvline(mean_val, color="#1B7F4C", linewidth=1.4, label=f"Mean ({mean_val:+.2f}%)")
+        ax2.set_title(f"Trade Net Return Distribution (n={len(df)})", fontsize=9.5, fontweight="bold", color="#0F2537", pad=8)
+        ax2.set_xlabel("Net Return (%)", fontsize=8, color="#334E68")
+        ax2.set_ylabel("Trade Count", fontsize=8, color="#334E68")
+        ax2.grid(True, axis="y", linestyle=":", alpha=0.5)
+        ax2.legend(fontsize=7.2, frameon=True, loc="best")
+        ax2.tick_params(labelsize=7.5)
 
     plt.tight_layout(pad=1.2)
     buf = io.BytesIO()
@@ -239,15 +264,21 @@ def _make_accuracy_and_excursion_chart(trades_df: pd.DataFrame, metrics: dict) -
     for b, v in zip(bars, values):
         ax1.text(b.get_x() + b.get_width() / 2, v + 2.0, f"{v:.1f}%", ha="center", va="bottom", fontsize=7.0, fontweight="bold", color="#0F2537")
 
-    # Panel 2: MFE vs Realized Net R vs MAE per trade (up to first 25 trades)
-    df = trades_df.sort_values("entry_time").reset_index(drop=True).head(25)
+    # Panel 2: MFE vs Realized Net R vs MAE per trade (most recent 25 trades if large dataset)
+    sorted_all = trades_df.sort_values("entry_time").reset_index(drop=True)
+    df = sorted_all.tail(25).reset_index(drop=True)
     x = np.arange(1, len(df) + 1)
     width = 0.26
     ax2.bar(x - width, df["mfe_r"], width=width, color="#2ECC71", alpha=0.85, label="MFE (Max Gain R)")
     ax2.bar(x, df["net_r"], width=width, color="#1D6FA5", alpha=0.95, label="Realized Net R")
     ax2.bar(x + width, df["mae_r"], width=width, color="#E74C3C", alpha=0.85, label="MAE (Max Dip R)")
     ax2.axhline(0, color="#627D98", linewidth=0.8)
-    ax2.set_title("Trade Excursion: MFE vs Realized vs MAE (R)", fontsize=9.5, fontweight="bold", color="#0F2537", pad=8)
+    exc_title = (
+        f"Trade Excursion (Last 25 of {len(sorted_all)} Trades)"
+        if len(sorted_all) > 25
+        else "Trade Excursion: MFE vs Realized vs MAE (R)"
+    )
+    ax2.set_title(exc_title, fontsize=9.5, fontweight="bold", color="#0F2537", pad=8)
     ax2.set_xlabel("Trade #", fontsize=8, color="#334E68")
     ax2.set_ylabel("R-Multiple", fontsize=8, color="#334E68")
     if len(df) <= 12:
@@ -499,18 +530,20 @@ def generate_pdf_report(
 
     # --- Strategy Rules & Configuration Table ---
     story.append(Paragraph("1. Strategy & Execution Configuration", section_style))
+    is_multiday_tf = str(timeframe).lower() in {"1d", "1wk", "1mo", "d", "daily"}
     trail_mode = (
-        f"After TP1 hit, exit on 5m close < EMA{config.trail_ema_period}"
+        f"After TP1 hit, exit on {timeframe} close < EMA{config.trail_ema_period}"
         if config.trail_after_tp1_only
-        else f"Any 5m close < EMA{config.trail_ema_period} (before or after TP1)"
+        else f"Any {timeframe} close < EMA{config.trail_ema_period} (before or after TP1)"
     )
+    eod_label = "End of dataset (multi-day swing)" if is_multiday_tf else (config.eod_time or "Session last bar close")
     cfg_rows = [
         ["Rule / Parameter", "Setting", "Rule / Parameter", "Setting"],
-        ["Entry Rule", "Completed 5m breakout candle close", "Min RVOL Threshold", f"{config.rvol_threshold:g}x median baseline"],
+        ["Entry Rule", f"Completed {timeframe} breakout candle close", "Min RVOL Threshold", f"{config.rvol_threshold:g}x median baseline"],
         ["Stop Loss (SL)", f"Entry candle low - {config.sl_buffer_pct * 100:.2f}% buffer", "Breakout Lookback", f"{config.breakout_lookback} bars (+{config.breakout_buffer_pct * 100:.2f}%)"],
-        ["TP1 Target", f"1:{config.tp1_rr:g} R:R (book {config.tp1_partial_pct * 100:.0f}% partial)", "Session VWAP Filter", "Required (close > VWAP)" if config.require_above_vwap else "Disabled"],
+        ["TP1 Target", f"1:{config.tp1_rr:g} R:R (book {config.tp1_partial_pct * 100:.0f}% partial)", "VWAP Filter", ("Required (close > 20d VWAP)" if is_multiday_tf else "Required (close > session VWAP)") if config.require_above_vwap else "Disabled"],
         ["Trailing Target", trail_mode, "SL to Breakeven @ TP1", "Yes" if config.move_sl_to_breakeven_after_tp1 else "No (keep initial SL)"],
-        ["EOD Exit", config.eod_time or "Session last bar close", "Round-Trip Cost", f"{config.round_trip_cost_bps:g} bps ({config.round_trip_cost_bps / 100:.2f}%)"],
+        ["EOD / Final Exit", eod_label, "Round-Trip Cost", f"{config.round_trip_cost_bps:g} bps ({config.round_trip_cost_bps / 100:.2f}%)"],
     ]
     story.append(_styled_table(cfg_rows, [98, 170, 108, 147], font_size=7.6))
     story.append(Spacer(1, 6))
@@ -551,7 +584,13 @@ def generate_pdf_report(
 
         # --- Page 3: Granular Breakdowns ---
         story.append(PageBreak())
-        story.append(Paragraph("5. Granular Breakdowns (Exit Reason, Time Window, RVOL & Symbol)", section_style))
+        story.append(Paragraph("5. Granular Breakdowns (Year, Exit Reason, Time Window, RVOL & Symbol)", section_style))
+
+        if metrics.get("by_year"):
+            story.append(Paragraph("<b>By Calendar Year (Multi-Year Performance)</b>", body_style))
+            story.append(Spacer(1, 3))
+            story.append(_breakdown_table(metrics["by_year"], "Year"))
+            story.append(Spacer(1, 8))
 
         if metrics["by_exit_reason"]:
             story.append(Paragraph("<b>By Exit Reason</b>", body_style))
@@ -559,7 +598,7 @@ def generate_pdf_report(
             story.append(_breakdown_table(metrics["by_exit_reason"], "Exit Reason"))
             story.append(Spacer(1, 8))
 
-        if metrics["by_session_window"]:
+        if metrics["by_session_window"] and not is_multiday_tf:
             story.append(Paragraph("<b>By Session Time Window (IST)</b>", body_style))
             story.append(Spacer(1, 3))
             story.append(_breakdown_table(metrics["by_session_window"], "Time Window"))
@@ -622,9 +661,10 @@ def generate_pdf_report(
             ]
         ]
         t_rows = [t_hdr]
+        date_fmt = "%Y-%m-%d" if is_multiday_tf else "%m-%d %H:%M"
         for _, tr in trades_df.sort_values("entry_time").head(100).iterrows():
-            et = pd.to_datetime(tr["entry_time"]).strftime("%m-%d %H:%M")
-            xt = pd.to_datetime(tr["exit_time"]).strftime("%m-%d %H:%M")
+            et = pd.to_datetime(tr["entry_time"]).strftime(date_fmt)
+            xt = pd.to_datetime(tr["exit_time"]).strftime(date_fmt)
             t_rows.append([
                 Paragraph(str(tr["symbol"]), cell_txt_style),
                 Paragraph(et, cell_txt_style),

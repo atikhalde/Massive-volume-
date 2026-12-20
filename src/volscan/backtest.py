@@ -47,6 +47,9 @@ TRADE_COLUMNS = [
 ]
 
 
+MULTIDAY_TIMEFRAMES = {"1d", "1wk", "1mo", "d", "daily"}
+
+
 def _empty_trades() -> pd.DataFrame:
     return pd.DataFrame(columns=TRADE_COLUMNS)
 
@@ -163,6 +166,7 @@ def compute_metrics(
             "tp1_exits": 0,
             "ema9_trail_exits": 0,
             "eod_exits": 0,
+            "end_of_data_exits": 0,
             "be_stop_exits": 0,
             "stop_after_tp1_exits": 0,
             "stop_rate": 0.0,
@@ -170,6 +174,9 @@ def compute_metrics(
             "eod_rate": 0.0,
             "stopped_then_tp1_count": 0,
             "stopped_then_tp1_rate": 0.0,
+            "start_date": None,
+            "end_date": None,
+            "by_year": [],
             "by_exit_reason": [],
             "by_session_window": [],
             "by_rvol_bucket": [],
@@ -228,6 +235,7 @@ def compute_metrics(
     tp1_exits = int((df["exit_reason"] == "tp1").sum())
     ema9_trail_exits = int((df["exit_reason"] == "ema9_trail").sum())
     eod_exits = int((df["exit_reason"] == "eod").sum())
+    end_of_data_exits = int((df["exit_reason"] == "end_of_data").sum())
     be_stop_exits = int((df["exit_reason"] == "be_stop").sum())
     stop_after_tp1_exits = int((df["exit_reason"] == "stop_after_tp1").sum())
 
@@ -239,8 +247,13 @@ def compute_metrics(
     capture_eff = float(avg_net / avg_mfe) if avg_mfe > 0 else 0.0
 
     enriched = df.copy()
-    enriched["session_window"] = pd.to_datetime(enriched["entry_time"]).map(_session_window)
+    entry_ts = pd.to_datetime(enriched["entry_time"])
+    exit_ts = pd.to_datetime(enriched["exit_time"])
+    enriched["year"] = entry_ts.dt.year.astype(str)
+    enriched["session_window"] = entry_ts.map(_session_window)
     enriched["rvol_bucket"] = enriched["rvol"].map(_rvol_bucket)
+
+    by_year = sorted(_group_breakdown(enriched, "year"), key=lambda r: r["bucket"])
 
     return {
         "total_signals": int(total_signals),
@@ -288,13 +301,17 @@ def compute_metrics(
         "tp1_exits": tp1_exits,
         "ema9_trail_exits": ema9_trail_exits,
         "eod_exits": eod_exits,
+        "end_of_data_exits": end_of_data_exits,
         "be_stop_exits": be_stop_exits,
         "stop_after_tp1_exits": stop_after_tp1_exits,
         "stop_rate": float(stop_exits / n),
         "ema9_trail_rate": float(ema9_trail_exits / n),
-        "eod_rate": float(eod_exits / n),
+        "eod_rate": float((eod_exits + end_of_data_exits) / n),
         "stopped_then_tp1_count": stopped_then_tp1_count,
         "stopped_then_tp1_rate": stopped_then_tp1_rate,
+        "start_date": entry_ts.min().strftime("%Y-%m-%d"),
+        "end_date": exit_ts.max().strftime("%Y-%m-%d"),
+        "by_year": by_year,
         "by_exit_reason": _group_breakdown(enriched, "exit_reason"),
         "by_session_window": _group_breakdown(enriched, "session_window"),
         "by_rvol_bucket": _group_breakdown(enriched, "rvol_bucket"),
@@ -351,16 +368,18 @@ def run_backtest(
     for (symbol, timeframe), group in features.groupby(["symbol", "timeframe"], sort=False):
         g = group.sort_values("timestamp").reset_index(drop=True)
         n = len(g)
+        is_multiday = str(timeframe).lower() in MULTIDAY_TIMEFRAMES
 
-        # Precompute last bar index of each trading session (respecting optional eod_time).
+        # Precompute last bar index of each trading session for intraday EOD exits.
         session_end_map: dict = {}
-        for sess, sgrp in g.groupby("session", sort=False):
-            if config.eod_time:
-                eligible = sgrp[sgrp["clock_slot"] <= config.eod_time]
-                end_idx = int(eligible.index[-1]) if len(eligible) else int(sgrp.index[-1])
-            else:
-                end_idx = int(sgrp.index[-1])
-            session_end_map[sess] = end_idx
+        if not is_multiday:
+            for sess, sgrp in g.groupby("session", sort=False):
+                if config.eod_time:
+                    eligible = sgrp[sgrp["clock_slot"] <= config.eod_time]
+                    end_idx = int(eligible.index[-1]) if len(eligible) else int(sgrp.index[-1])
+                else:
+                    end_idx = int(sgrp.index[-1])
+                session_end_map[sess] = end_idx
 
         next_available_idx = 0
         for i in range(n):
@@ -370,9 +389,9 @@ def run_backtest(
                 continue
 
             sess = g.at[i, "session"]
-            session_end_idx = session_end_map[sess]
-            # Need at least one subsequent bar in the same session after entry close.
-            if i >= session_end_idx:
+            horizon_end_idx = (n - 1) if is_multiday else session_end_map[sess]
+            # Need at least one subsequent bar after entry close.
+            if i >= horizon_end_idx:
                 continue
 
             entry_price = float(g.at[i, "close"])
@@ -396,7 +415,7 @@ def run_backtest(
             max_high = entry_price
             min_low = entry_price
 
-            for j in range(i + 1, session_end_idx + 1):
+            for j in range(i + 1, horizon_end_idx + 1):
                 hi = float(g.at[j, "high"])
                 lo = float(g.at[j, "low"])
                 cl = float(g.at[j, "close"])
@@ -432,7 +451,7 @@ def run_backtest(
                     if config.move_sl_to_breakeven_after_tp1:
                         active_stop = max(active_stop, entry_price)
 
-                # 3) EMA9 trailing target exit: any 5m candle close below EMA9.
+                # 3) EMA9 trailing target exit: any candle close below EMA9.
                 can_trail = tp1_hit or (not config.trail_after_tp1_only)
                 if can_trail and pd.notna(ema_val) and cl < float(ema_val):
                     exit_idx = j
@@ -440,11 +459,11 @@ def run_backtest(
                     exit_reason = "ema9_trail"
                     break
 
-            # 4) EOD exit if neither SL nor EMA9 trail triggered before session end.
+            # 4) EOD exit (intraday) or end-of-data exit (multi-day) if neither SL nor trail hit.
             if exit_idx is None:
-                exit_idx = session_end_idx
+                exit_idx = horizon_end_idx
                 runner_exit_price = float(g.at[exit_idx, "close"])
-                exit_reason = "eod"
+                exit_reason = "end_of_data" if is_multiday else "eod"
 
             # Blend partial TP1 booking + runner exit.
             if realized_frac > 0.0 and exit_reason != "tp1":
@@ -452,10 +471,11 @@ def run_backtest(
             else:
                 exit_price = float(runner_exit_price)
 
-            # Diagnostic: if stopped out before TP1, would TP1 have been reached later in the session?
+            # Diagnostic: if stopped out before TP1, would TP1 have been reached shortly after?
             stopped_then_tp1 = False
-            if exit_reason == "stop" and exit_idx < session_end_idx:
-                later_high = float(g.loc[exit_idx + 1 : session_end_idx, "high"].max())
+            if exit_reason == "stop" and exit_idx < horizon_end_idx:
+                lookahead_end = min(exit_idx + 10, horizon_end_idx) if is_multiday else horizon_end_idx
+                later_high = float(g.loc[exit_idx + 1 : lookahead_end, "high"].max())
                 stopped_then_tp1 = later_high >= tp1_price
 
             gross_ret = (exit_price - entry_price) / entry_price

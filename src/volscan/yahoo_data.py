@@ -83,26 +83,28 @@ def download_yahoo_history(
         ) from exc
 
     frames: list[pd.DataFrame] = []
+    errors: list[str] = []
     for symbol in tickers:
         yahoo_ticker = to_yahoo_ticker(symbol)
         ticker_obj = yf.Ticker(yahoo_ticker)
         try:
             hist = ticker_obj.history(start=start, end=end, interval=interval, auto_adjust=False)
         except Exception as exc:
-            raise RuntimeError(
-                f"Yahoo download failed for {yahoo_ticker} ({start} to {end}, {interval}): {exc}. "
-                "Check network access to Yahoo Finance, symbol spelling, and date range. "
-                "Note: some sandboxes block Yahoo; run the download on your own machine."
-            ) from exc
+            msg = f"{yahoo_ticker}: {exc}"
+            errors.append(msg)
+            print(f"Warning: Yahoo download failed for {msg}")
+            continue
         normalized = normalize_history(hist, yahoo_ticker, interval)
         if len(normalized) == 0:
             print(f"Warning: no Yahoo rows returned for {yahoo_ticker} ({start} to {end}, {interval})")
             continue
         frames.append(normalized)
     if not frames:
+        detail = f" Last error: {errors[-1]}" if errors else ""
         raise RuntimeError(
-            f"No Yahoo history returned for {tickers} ({start} to {end}, {interval}). "
-            "Check symbol spelling, date range, and network access."
+            f"No Yahoo history returned for {tickers} ({start} to {end}, {interval}).{detail} "
+            "Check network access to Yahoo Finance, symbol spelling, and interval lookback limits "
+            "(Yahoo caps 1m at ~7d/request, 5m/15m at ~60d, 1h at ~730d; 1d supports 5+ years)."
         )
     combined = pd.concat(frames, ignore_index=True).sort_values(
         ["symbol", "timeframe", "timestamp"]
