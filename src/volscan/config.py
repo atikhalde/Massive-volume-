@@ -14,7 +14,12 @@ class StrategyConfig:
     min_baseline_observations: int = 3
     dry_days: int = 5                      # Recent completed days checked for dry volume
     dry_baseline_days: int = 20            # Reference daily volume baseline window (days)
+    dry_ratio_mode: str = "5d"             # '5d' (5d/20d) or 'min_3d_5d' (min of 3d/20d & 5d/20d)
     max_prior_vol_ratio: float | None = 0.65  # Prior 5d avg daily vol <= 65% of 20d avg (dead-quiet base before SIGACHI blast)
+    min_bar_vol_pct_of_daily: float | None = None         # Optional: 5m bar vol >= X fraction of 20d avg FULL-DAY vol (e.g. 0.05 = 5%)
+    min_bar_vol_pct_of_recent_daily: float | None = None  # Optional: 5m bar vol >= X fraction of 5d avg FULL-DAY vol (e.g. 0.15 = 15%)
+    max_avg_daily_turnover_cr: float | None = None        # Optional: cap normal 20d avg daily turnover in ₹ Cr (focus on thin/sleepy rockets)
+    max_prior_5d_return_pct: float | None = None          # Optional: require prior 5-day return <= cap (e.g. 0.02 = quiet/pulled-back base)
     min_close: float = 10.0                # Ignore sub-₹10 penny stocks
     min_volume: float = 0.0                # Liquidity enforced via min_turnover so ₹400+ stocks aren't penalized
     min_turnover: float = 10_000_000.0     # Minimum candle rupee turnover (₹1.0 Crore institutional surge)
@@ -27,7 +32,9 @@ class StrategyConfig:
     min_atr_mult: float = 5.0              # Sudden expansion >= 5x prior ATR out of quiet coil
     require_session_high_break: bool = True  # Must break fresh intraday Day High (zero overhead supply)
     session_high_buffer_pct: float | None = None  # Defaults to breakout_buffer_pct (+1.5% clear Day High break)
+    session_high_exclude_open_until: str | None = None  # Optional HH:MM (e.g. '09:30') to ignore opening-noise spike in Day High
     max_session_high_ext_pct: float | None = None # No artificial Day High upper cap
+    max_open_vs_vwap_pct: float | None = None     # Optional anti-late-entry cap: (bar open - prev_vwap)/prev_vwap <= cap
     require_above_vwap: bool = True        # Entry candle must close above session VWAP (or 20-bar VWAP on 1d)
     require_above_ema9_ema15: bool = True  # Entry candle must close above both EMA9 and EMA15
     require_ema_trend: bool = True         # Close > EMA9 >= EMA20 upward momentum alignment

@@ -729,3 +729,202 @@ def run_forensic_study(bars: pd.DataFrame, out_json: str | Path) -> dict:
     Path(out_json).parent.mkdir(parents=True, exist_ok=True)
     Path(out_json).write_text(json.dumps(report, indent=2))
     return report
+
+
+EXPLOSIVE_GOLD = {
+    "ARROWGREEN": "2026-12-16",
+    "CENTENKA": "2026-12-17",
+    "NRAIL": "2026-12-17",
+    "SIGACHI": "2026-12-18",
+    "PARAGMILK": "2026-12-18",
+    "SPMLINFRA": "2026-12-18",
+    "INDNIPPON": "2026-12-02",
+}
+
+
+def _eval_early_variant(bars: pd.DataFrame, name: str, cfg: StrategyConfig) -> dict:
+    trades, m = run_backtest(bars, cfg)
+    n = int(m["trades"])
+    if n > 0:
+        max_per_day = int(trades.groupby("session").size().max())
+        avg_bars = round(float(trades["holding_bars"].mean()), 1)
+        med_bars = round(float(trades["holding_bars"].median()), 1)
+        le15_pct = round(float((trades["holding_bars"] <= 15).mean()) * 100, 1)
+        avg_mfe = round(float(trades["mfe_pct"].mean()) * 100, 2)
+        ts = pd.to_datetime(trades["entry_time"])
+        nov = trades[ts.dt.month == 11]
+        dec = trades[ts.dt.month == 12]
+
+        def _mpf(sub: pd.DataFrame) -> tuple[int, float, float]:
+            if len(sub) == 0:
+                return 0, 0.0, 0.0
+            wr = round(float((sub["net_return"] > 0).mean()) * 100, 1)
+            w = float(sub.loc[sub["net_return"] > 0, "net_return"].sum())
+            l = float(-sub.loc[sub["net_return"] < 0, "net_return"].sum())
+            pf = round(w / l, 2) if l > 0 else (99.0 if w > 0 else 0.0)
+            return int(len(sub)), wr, pf
+
+        nov_n, nov_wr, nov_pf = _mpf(nov)
+        dec_n, dec_wr, dec_pf = _mpf(dec)
+        gold_hits: dict[str, dict] = {}
+        for gsym, gdate in EXPLOSIVE_GOLD.items():
+            sub = trades[(trades["symbol"] == gsym) & (trades["session"].astype(str) == gdate)]
+            if len(sub) > 0:
+                r0 = sub.iloc[0]
+                gold_hits[gsym] = {
+                    "sig": pd.Timestamp(r0["signal_time"]).strftime("%H:%M"),
+                    "entry": pd.Timestamp(r0["entry_time"]).strftime("%H:%M"),
+                    "net%": round(float(r0["net_return"]) * 100, 2),
+                    "mfe%": round(float(r0["mfe_pct"]) * 100, 2),
+                    "tp1": bool(r0["tp1_hit"]),
+                }
+    else:
+        max_per_day = 0
+        avg_bars = med_bars = le15_pct = avg_mfe = 0.0
+        nov_n = dec_n = 0
+        nov_wr = nov_pf = dec_wr = dec_pf = 0.0
+        gold_hits = {}
+
+    return {
+        "name": name,
+        "trades": n,
+        "max_day": max_per_day,
+        "wr_pct": round(float(m["win_rate"]) * 100, 1),
+        "tp1_pct": round(float(m["tp1_hit_rate"]) * 100, 1),
+        "pf": None if m["profit_factor"] is None else round(float(m["profit_factor"]), 2),
+        "net_pct": round(float(m["total_net_return"]) * 100, 2),
+        "avg_net_pct": round(float(m["avg_net_return"]) * 100, 2),
+        "exp_r": round(float(m["expectancy_r"]), 2),
+        "dd_pct": round(float(m["max_drawdown"]) * 100, 2),
+        "avg_bars": avg_bars,
+        "med_bars": med_bars,
+        "le15_pct": le15_pct,
+        "avg_mfe_pct": avg_mfe,
+        "sl_ex": int(m["stop_exits"]),
+        "be_ex": int(m["be_stop_exits"]),
+        "ts_ex": int(m.get("time_stop_exits", 0)),
+        "trail_ex": int(m["ema9_trail_exits"]),
+        "eod_ex": int(m["eod_exits"]),
+        "nov_n": nov_n,
+        "nov_wr": nov_wr,
+        "nov_pf": nov_pf,
+        "dec_n": dec_n,
+        "dec_wr": dec_wr,
+        "dec_pf": dec_pf,
+        "gold_count": len(gold_hits),
+        "gold_hits": gold_hits,
+    }
+
+
+def run_early_edge_sweep(bars: pd.DataFrame, out_json: str | Path) -> dict:
+    """Round 3 Early-Ignition Background-Edge Sweep (I00-I35) on full NSE 5m universe."""
+    total_symbols = int(bars["symbol"].astype(str).str.upper().str.strip().nunique())
+    h25 = StrategyConfig()
+
+    # Pre-filter universe once to any symbol with at least one loose early-ignition candle (keeps 36 variants < 30s)
+    loose = replace(
+        h25,
+        rvol_threshold=7.0,
+        min_turnover=1_500_000.0,
+        min_body_pct=0.008,
+        min_close_pos=0.60,
+        min_atr_mult=3.5,
+        breakout_buffer_pct=0.003,
+        require_session_high_break=False,
+        require_ema_trend=False,
+        max_prior_vol_ratio=None,
+        max_coil_spread_pct=0.012,
+        max_risk_pct=0.045,
+        max_vwap_ext_pct=0.050,
+        entry_mode="close",
+        max_trades_per_day=None,
+        enforce_entry_risk_cap=False,
+    )
+    loose_trades, _ = run_backtest(bars, loose)
+    cand_syms = set(loose_trades["symbol"].astype(str).unique().tolist()) | set(EXPLOSIVE_GOLD.keys())
+    sym_col = bars["symbol"].astype(str).str.upper().str.strip()
+    sub = bars.loc[sym_col.isin(cand_syms)].copy()
+
+    # Base Early-Ignition Bar-#1 template (derived directly from 2,458-stock forensic findings)
+    ebase = replace(
+        h25,
+        rvol_threshold=15.0,
+        dry_ratio_mode="min_3d_5d",
+        max_prior_vol_ratio=0.65,
+        min_turnover=2_000_000.0,          # ₹20L floor (relative daily-vol shock does the real institutional sizing!)
+        min_bar_vol_pct_of_recent_daily=0.15,  # >= 15% of 5d avg FULL-DAY volume in ONE 5m candle!
+        min_body_pct=0.010,
+        min_close_pos=0.65,
+        min_atr_mult=5.0,
+        breakout_buffer_pct=0.005,
+        require_session_high_break=True,
+        session_high_exclude_open_until="09:30",
+        session_high_buffer_pct=0.000,
+        require_ema_trend=False,           # Don't block flat/pulled-back coils where EMA9 < EMA20 on bar #1!
+        require_first_cross_all3=True,
+        first_cross_max_bars=1,
+        max_coil_spread_pct=0.007,
+        max_risk_pct=0.036,
+        enforce_entry_risk_cap=True,
+        entry_mode="confirm_high",
+        momentum_timeout_bars=12,
+        momentum_min_r=1.0,
+        max_trades_per_day=3,
+    )
+
+    variants: list[tuple[str, StrategyConfig]] = [
+        # Control: current H25
+        ("I00_H25_control", h25),
+        # Block A: Early Bar #1/#2/#3 + Relative 5d Daily Volume Shock
+        ("I01_early_fc1_bv5d15", ebase),
+        ("I02_early_fc2_bv5d15", replace(ebase, first_cross_max_bars=2)),
+        ("I03_early_fc3_bv5d15", replace(ebase, first_cross_max_bars=3)),
+        ("I04_early_fc1_bv5d20", replace(ebase, min_bar_vol_pct_of_recent_daily=0.20)),
+        ("I05_early_fc1_bv5d25", replace(ebase, min_bar_vol_pct_of_recent_daily=0.25)),
+        ("I06_early_fc1_bv5d35", replace(ebase, min_bar_vol_pct_of_recent_daily=0.35)),
+        ("I07_early_fc2_bv5d25", replace(ebase, first_cross_max_bars=2, min_bar_vol_pct_of_recent_daily=0.25)),
+        # Block A2: Relative 20d Daily Volume Shock
+        ("I08_early_fc1_bv20d05", replace(ebase, min_bar_vol_pct_of_recent_daily=None, min_bar_vol_pct_of_daily=0.05)),
+        ("I09_early_fc1_bv20d10", replace(ebase, min_bar_vol_pct_of_recent_daily=None, min_bar_vol_pct_of_daily=0.10)),
+        ("I10_early_fc1_bv20d15", replace(ebase, min_bar_vol_pct_of_recent_daily=None, min_bar_vol_pct_of_daily=0.15)),
+        ("I11_early_fc2_bv20d10", replace(ebase, first_cross_max_bars=2, min_bar_vol_pct_of_recent_daily=None, min_bar_vol_pct_of_daily=0.10)),
+        # Block B: Multi-Day Pullback (ret5d <= 0% / +2%) + Sleepy Stock Cap (avg_daily_turnover <= 20/25 Cr)
+        ("I12_fc1_bv5d15_ret5d0", replace(ebase, max_prior_5d_return_pct=0.00)),
+        ("I13_fc1_bv5d15_ret5d2", replace(ebase, max_prior_5d_return_pct=0.02)),
+        ("I14_fc1_bv5d15_adt20", replace(ebase, max_avg_daily_turnover_cr=20.0)),
+        ("I15_fc1_bv5d15_ret5d0_adt20", replace(ebase, max_prior_5d_return_pct=0.00, max_avg_daily_turnover_cr=20.0)),
+        ("I16_fc2_bv5d15_ret5d0_adt20", replace(ebase, first_cross_max_bars=2, max_prior_5d_return_pct=0.00, max_avg_daily_turnover_cr=20.0)),
+        ("I17_fc3_bv5d15_ret5d0_adt20", replace(ebase, first_cross_max_bars=3, max_prior_5d_return_pct=0.00, max_avg_daily_turnover_cr=20.0)),
+        # Block C: Tighter Ignition Quality (RVOL 18/20, ATR 5/6, Coil 0.5/0.7, Turnover 20/25/30L, Risk 3.5/4.0, Open-vs-VWAP)
+        ("I18_fc1_rv18_bv5d15_ret5d0", replace(ebase, rvol_threshold=18.0, max_prior_5d_return_pct=0.00)),
+        ("I19_fc1_rv20_bv5d15_ret5d0", replace(ebase, rvol_threshold=20.0, max_prior_5d_return_pct=0.00)),
+        ("I20_fc1_atr6_bv5d15_ret5d0", replace(ebase, min_atr_mult=6.0, max_prior_5d_return_pct=0.00)),
+        ("I21_fc1_coil05_bv5d15_ret5d0", replace(ebase, max_coil_spread_pct=0.005, max_prior_5d_return_pct=0.00)),
+        ("I22_fc1_t25L_bv5d15_ret5d0", replace(ebase, min_turnover=2_500_000.0, max_prior_5d_return_pct=0.00)),
+        ("I23_fc1_t20L_risk40_ret5d0", replace(ebase, max_risk_pct=0.040, max_prior_5d_return_pct=0.00)),
+        ("I24_fc1_ovw12_bv5d15_ret5d0", replace(ebase, max_open_vs_vwap_pct=0.012, max_prior_5d_return_pct=0.00)),
+        ("I25_fc1_rv18_atr5_t20L_bv5d15_ret0_adt20", replace(ebase, rvol_threshold=18.0, min_atr_mult=5.0, max_prior_5d_return_pct=0.00, max_avg_daily_turnover_cr=20.0)),
+        # Block D: Entry Mode (close vs confirm_high) & Momentum Timeout (10 vs 12 vs 15) on Strict Bar-#1
+        ("I26_CLOSE_fc1_bv5d15_ret5d0", replace(ebase, entry_mode="close", max_prior_5d_return_pct=0.00)),
+        ("I27_CLOSE_fc1_bv5d15_ret5d0_adt20", replace(ebase, entry_mode="close", max_prior_5d_return_pct=0.00, max_avg_daily_turnover_cr=20.0)),
+        ("I28_CLOSE_fc1_rv18_bv5d15_ret5d0_adt20", replace(ebase, entry_mode="close", rvol_threshold=18.0, max_prior_5d_return_pct=0.00, max_avg_daily_turnover_cr=20.0)),
+        ("I29_fc1_bv5d15_ret5d0_adt20_ts10", replace(ebase, max_prior_5d_return_pct=0.00, max_avg_daily_turnover_cr=20.0, momentum_timeout_bars=10)),
+        ("I30_fc1_bv5d15_ret5d0_adt20_ts15", replace(ebase, max_prior_5d_return_pct=0.00, max_avg_daily_turnover_cr=20.0, momentum_timeout_bars=15)),
+        ("I31_fc1_bv5d15_ret5d0_adt20_be075", replace(ebase, max_prior_5d_return_pct=0.00, max_avg_daily_turnover_cr=20.0, be_trigger_r=0.75)),
+        # Block E: Lower RVOL (10-12x) + High ATR (6-7x) + Pullback (catches PARAGMILK/INDNIPPON bar #1 too?)
+        ("I32_fc1_rv10_atr6_bv5d10_ret5d0", replace(ebase, rvol_threshold=10.0, min_atr_mult=6.0, min_bar_vol_pct_of_recent_daily=0.10, max_prior_5d_return_pct=0.00)),
+        ("I33_fc1_rv12_atr6_bv5d15_ret5d0", replace(ebase, rvol_threshold=12.0, min_atr_mult=6.0, min_bar_vol_pct_of_recent_daily=0.15, max_prior_5d_return_pct=0.00)),
+        ("I34_fc1_rv15_atr5_bv5d15_sh05_ret5d0", replace(ebase, session_high_buffer_pct=0.005, max_prior_5d_return_pct=0.00)),
+        ("I35_fc2_rv15_atr5_bv5d15_sh05_ret5d0_adt25", replace(ebase, first_cross_max_bars=2, session_high_buffer_pct=0.005, max_prior_5d_return_pct=0.00, max_avg_daily_turnover_cr=25.0)),
+    ]
+
+    results = [_eval_early_variant(sub, name, c) for name, c in variants]
+    out = {
+        "total_symbols": total_symbols,
+        "candidate_symbols": len(cand_syms),
+        "variants": results,
+    }
+    Path(out_json).parent.mkdir(parents=True, exist_ok=True)
+    Path(out_json).write_text(json.dumps(out, indent=2))
+    return out
+

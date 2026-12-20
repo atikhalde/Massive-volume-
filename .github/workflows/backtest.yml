@@ -260,7 +260,7 @@ jobs:
               --pdf-out runs/engine/backtest_report.pdf
           fi
           ls -lh runs/engine/backtest_report.pdf runs/engine/metrics.json runs/engine/trades.csv
-          volscan forensic-study --csv runs/engine/ohlcv.csv --timeframe "$INPUT_INTERVAL" --out runs/engine/forensic_edge.json
+          volscan early-edge-sweep --csv runs/engine/ohlcv.csv --timeframe "$INPUT_INTERVAL" --out runs/engine/early_edge_sweep.json
 
       - name: Save PDF report into repo (reports/latest/backtest_report.pdf)
         if: env.INPUT_COMMIT_REPORT == 'true'
@@ -268,8 +268,8 @@ jobs:
           mkdir -p reports/latest
           cp runs/engine/backtest_report.pdf reports/latest/backtest_report.pdf
           cp runs/engine/metrics.json reports/latest/metrics.json
-          if [ -f runs/engine/forensic_edge.json ]; then
-            cp runs/engine/forensic_edge.json reports/latest/forensic_edge.json
+          if [ -f runs/engine/early_edge_sweep.json ]; then
+            cp runs/engine/early_edge_sweep.json reports/latest/early_edge_sweep.json
           fi
           if [ -f runs/engine/optimization_results.csv ]; then
             cp runs/engine/optimization_results.csv reports/latest/optimization_results.csv
@@ -377,6 +377,6 @@ jobs:
             runs/engine/trades.csv
             runs/engine/metrics.json
             runs/engine/optimization_results.csv
-            runs/engine/forensic_edge.json
+            runs/engine/early_edge_sweep.json
           if-no-files-found: ignore
           retention-days: 30

@@ -376,6 +376,23 @@ def cmd_forensic_study(args) -> int:
     return 0
 
 
+def cmd_early_edge_sweep(args) -> int:
+    from .forensic import run_early_edge_sweep
+
+    bars = pd.read_csv(args.csv)
+    if args.timeframe:
+        if "timeframe" in bars.columns:
+            bars = bars[bars["timeframe"].astype(str) == args.timeframe]
+        else:
+            bars["timeframe"] = args.timeframe
+    res = run_early_edge_sweep(bars, args.out)
+    print(
+        f"Early-edge sweep saved to {args.out} ({res['total_symbols']} symbols, "
+        f"{len(res['variants'])} variants)"
+    )
+    return 0
+
+
 def cmd_replay(args) -> int:
     provider = CsvReplayProvider(args.csv, delay_seconds=args.delay)
     frame = provider.load()
@@ -581,11 +598,17 @@ def build_parser() -> argparse.ArgumentParser:
     fc.add_argument("--out", required=True, help="Output JSON path")
     fc.set_defaults(func=cmd_first_cross_study)
 
-    forensic = sub.add_parser("forensic-study", help="Deep forensic analysis of 7 gold early-entries, H25 trades & full-NSE background edge")
+    forensic = sub.add_parser("forensic-study", help="Deep forensic analysis of 8 gold early-entries, H25 trades & full-NSE background edge")
     forensic.add_argument("--csv", required=True)
     forensic.add_argument("--timeframe", default="5m")
     forensic.add_argument("--out", required=True, help="Output JSON path")
     forensic.set_defaults(func=cmd_forensic_study)
+
+    early = sub.add_parser("early-edge-sweep", help="Benchmark Round 3 Early-Ignition Background-Edge variants (I00-I35)")
+    early.add_argument("--csv", required=True)
+    early.add_argument("--timeframe", default="5m")
+    early.add_argument("--out", required=True, help="Output JSON path")
+    early.set_defaults(func=cmd_early_edge_sweep)
 
     replay = sub.add_parser("replay", help="Replay historical bars and optionally send Telegram alerts")
     replay.add_argument("--csv", required=True)
