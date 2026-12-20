@@ -352,26 +352,39 @@ def run_backtest(
     if config.sl_buffer_pct < 0:
         raise ValueError("sl_buffer_pct must be >= 0")
 
-    features = add_features(prepare_bars(bars), config)
+    # Validate schema up front without duplicating multi-million-row DataFrames.
+    prepare_bars(bars.head(1))
+    if len(bars) == 0:
+        return _empty_trades(), compute_metrics(_empty_trades(), total_signals=0, config=config)
 
-    valid = (
-        features["rvol"].ge(config.rvol_threshold)
-        & features["is_breakout"]
-        & features["close"].ge(config.min_close)
-    )
-    if config.require_above_vwap:
-        valid &= features["above_vwap"]
-    features["is_signal"] = valid & features["rvol"].notna()
-
-    total_signals = int(features["is_signal"].sum())
     cost_frac = config.round_trip_cost_bps / 10000.0
+    total_signals = 0
     trades: list[dict] = []
 
-    for (symbol, timeframe), group in features.groupby(["symbol", "timeframe"], sort=False):
-        g = group.sort_values("timestamp").reset_index(drop=True)
+    tf_series = bars["timeframe"].astype(str) if "timeframe" in bars.columns else pd.Series("5m", index=bars.index)
+    sym_series = bars["symbol"].astype(str).str.upper().str.strip()
+
+    for (symbol, timeframe), raw_group in bars.groupby([sym_series, tf_series], sort=False):
+        if len(raw_group) < 2:
+            continue
+        g = add_features(raw_group, config)
         n = len(g)
         if n < 2:
             continue
+
+        valid = (
+            g["rvol"].ge(config.rvol_threshold)
+            & g["is_breakout"]
+            & g["close"].ge(config.min_close)
+        )
+        if config.require_above_vwap:
+            valid &= g["above_vwap"]
+        is_sig = (valid & g["rvol"].notna()).to_numpy(dtype=bool)
+        sig_count = int(is_sig.sum())
+        total_signals += sig_count
+        if sig_count == 0:
+            continue
+
         is_multiday = str(timeframe).lower() in MULTIDAY_TIMEFRAMES
 
         # Precompute last bar index of each trading session for intraday EOD exits.
@@ -384,10 +397,6 @@ def run_backtest(
                 else:
                     end_idx = int(sgrp.index[-1])
                 session_end_map[sess] = end_idx
-
-        is_sig = g["is_signal"].to_numpy(dtype=bool)
-        if not is_sig.any():
-            continue
 
         highs = g["high"].to_numpy(dtype=float)
         lows = g["low"].to_numpy(dtype=float)

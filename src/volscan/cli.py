@@ -232,7 +232,7 @@ def cmd_download_yahoo(args) -> int:
     from datetime import date, timedelta
 
     from .nse_universe import fetch_nse_all_symbols, load_symbols_file
-    from .yahoo_data import download_yahoo_history
+    from .yahoo_data import stream_yahoo_history_to_csv
 
     tickers: list[str] = []
     if args.all_nse or (args.tickers and args.tickers.strip().upper() == "ALL"):
@@ -285,19 +285,23 @@ def cmd_download_yahoo(args) -> int:
         start_str, end_str = args.start, args.end
 
     try:
-        frame = download_yahoo_history(
+        info = stream_yahoo_history_to_csv(
             tickers=tickers,
             start=start_str,
             end=end_str,
             interval=args.interval,
             out_path=args.out,
-            batch_size=args.batch_size,
+            batch_size=args.batch_size if args.batch_size > 0 else None,
         )
     except RuntimeError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
-    print(f"Saved {len(frame)} bars ({start_str} to {end_str}, {args.interval}) for {frame['symbol'].nunique()} symbols to {args.out}")
-    print(frame.head(10).to_string(index=False))
+    print(
+        f"Saved {info['rows']} bars ({start_str} to {end_str}, {args.interval}) "
+        f"for {info['symbols']} symbols to {args.out}"
+    )
+    if not info["sample"].empty:
+        print(info["sample"].to_string(index=False))
     return 0
 
 
@@ -405,7 +409,7 @@ def build_parser() -> argparse.ArgumentParser:
     download.add_argument("--tickers", default="", help="Comma-separated NSE symbols, or 'ALL' for full NSE universe")
     download.add_argument("--symbols-file", default=None, help="Optional file with one NSE symbol per line")
     download.add_argument("--max-symbols", type=int, default=0, help="Optional cap on number of symbols (0 = no cap)")
-    download.add_argument("--batch-size", type=int, default=80, help="Yahoo download batch size (default 80)")
+    download.add_argument("--batch-size", type=int, default=0, help="Yahoo download batch size (0 = auto: 40 intraday, 80 daily)")
     download.add_argument("--years", type=float, default=None, help="Lookback years from today (e.g. 5 for 5-year 1d history)")
     download.add_argument("--start", default=None, help="Start date YYYY-MM-DD (required unless --years is set)")
     download.add_argument("--end", default=None, help="End date YYYY-MM-DD exclusive (required unless --years is set)")
