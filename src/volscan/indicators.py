@@ -92,6 +92,15 @@ def add_features(bars: pd.DataFrame, config) -> pd.DataFrame:
     df["atr"] = tr.groupby([df["symbol"], df["timeframe"]], sort=False).transform(
         lambda s: s.rolling(config.atr_period, min_periods=max(2, config.atr_period // 2)).mean()
     )
+    df["prior_atr"] = by_symbol["atr"].shift(1)
+    df["atr_mult"] = (df["high"] - df["low"]) / df["prior_atr"].replace(0, np.nan)
+
+    # No-lookahead intraday session high before the current candle
+    df["prior_session_high"] = df.groupby(session_keys, sort=False)["high"].transform(
+        lambda s: s.shift(1).expanding().max()
+    )
+    df["is_session_high_break"] = df["close"] > (df["prior_session_high"] * (1 + config.breakout_buffer_pct))
+
     df["ema9"] = by_symbol["close"].transform(lambda s: s.ewm(span=9, adjust=False).mean())
     df["ema20"] = by_symbol["close"].transform(lambda s: s.ewm(span=20, adjust=False).mean())
     trail_span = max(2, int(getattr(config, "trail_ema_period", 9)))
@@ -131,13 +140,17 @@ def qualify_signals(features: pd.DataFrame, config) -> pd.Series:
         valid &= features["candle_risk_pct"].ge(config.min_risk_pct)
     if config.max_risk_pct > 0:
         valid &= features["candle_risk_pct"].le(config.max_risk_pct)
+    if getattr(config, "min_atr_mult", 0.0) > 0:
+        valid &= features["atr_mult"].notna() & features["atr_mult"].ge(config.min_atr_mult)
     if config.require_above_vwap:
         valid &= features["above_vwap"]
     if getattr(config, "require_ema_trend", False):
         valid &= features["ema_trend_ok"]
 
-    # Apply intraday entry time window only on intraday timeframes (not 1d/1wk/1mo).
+    # Apply intraday-only filters (Day High breakout & entry time window) only on intraday timeframes.
     is_intraday = ~features["timeframe"].astype(str).str.lower().isin(MULTIDAY_TIMEFRAMES)
+    if getattr(config, "require_session_high_break", False):
+        valid &= (~is_intraday) | (features["prior_session_high"].notna() & features["is_session_high_break"])
     if config.entry_start_time:
         valid &= (~is_intraday) | (features["clock_slot"] >= config.entry_start_time)
     if config.entry_end_time:

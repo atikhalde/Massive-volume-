@@ -19,8 +19,8 @@ def _build_session(post_breakout_bars: list[tuple[float, float, float, float, in
             "symbol": "TEST",
             "timeframe": "5m",
             "open": 100.0,
-            "high": 100.5,
-            "low": 99.5,
+            "high": 100.25,
+            "low": 99.75,
             "close": 100.0,
             "volume": 1000,
         })

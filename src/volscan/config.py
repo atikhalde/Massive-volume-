@@ -5,23 +5,25 @@ from dataclasses import dataclass
 class StrategyConfig:
     """SIGACHI-style massive volume breakout and backtest parameters (all configurable)."""
 
-    # Signal detection — tuned to isolate genuine SIGACHI-like institutional bursts
-    rvol_threshold: float = 10.0           # Massive volume spike (>= 10x median baseline)
+    # Signal detection — tuned to isolate rare, explosive SIGACHI-like institutional breakouts
+    rvol_threshold: float = 12.0           # Massive volume surge (>= 12x median baseline)
     breakout_lookback: int = 12            # Prior 12 bars (1h on 5m) consolidation range
     baseline_bars: int = 20                # Volume baseline lookback
     min_baseline_observations: int = 3
     min_close: float = 10.0                # Ignore sub-₹10 penny stocks
-    min_volume: float = 25_000.0           # Minimum candle share volume (filters thin stocks)
+    min_volume: float = 25_000.0           # Minimum candle share volume
     min_turnover: float = 2_500_000.0      # Minimum candle rupee turnover (₹25 Lakh)
-    breakout_buffer_pct: float = 0.0025    # Close clears prior range high by >= 0.25%
-    min_body_pct: float = 0.005            # Strong bullish green body: (close - open) / open >= 0.5%
-    min_close_pos: float = 0.60            # Close in upper 40% of candle range (filters upper-wick dumps)
-    min_risk_pct: float = 0.004            # Min SL distance 0.4% (eliminates 0-range flat-bar bugs)
-    max_risk_pct: float = 0.05             # Max SL distance 5.0% (avoids chasing overextended spikes)
+    breakout_buffer_pct: float = 0.0075    # Close clears prior high by >= 0.75%
+    min_body_pct: float = 0.015            # Explosive green body: (close - open) / open >= 1.5%
+    min_close_pos: float = 0.70            # Close in top 30% of candle (minimal upper wick)
+    min_risk_pct: float = 0.010            # Min SL distance 1.0% (filters flat/tight chop)
+    max_risk_pct: float = 0.045            # Max SL distance 4.5% (avoids chasing blown-out spikes)
+    min_atr_mult: float = 3.0              # Sudden expansion >= 3x prior ATR out of quiet base
+    require_session_high_break: bool = True  # Must break fresh intraday Day High (not mid-day bounce)
     require_above_vwap: bool = True        # Close > session VWAP (or 20-bar VWAP on 1d)
     require_ema_trend: bool = True         # Close > EMA9 >= EMA20 upward momentum alignment
-    entry_start_time: str | None = "09:30" # Skip chaotic opening auction (09:15-09:25)
-    entry_end_time: str | None = "14:45"   # Skip late-session exhaustion (14:45-15:30)
+    entry_start_time: str | None = "10:00" # Skip chaotic opening hour (09:15-09:55)
+    entry_end_time: str | None = "14:30"   # Skip late-session exhaustion (14:35-15:30)
     atr_period: int = 14
 
     # Backtest execution & exit rules (5m candle close entry, candle-low SL, TP1 1:2, EMA9 trail, EOD exit)

@@ -1,7 +1,7 @@
 {
-  "total_signals": 4,
+  "total_signals": 1,
   "trades": 1,
-  "signal_conversion_rate": 0.25,
+  "signal_conversion_rate": 1.0,
   "wins": 1,
   "losses": 0,
   "breakeven": 0,

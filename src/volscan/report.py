@@ -562,13 +562,16 @@ def generate_pdf_report(
     )
     candle_label = (
         f"Body >={config.min_body_pct * 100:.1f}%, Pos >={config.min_close_pos * 100:.0f}%, "
-        f"Risk {config.min_risk_pct * 100:.1f}-{config.max_risk_pct * 100:.1f}%"
+        f"ATR >={config.min_atr_mult:g}x, Risk {config.min_risk_pct * 100:.1f}-{config.max_risk_pct * 100:.1f}%"
     )
-    trend_label = (
-        ("VWAP + EMA9>=EMA20" if config.require_ema_trend else "VWAP only")
-        if config.require_above_vwap
-        else ("EMA9>=EMA20" if config.require_ema_trend else "Disabled")
-    )
+    trend_parts = []
+    if config.require_session_high_break and not is_multiday_tf:
+        trend_parts.append("DayHigh")
+    if config.require_above_vwap:
+        trend_parts.append("VWAP")
+    if config.require_ema_trend:
+        trend_parts.append("EMA9>=20")
+    trend_label = "+".join(trend_parts) if trend_parts else "Disabled"
     cfg_rows = [
         ["Rule / Parameter", "Setting", "Rule / Parameter", "Setting"],
         ["Entry Rule", f"Completed {timeframe} breakout candle close", "Min RVOL Threshold", f"{config.rvol_threshold:g}x median baseline"],
@@ -728,7 +731,7 @@ def generate_pdf_report(
                 else f"{entry_dt.strftime('%H:%M')}-{exit_dt.strftime('%H:%M')}"
             )
             t_rows.append([
-                Paragraph(str(tr["symbol"])[:12], cell_txt_style),
+                Paragraph(str(tr["symbol"])[:14], cell_txt_style),
                 Paragraph(date_str, cell_txt_style),
                 Paragraph(time_or_exit, cell_txt_style),
                 Paragraph(f"{tr['entry_price']:.2f}", cell_txt_style),
@@ -743,7 +746,7 @@ def generate_pdf_report(
                 Paragraph(f"{tr['mfe_r']:+.1f}/{tr['mae_r']:+.1f}", cell_txt_style),
                 Paragraph(str(int(tr["holding_bars"])), cell_txt_style),
             ])
-        raw_w = [52, 46, 46, 37, 37, 37, 37, 22, 42, 34, 36, 32, 41, 24]
+        raw_w = [60, 46, 46, 36, 36, 36, 36, 21, 41, 34, 36, 32, 40, 23]
         scale = CONTENT_WIDTH / sum(raw_w)
         t_widths = [w * scale for w in raw_w]
         story.append(_styled_table(t_rows, t_widths, font_size=6.2))
