@@ -231,21 +231,28 @@ def cmd_replay(args) -> int:
 def cmd_download_yahoo(args) -> int:
     from datetime import date, timedelta
 
+    from .nse_universe import fetch_nse_all_symbols, load_symbols_file
     from .yahoo_data import download_yahoo_history
 
     tickers: list[str] = []
-    if args.tickers:
-        tickers.extend(t.strip().upper() for t in args.tickers.split(",") if t.strip())
-    if args.symbols_file:
-        tickers.extend(
-            s.strip().upper()
-            for s in Path(args.symbols_file).read_text().splitlines()
-            if s.strip() and not s.startswith("#")
+    if args.all_nse or (args.tickers and args.tickers.strip().upper() == "ALL"):
+        all_syms, source = fetch_nse_all_symbols(
+            fallback_file=args.symbols_file or "config/symbols.txt"
         )
+        print(f"Loaded NSE universe from {source}", flush=True)
+        tickers.extend(all_syms)
+    else:
+        if args.tickers:
+            tickers.extend(t.strip().upper() for t in args.tickers.split(",") if t.strip())
+        if args.symbols_file:
+            tickers.extend(load_symbols_file(args.symbols_file))
+
     # Preserve order while deduplicating.
     tickers = list(dict.fromkeys(tickers))
+    if args.max_symbols and args.max_symbols > 0:
+        tickers = tickers[: args.max_symbols]
     if not tickers:
-        print("No tickers supplied (pass --tickers or --symbols-file)", file=sys.stderr)
+        print("No tickers supplied (pass --all-nse, --tickers, or --symbols-file)", file=sys.stderr)
         return 2
 
     if args.years is not None:
@@ -279,7 +286,12 @@ def cmd_download_yahoo(args) -> int:
 
     try:
         frame = download_yahoo_history(
-            tickers=tickers, start=start_str, end=end_str, interval=args.interval, out_path=args.out
+            tickers=tickers,
+            start=start_str,
+            end=end_str,
+            interval=args.interval,
+            out_path=args.out,
+            batch_size=args.batch_size,
         )
     except RuntimeError as exc:
         print(f"Error: {exc}", file=sys.stderr)
@@ -389,8 +401,11 @@ def build_parser() -> argparse.ArgumentParser:
     replay.set_defaults(func=cmd_replay)
 
     download = sub.add_parser("download-yahoo", help="Download Yahoo Finance history to CSV (backtest research only)")
-    download.add_argument("--tickers", default="", help="Comma-separated NSE symbols, e.g. SIGACHI,RELIANCE")
+    download.add_argument("--all-nse", action="store_true", help="Download all active NSE EQ symbols (official NSE EQUITY_L.csv with fallback)")
+    download.add_argument("--tickers", default="", help="Comma-separated NSE symbols, or 'ALL' for full NSE universe")
     download.add_argument("--symbols-file", default=None, help="Optional file with one NSE symbol per line")
+    download.add_argument("--max-symbols", type=int, default=0, help="Optional cap on number of symbols (0 = no cap)")
+    download.add_argument("--batch-size", type=int, default=80, help="Yahoo download batch size (default 80)")
     download.add_argument("--years", type=float, default=None, help="Lookback years from today (e.g. 5 for 5-year 1d history)")
     download.add_argument("--start", default=None, help="Start date YYYY-MM-DD (required unless --years is set)")
     download.add_argument("--end", default=None, help="End date YYYY-MM-DD exclusive (required unless --years is set)")
