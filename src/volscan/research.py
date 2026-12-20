@@ -267,9 +267,21 @@ def _eval_fc_variant(
                     on_time += 1
         ref_hits[sym] = hit
 
+    sigachi_hit = ref_hits.get("SIGACHI")
+    max_per_day = int(trades.groupby("session").size().max()) if len(trades) else 0
+    avg_hold = round(float(trades["holding_bars"].mean()), 1) if len(trades) else 0.0
+    med_hold = round(float(trades["holding_bars"].median()), 1) if len(trades) else 0.0
+    pct_le15 = round(float((trades["holding_bars"] <= 15).mean()) * 100.0, 1) if len(trades) else 0.0
+    tp1_sub = trades[trades["tp1_hit"]] if len(trades) else trades
+    avg_tp1_bars = round(float(tp1_sub["tp1_bars"].mean()), 1) if len(tp1_sub) else None
+    avg_mfe_pct = round(float(trades["mfe_pct"].mean()) * 100.0, 2) if len(trades) else 0.0
+
     row = {
         "name": name,
+        "has_sigachi": sigachi_hit is not None,
+        "sigachi_net_pct": None if sigachi_hit is None else sigachi_hit["net"],
         "trades": int(m["trades"]),
+        "max_per_day": max_per_day,
         "win_rate_pct": round(float(m["win_rate"]) * 100, 2),
         "tp1_hit_pct": round(float(m["tp1_hit_rate"]) * 100, 2),
         "dir_acc_pct": round(float(m["directional_accuracy"]) * 100, 2),
@@ -278,10 +290,16 @@ def _eval_fc_variant(
         "expectancy_r": round(float(m["expectancy_r"]), 3),
         "total_net_pct": round(float(m["total_net_return"]) * 100, 2),
         "max_dd_pct": round(float(m["max_drawdown"]) * 100, 2),
+        "avg_hold_bars": avg_hold,
+        "med_hold_bars": med_hold,
+        "pct_le15_bars": pct_le15,
+        "avg_tp1_bars": avg_tp1_bars,
+        "avg_mfe_pct": avg_mfe_pct,
         "capture_eff_pct": round(float(m["capture_efficiency"]) * 100, 1),
         "stop_exits": int(m["stop_exits"]),
         "be_exits": int(m["be_stop_exits"]),
         "trail_exits": int(m["ema9_trail_exits"]),
+        "time_stop_exits": int(m.get("time_stop_exits", 0)),
         "eod_exits": int(m["eod_exits"]),
         "ref_caught": sum(1 for v in ref_hits.values() if v is not None),
         "ref_on_time": on_time,
@@ -569,98 +587,78 @@ def run_first_cross_study(bars: pd.DataFrame, out_json: str | Path) -> dict:
     anatomy = _extract_reference_anatomy(precomputed)
     champ_audit = _run_champ_freshness_audit(bars, precomputed, base_current)
 
-    # Round 5: Robustness & Plateau Sweep around the R38 Strict First-Cross Winner
-    # (R38: K=1, turn>=3Cr, dry=None, atr>=5x, body 1.5-3.0%, rvol 8-30x, dhi 0..+1.5%, risk<=3.5%, coil<=0.8%, confHi)
-    # Scored 68.4% WR, 3.32 PF, 3.3% DD, Nov 8.06 / Dec 2.22 on live full NSE!
-    r38 = replace(
-        base_current,
-        require_first_cross_all3=True,
-        first_cross_max_bars=1,
-        first_cross_min_below_bars=1,
-        require_ema_trend=False,
-        require_session_high_break=True,
-        session_high_buffer_pct=0.0,
-        max_session_high_ext_pct=0.015,
-        require_breakout=True,
-        breakout_buffer_pct=0.005,
-        rvol_threshold=8.0,
-        max_rvol=30.0,
-        max_prior_vol_ratio=None,
+    # Round 2 SIGACHI Frontier: Compare exact PR #11 base (atr=3, turn=25L, rvol=15) vs tighter ATR (4x, 5x) & Turnover (50L, 1Cr, 1.5Cr)
+    # ALL variants enforce UNCAPPED massive volume (max_rvol=None), dry base (<=0.65), tight coil (<=0.8%),
+    # actual entry-to-SL risk cap, fast 5-15 bar momentum timeout, and max_trades_per_day=3!
+    pr11_exact = StrategyConfig(
+        rvol_threshold=15.0,
+        max_rvol=None,
+        max_prior_vol_ratio=0.65,
         min_volume=0.0,
-        min_turnover=30_000_000.0,
+        min_turnover=2_500_000.0,
+        breakout_buffer_pct=0.015,
         min_body_pct=0.015,
-        max_body_pct=0.030,
+        max_body_pct=None,
         min_close_pos=0.70,
         min_risk_pct=0.010,
-        max_risk_pct=0.035,
-        min_atr_mult=5.0,
+        max_risk_pct=0.045,
+        min_atr_mult=3.0,
+        require_session_high_break=True,
+        session_high_buffer_pct=None,   # uses breakout_buffer_pct=1.5%
+        max_session_high_ext_pct=None,
+        require_above_vwap=True,
+        require_above_ema9_ema15=True,
+        require_ema_trend=True,
+        require_first_cross_all3=False,
         max_coil_spread_pct=0.008,
         max_vwap_ext_pct=0.035,
+        entry_start_time="10:00",
+        entry_end_time="14:30",
         skip_lunch_window=True,
         entry_mode="confirm_high",
+        sl_mode="candle_low",
+        sl_buffer_pct=0.0002,
+        tp1_rr=2.0,
+        tp1_partial_pct=0.0,
         be_trigger_r=1.0,
+        enforce_entry_risk_cap=False,
     )
 
+    h_r32 = replace(pr11_exact, max_risk_pct=0.032, enforce_entry_risk_cap=True, max_trades_per_day=3)
+
     variants: list[tuple[str, StrategyConfig]] = [
-        ("00_CURRENT_CHAMP_V2", base_current),
-        ("S00_R38_BASE_k1_turn3Cr_atr5_rvol8-30_b1.5-3_dhi0-1.5", r38),
+        ("H00_PR11_EXACT_BASE", pr11_exact),
+        ("H01_PR11_r32_cap3_noTstop", h_r32),
+        ("H02_PR11_r32_cap3_ts8_r1.0", replace(h_r32, momentum_timeout_bars=8, momentum_min_r=1.0)),
+        ("H03_PR11_r32_cap3_ts10_r1.0", replace(h_r32, momentum_timeout_bars=10, momentum_min_r=1.0)),
+        ("H04_PR11_r32_cap3_ts12_r1.0", replace(h_r32, momentum_timeout_bars=12, momentum_min_r=1.0)),
+        ("H05_PR11_r32_cap3_ts15_r1.0", replace(h_r32, momentum_timeout_bars=15, momentum_min_r=1.0)),
+        ("H06_PR11_r32_cap3_ts12_r0.5", replace(h_r32, momentum_timeout_bars=12, momentum_min_r=0.5)),
+        ("H07_PR11_r32_cap3_ts12_tp1", replace(h_r32, momentum_timeout_bars=12, momentum_min_r=2.0)),
+        ("H08_PR11_r32_cap3_hard15", replace(h_r32, max_hold_bars=15)),
+        ("H09_PR11_r30_cap3_ts10_r1.0", replace(h_r32, max_risk_pct=0.030, momentum_timeout_bars=10, momentum_min_r=1.0)),
+        ("H10_PR11_r30_cap3_ts12_r1.0", replace(h_r32, max_risk_pct=0.030, momentum_timeout_bars=12, momentum_min_r=1.0)),
+        ("H11_PR11_r35_cap3_ts12_r1.0", replace(h_r32, max_risk_pct=0.035, momentum_timeout_bars=12, momentum_min_r=1.0)),
 
-        # 1. Turnover Sensitivity (does the edge hold from ₹25L -> ₹5Cr with dryNone?)
-        ("S01_turn25L", replace(r38, min_turnover=2_500_000.0)),
-        ("S02_turn50L", replace(r38, min_turnover=5_000_000.0)),
-        ("S03_turn1Cr", replace(r38, min_turnover=10_000_000.0)),
-        ("S04_turn1.5Cr", replace(r38, min_turnover=15_000_000.0)),
-        ("S05_turn2Cr", replace(r38, min_turnover=20_000_000.0)),
-        ("S06_turn5Cr", replace(r38, min_turnover=50_000_000.0)),
-
-        # 2. RVOL Sensitivity (lower & upper bounds — proves max_rvol is structural, not overfit)
-        ("S07_rvol6-30_turn2Cr", replace(r38, min_turnover=20_000_000.0, rvol_threshold=6.0, max_rvol=30.0)),
-        ("S08_rvol6-40_turn2Cr", replace(r38, min_turnover=20_000_000.0, rvol_threshold=6.0, max_rvol=40.0)),
-        ("S09_rvol8-40_turn3Cr", replace(r38, max_rvol=40.0)),
-        ("S10_rvol8-None_turn3Cr", replace(r38, max_rvol=None)),
-        ("S11_rvol10-30_turn3Cr", replace(r38, rvol_threshold=10.0, max_rvol=30.0)),
-        ("S12_rvol8-30_turn1Cr_dhi-0.3", replace(r38, min_turnover=10_000_000.0, session_high_buffer_pct=-0.003)),
-        ("S13_rvol8-30_turn2Cr_dhi-0.3", replace(r38, min_turnover=20_000_000.0, session_high_buffer_pct=-0.003)),
-        ("S14_rvol8-30_turn3Cr_dhi-0.3", replace(r38, session_high_buffer_pct=-0.003)),
-
-        # 3. Day High Extension & Breakout Buffer Sensitivity
-        ("S15_dhi0.0-2.0_turn3Cr", replace(r38, max_session_high_ext_pct=0.020)),
-        ("S16_dhi0.0-None_turn3Cr", replace(r38, max_session_high_ext_pct=None)),
-        ("S17_dhi-0.3-2.0_turn2Cr", replace(r38, min_turnover=20_000_000.0, session_high_buffer_pct=-0.003, max_session_high_ext_pct=0.020)),
-        ("S18_dhi-0.3-1.5_turn25L_atr4", replace(r38, min_turnover=2_500_000.0, session_high_buffer_pct=-0.003, min_atr_mult=4.0)),
-        ("S19_dhi-0.3-2.0_turn25L_rvol6-40", replace(r38, min_turnover=2_500_000.0, session_high_buffer_pct=-0.003, max_session_high_ext_pct=0.020, rvol_threshold=6.0, max_rvol=40.0)),
-
-        # 4. ATR & Body Sensitivity
-        ("S20_atr3_turn3Cr", replace(r38, min_atr_mult=3.0)),
-        ("S21_atr4_turn3Cr", replace(r38, min_atr_mult=4.0)),
-        ("S22_atr4_turn2Cr", replace(r38, min_turnover=20_000_000.0, min_atr_mult=4.0)),
-        ("S23_atr4_turn1Cr", replace(r38, min_turnover=10_000_000.0, min_atr_mult=4.0)),
-        ("S24_body1.0-3.0_turn3Cr", replace(r38, min_body_pct=0.010, max_body_pct=0.030)),
-        ("S25_body1.2-3.0_turn2Cr", replace(r38, min_turnover=20_000_000.0, min_body_pct=0.012, max_body_pct=0.030)),
-        ("S26_body1.5-3.5_turn3Cr", replace(r38, max_body_pct=0.035)),
-        ("S27_body1.5-None_turn3Cr", replace(r38, max_body_pct=None)),
-
-        # 5. Risk, Coil, EMA Trend, Lunch, Entry Mode, BE Sensitivity
-        ("S28_risk4.5_turn3Cr", replace(r38, max_risk_pct=0.045)),
-        ("S29_coilNone_turn3Cr", replace(r38, max_coil_spread_pct=None)),
-        ("S30_coil0.6_turn2Cr", replace(r38, min_turnover=20_000_000.0, max_coil_spread_pct=0.006)),
-        ("S31_emaTrendTrue_turn3Cr", replace(r38, require_ema_trend=True)),
-        ("S32_emaTrendTrue_turn2Cr", replace(r38, min_turnover=20_000_000.0, require_ema_trend=True)),
-        ("S33_noLunchSkip_turn3Cr", replace(r38, skip_lunch_window=False)),
-        ("S34_closeEntry_turn3Cr", replace(r38, entry_mode="close")),
-        ("S35_closeEntry_turn2Cr", replace(r38, min_turnover=20_000_000.0, entry_mode="close")),
-        ("S36_beNone_turn3Cr", replace(r38, be_trigger_r=None)),
-        ("S37_be1.5_turn3Cr", replace(r38, be_trigger_r=1.5)),
-
-        # 6. K=2 Fresh Cross Comparison + Broad Institutional K=1 Candidates (aiming for 35-60 trades!)
-        ("S38_k2_turn3Cr", replace(r38, first_cross_max_bars=2)),
-        ("S39_k2_turn2Cr_atr4", replace(r38, first_cross_max_bars=2, min_turnover=20_000_000.0, min_atr_mult=4.0)),
-        ("S40_k1_turn1Cr_atr4_rvol6-40_b1.2-3.0_dhi-0.3-2.0", replace(r38, min_turnover=10_000_000.0, min_atr_mult=4.0, rvol_threshold=6.0, max_rvol=40.0, min_body_pct=0.012, max_body_pct=0.030, session_high_buffer_pct=-0.003, max_session_high_ext_pct=0.020)),
-        ("S41_k1_turn2Cr_atr4_rvol6-40_b1.2-3.0_dhi-0.3-2.0", replace(r38, min_turnover=20_000_000.0, min_atr_mult=4.0, rvol_threshold=6.0, max_rvol=40.0, min_body_pct=0.012, max_body_pct=0.030, session_high_buffer_pct=-0.003, max_session_high_ext_pct=0.020)),
-        ("S42_k1_turn25L_dry0.65_atr4_rvol6-40_b1.1-3.0_dhi-0.3-2.0", replace(r38, min_turnover=2_500_000.0, max_prior_vol_ratio=0.65, min_atr_mult=4.0, rvol_threshold=6.0, max_rvol=40.0, min_body_pct=0.011, max_body_pct=0.030, session_high_buffer_pct=-0.003, max_session_high_ext_pct=0.020)),
-        ("S43_k1_turn25L_dry0.65_atr4_rvol8-30_b1.1-3.0_dhi-0.3-1.5", replace(r38, min_turnover=2_500_000.0, max_prior_vol_ratio=0.65, min_atr_mult=4.0, rvol_threshold=8.0, max_rvol=30.0, min_body_pct=0.011, max_body_pct=0.030, session_high_buffer_pct=-0.003, max_session_high_ext_pct=0.015)),
-        ("S44_k1_turn25L_dry0.65_atr5_rvol8-40_b1.1-3.0_dhi-0.3-1.5", replace(r38, min_turnover=2_500_000.0, max_prior_vol_ratio=0.65, min_atr_mult=5.0, rvol_threshold=8.0, max_rvol=40.0, min_body_pct=0.011, max_body_pct=0.030, session_high_buffer_pct=-0.003, max_session_high_ext_pct=0.015)),
-        ("S45_k1_turn25L_dry0.65_atr5_rvol8-40_b1.1-3.0_dhi-0.3-1.5_close", replace(r38, min_turnover=2_500_000.0, max_prior_vol_ratio=0.65, min_atr_mult=5.0, rvol_threshold=8.0, max_rvol=40.0, min_body_pct=0.011, max_body_pct=0.030, session_high_buffer_pct=-0.003, max_session_high_ext_pct=0.015, entry_mode="close")),
+        # ATR x Turnover Frontier (all with risk<=3.2%, cap 3/day, momentum_timeout_bars=10..12, UNCAPPED RVOL!)
+        ("H12_atr3_t50L_r32_ts12", replace(h_r32, min_turnover=5_000_000.0, momentum_timeout_bars=12, momentum_min_r=1.0)),
+        ("H13_atr3_t1Cr_r32_ts12", replace(h_r32, min_turnover=10_000_000.0, momentum_timeout_bars=12, momentum_min_r=1.0)),
+        ("H14_atr3_t1.5Cr_r32_ts12", replace(h_r32, min_turnover=15_000_000.0, momentum_timeout_bars=12, momentum_min_r=1.0)),
+        ("H15_atr4_t25L_r32_ts10", replace(h_r32, min_atr_mult=4.0, momentum_timeout_bars=10, momentum_min_r=1.0)),
+        ("H16_atr4_t25L_r32_ts12", replace(h_r32, min_atr_mult=4.0, momentum_timeout_bars=12, momentum_min_r=1.0)),
+        ("H17_atr4_t50L_r32_ts10", replace(h_r32, min_atr_mult=4.0, min_turnover=5_000_000.0, momentum_timeout_bars=10, momentum_min_r=1.0)),
+        ("H18_atr4_t50L_r32_ts12", replace(h_r32, min_atr_mult=4.0, min_turnover=5_000_000.0, momentum_timeout_bars=12, momentum_min_r=1.0)),
+        ("H19_atr4_t1Cr_r32_ts10", replace(h_r32, min_atr_mult=4.0, min_turnover=10_000_000.0, momentum_timeout_bars=10, momentum_min_r=1.0)),
+        ("H20_atr4_t1Cr_r32_ts12", replace(h_r32, min_atr_mult=4.0, min_turnover=10_000_000.0, momentum_timeout_bars=12, momentum_min_r=1.0)),
+        ("H21_atr4_t1.5Cr_r32_ts12", replace(h_r32, min_atr_mult=4.0, min_turnover=15_000_000.0, momentum_timeout_bars=12, momentum_min_r=1.0)),
+        ("H22_atr5_t25L_r32_ts12", replace(h_r32, min_atr_mult=5.0, momentum_timeout_bars=12, momentum_min_r=1.0)),
+        ("H23_atr5_t50L_r32_ts12", replace(h_r32, min_atr_mult=5.0, min_turnover=5_000_000.0, momentum_timeout_bars=12, momentum_min_r=1.0)),
+        ("H24_atr5_t1Cr_r32_ts10", replace(h_r32, min_atr_mult=5.0, min_turnover=10_000_000.0, momentum_timeout_bars=10, momentum_min_r=1.0)),
+        ("H25_atr5_t1Cr_r32_ts12", replace(h_r32, min_atr_mult=5.0, min_turnover=10_000_000.0, momentum_timeout_bars=12, momentum_min_r=1.0)),
+        ("H26_atr5_t1.5Cr_dhi1.0_r32_ts10", replace(h_r32, rvol_threshold=16.0, min_atr_mult=5.0, min_turnover=15_000_000.0, session_high_buffer_pct=0.010, momentum_timeout_bars=10, momentum_min_r=1.0)),
+        ("H27_atr4_t50L_dhi1.0_r32_ts12", replace(h_r32, min_atr_mult=4.0, min_turnover=5_000_000.0, session_high_buffer_pct=0.010, momentum_timeout_bars=12, momentum_min_r=1.0)),
+        ("H28_atr3_t25L_dhi1.0_r32_ts12", replace(h_r32, session_high_buffer_pct=0.010, momentum_timeout_bars=12, momentum_min_r=1.0)),
+        ("H29_atr3_t50L_dhi1.0_r32_ts10", replace(h_r32, min_turnover=5_000_000.0, session_high_buffer_pct=0.010, momentum_timeout_bars=10, momentum_min_r=1.0)),
     ]
 
     results = {

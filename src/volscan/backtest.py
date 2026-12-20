@@ -180,6 +180,7 @@ def compute_metrics(
             "stop_exits": 0,
             "tp1_exits": 0,
             "ema9_trail_exits": 0,
+            "time_stop_exits": 0,
             "eod_exits": 0,
             "end_of_data_exits": 0,
             "be_stop_exits": 0,
@@ -251,6 +252,7 @@ def compute_metrics(
     stop_exits = int((df["exit_reason"] == "stop").sum())
     tp1_exits = int((df["exit_reason"] == "tp1").sum())
     ema9_trail_exits = int((df["exit_reason"] == "ema9_trail").sum())
+    time_stop_exits = int((df["exit_reason"] == "time_stop").sum())
     eod_exits = int((df["exit_reason"] == "eod").sum())
     end_of_data_exits = int((df["exit_reason"] == "end_of_data").sum())
     be_stop_exits = int((df["exit_reason"] == "be_stop").sum())
@@ -325,6 +327,7 @@ def compute_metrics(
         "stop_exits": stop_exits,
         "tp1_exits": tp1_exits,
         "ema9_trail_exits": ema9_trail_exits,
+        "time_stop_exits": time_stop_exits,
         "eod_exits": eod_exits,
         "end_of_data_exits": end_of_data_exits,
         "be_stop_exits": be_stop_exits,
@@ -541,11 +544,21 @@ def run_backtest(
             risk = entry_price - stop_price
             if entry_price <= 0 or risk <= 0:
                 continue
+            if (
+                getattr(config, "enforce_entry_risk_cap", False)
+                and config.max_risk_pct is not None
+                and (risk / entry_price) > config.max_risk_pct
+            ):
+                continue
 
             tp1_price = entry_price + config.tp1_rr * risk
             be_price = (entry_price + float(be_trigger_r) * risk) if be_trigger_r is not None else None
             be_stop_level = entry_price * (1.0 + cost_frac)
             trail_arm_price = (entry_price + float(trail_trigger_r) * risk) if trail_trigger_r is not None else None
+            mom_timeout = getattr(config, "momentum_timeout_bars", None)
+            mom_min_r = float(getattr(config, "momentum_min_r", 1.0))
+            max_hold = getattr(config, "max_hold_bars", None)
+            mom_target_price = entry_price + mom_min_r * risk
             active_stop = stop_price
             tp1_hit = False
             be_armed = False
@@ -616,6 +629,21 @@ def run_backtest(
                     exit_idx = j
                     runner_exit_price = cl
                     exit_reason = "ema9_trail"
+                    break
+
+                # 3b) Fast-move momentum timeout: exit stalled trades that fail to expand within N bars.
+                bars_held = int(j - entry_idx)
+                if mom_timeout is not None and bars_held >= mom_timeout and max_high < mom_target_price:
+                    exit_idx = j
+                    runner_exit_price = cl
+                    exit_reason = "time_stop"
+                    break
+
+                # 3c) Optional hard max holding bars cap.
+                if max_hold is not None and bars_held >= max_hold:
+                    exit_idx = j
+                    runner_exit_price = cl
+                    exit_reason = "time_stop"
                     break
 
             # 4) EOD exit (intraday) or end-of-data exit (multi-day) if neither SL nor trail hit.
@@ -693,6 +721,16 @@ def run_backtest(
             next_available_idx = exit_idx + 1
 
     trades_df = pd.DataFrame(trades, columns=TRADE_COLUMNS) if trades else _empty_trades()
+    max_per_day = getattr(config, "max_trades_per_day", None)
+    if max_per_day is not None and max_per_day > 0 and len(trades_df) > 0:
+        # Chronological real-time daily cap (no lookahead): take first N trades by entry_time,
+        # breaking exact same-bar ties by higher RVOL explosion.
+        trades_df = (
+            trades_df.sort_values(["entry_time", "rvol"], ascending=[True, False])
+            .groupby("session", sort=False)
+            .head(int(max_per_day))
+            .reset_index(drop=True)
+        )
     metrics = compute_metrics(trades_df, total_signals=total_signals, config=config)
     if daily_volume_tail:
         metrics["daily_volume_tail"] = daily_volume_tail

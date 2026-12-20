@@ -52,9 +52,9 @@ on:
         default: true
         type: boolean
       rvol:
-        description: "Minimum RVOL threshold (default 8.0x SMA(50); capped at 30x anti-climax)"
+        description: "Minimum RVOL threshold (default 15.0x SMA(50); uncapped for SIGACHI explosions)"
         required: false
-        default: "8.0"
+        default: "15.0"
         type: string
       baseline_mode:
         description: "Volume baseline mode: sma (prior N bars, default), sma_inclusive (Chartink), or median"
@@ -71,14 +71,14 @@ on:
         default: "50"
         type: string
       max_prior_vol_ratio:
-        description: "Optional dry prior-days volume filter (default 0 = disabled)"
+        description: "Dry prior-days volume filter (default 0.65 = prior 5d avg <= 65% of 20d avg; 0 to disable)"
         required: false
-        default: "0"
+        default: "0.65"
         type: string
       min_turnover:
-        description: "Min 5m candle rupee turnover (default 5000000 = ₹50 Lakh institutional liquidity)"
+        description: "Min 5m candle rupee turnover (default 10000000 = ₹1.0 Crore institutional surge)"
         required: false
-        default: "5000000"
+        default: "10000000"
         type: string
       min_body:
         description: "Min explosive bullish green candle body % (default 1.5)"
@@ -164,11 +164,11 @@ jobs:
       INPUT_MODE: ${{ inputs.mode || 'backtest' }}
       INPUT_CSV_PATH: ${{ inputs.csv_path || '' }}
       INPUT_COMMIT_REPORT: ${{ github.event_name == 'pull_request' && 'false' || (inputs.commit_report != '' && inputs.commit_report || 'true') }}
-      INPUT_RVOL: ${{ inputs.rvol || '8.0' }}
+      INPUT_RVOL: ${{ inputs.rvol || '15.0' }}
       INPUT_BASELINE_MODE: ${{ inputs.baseline_mode || 'sma' }}
       INPUT_BASELINE_BARS: ${{ inputs.baseline_bars || '50' }}
-      INPUT_MAX_PRIOR_VOL_RATIO: ${{ inputs.max_prior_vol_ratio || '0' }}
-      INPUT_MIN_TURNOVER: ${{ inputs.min_turnover || '5000000' }}
+      INPUT_MAX_PRIOR_VOL_RATIO: ${{ inputs.max_prior_vol_ratio || '0.65' }}
+      INPUT_MIN_TURNOVER: ${{ inputs.min_turnover || '10000000' }}
       INPUT_MIN_BODY: ${{ inputs.min_body || '1.5' }}
       INPUT_MIN_ATR_MULT: ${{ inputs.min_atr_mult || '5.0' }}
       INPUT_SL_BUFFER: ${{ inputs.sl_buffer || '0.02' }}
@@ -318,7 +318,7 @@ jobs:
               f"| Expectancy / Trade | `{m['expectancy_r']:+.2f}R` (`{m['avg_net_return'] * 100:+.2f}%`) |",
               f"| Max Drawdown | `{m['max_drawdown'] * 100:.2f}%` |",
               f"| Avg MFE / MAE | `{m['avg_mfe_r']:+.2f}R` / `{m['avg_mae_r']:+.2f}R` (Capture `{m['capture_efficiency'] * 100:.1f}%`) |",
-              f"| SL / EMA Trail / EOD Exits | `{m['stop_exits']}` / `{m['ema9_trail_exits']}` / `{m['eod_exits'] + m.get('end_of_data_exits', 0)}` |",
+              f"| SL / BE / Time-Stop / EMA Trail / EOD Exits | `{m['stop_exits']}` / `{m.get('be_exits', 0)}` / `{m.get('time_stop_exits', 0)}` / `{m['ema9_trail_exits']}` / `{m['eod_exits'] + m.get('end_of_data_exits', 0)}` |",
               f"| SL Shakeouts (Hit TP1 Later) | `{m['stopped_then_tp1_count']}` (`{m['stopped_then_tp1_rate'] * 100:.1f}%` of SL exits) |",
               "",
           ]
