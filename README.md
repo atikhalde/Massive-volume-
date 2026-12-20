@@ -148,8 +148,8 @@ GitHub Actions workflow
 The repository keeps **one single unified workflow** (`.github/workflows/backtest.yml` — **NSE Backtest Engine**):
 
 - Runs automatically on push, PR, weekly schedule, or via **Actions → NSE Backtest Engine → Run workflow**.
-- Executes `pytest`, downloads the **full active NSE EQ universe by default** (`symbols: ALL` via official NSE `EQUITY_L.csv`, falling back to `config/symbols.txt`) over the last **5 years** (`interval: 1d` for Yahoo 5-year history, or `5m`/`15m`/`1h`/`1m`, or a custom `csv_path` for a 5-year `5m` broker CSV).
-- Supports both `backtest` and `optimize` modes, prints Overall + **Year-by-Year** + **Top 10 Symbols** tables in the Job Summary, and uploads `backtest_report.pdf`, `trades.csv`, and `metrics.json` as the `nse-backtest-report` artifact.
+- Executes `pytest`, downloads the **full active NSE EQ universe by default** (`symbols: ALL` via official NSE `EQUITY_L.csv`, falling back to `config/symbols.txt`) on **5-minute (`5m`) candles by default** (Yahoo provides up to ~58 days of `5m` history; select `1d` for 5-year daily Yahoo history, or pass a 5-year `5m` broker CSV via `csv_path`).
+- Saves the generated **`reports/latest/backtest_report.pdf`** and `reports/latest/metrics.json` directly into the repository so you can open the PDF right in GitHub after every run, prints Overall + Session Window + Year-by-Year + Top 10 Symbols in the Job Summary, and uploads the full bundle (`backtest_report.pdf`, `trades.csv`, `metrics.json`) as the `nse-backtest-report` artifact.
 
 Tests
 

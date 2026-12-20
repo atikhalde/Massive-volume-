@@ -17,22 +17,22 @@ on:
         required: true
         default: "ALL"
         type: string
-      years:
-        description: "Lookback years from today (default 5; Yahoo caps 5m/15m at ~58d, 1h at ~720d, 1m at ~7d)"
-        required: true
-        default: "5"
-        type: string
       interval:
-        description: "Candle interval (1d for full 5-year Yahoo history; 5m for intraday or custom broker 5m CSV)"
+        description: "Candle interval (5m default; Yahoo caps 5m at ~58d, 1h at ~720d, 1d supports 5+ years)"
         required: true
-        default: "1d"
+        default: "5m"
         type: choice
         options:
-          - "1d"
           - "5m"
           - "15m"
           - "1h"
+          - "1d"
           - "1m"
+      years:
+        description: "Lookback years from today (default 5; auto-clamped to Yahoo max ~58d for 5m unless csv_path is set)"
+        required: true
+        default: "5"
+        type: string
       mode:
         description: "Execution mode: single backtest or grid optimization"
         required: true
@@ -46,6 +46,11 @@ on:
         required: false
         default: ""
         type: string
+      commit_report:
+        description: "Commit PDF report directly to reports/latest/backtest_report.pdf in the repo"
+        required: false
+        default: true
+        type: boolean
       rvol:
         description: "Minimum RVOL threshold (default 3.0)"
         required: false
@@ -98,18 +103,19 @@ on:
         type: string
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   backtest-engine:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     env:
       INPUT_SYMBOLS: ${{ inputs.symbols || 'ALL' }}
+      INPUT_INTERVAL: ${{ inputs.interval || '5m' }}
       INPUT_YEARS: ${{ inputs.years || '5' }}
-      INPUT_INTERVAL: ${{ inputs.interval || '1d' }}
       INPUT_MODE: ${{ inputs.mode || 'backtest' }}
       INPUT_CSV_PATH: ${{ inputs.csv_path || '' }}
+      INPUT_COMMIT_REPORT: ${{ github.event_name == 'pull_request' && 'false' || (inputs.commit_report != '' && inputs.commit_report || 'true') }}
       INPUT_RVOL: ${{ inputs.rvol || '3.0' }}
       INPUT_SL_BUFFER: ${{ inputs.sl_buffer || '0.02' }}
       INPUT_TP1_RR: ${{ inputs.tp1_rr || '2.0' }}
@@ -124,6 +130,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Python 3.11
         uses: actions/setup-python@v5
@@ -137,7 +145,7 @@ jobs:
       - name: Run unit tests
         run: pytest -v
 
-      - name: Prepare NSE OHLCV dataset (ALL symbols default)
+      - name: Prepare NSE 5m OHLCV dataset (ALL symbols default)
         run: |
           mkdir -p runs/engine
           if [ -n "$INPUT_CSV_PATH" ]; then
@@ -149,7 +157,6 @@ jobs:
               --symbols-file config/symbols.txt \
               --years "$INPUT_YEARS" \
               --interval "$INPUT_INTERVAL" \
-              --batch-size 80 \
               --out runs/engine/ohlcv.csv
           fi
 
@@ -178,6 +185,32 @@ jobs:
               --out runs/engine \
               --pdf-out runs/engine/backtest_report.pdf
           fi
+          ls -lh runs/engine/backtest_report.pdf runs/engine/metrics.json runs/engine/trades.csv
+
+      - name: Save PDF report into repo (reports/latest/backtest_report.pdf)
+        if: env.INPUT_COMMIT_REPORT == 'true'
+        run: |
+          mkdir -p reports/latest
+          cp runs/engine/backtest_report.pdf reports/latest/backtest_report.pdf
+          cp runs/engine/metrics.json reports/latest/metrics.json
+          if [ -f runs/engine/optimization_results.csv ]; then
+            cp runs/engine/optimization_results.csv reports/latest/optimization_results.csv
+          fi
+          # Include trades.csv in repo if <= 5 MB; larger logs remain in Actions Artifacts.
+          if [ -f runs/engine/trades.csv ] && [ "$(wc -c < runs/engine/trades.csv)" -le 5242880 ]; then
+            cp runs/engine/trades.csv reports/latest/trades.csv
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add reports/latest/
+          if ! git diff --cached --quiet; then
+            git commit -m "Update latest ${INPUT_INTERVAL} backtest PDF report [skip ci]"
+            git pull --rebase origin "${GITHUB_REF_NAME}" || true
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          else
+            echo "No changes to reports/latest/"
+          fi
 
       - name: Publish backtest report summary
         run: |
@@ -189,9 +222,15 @@ jobs:
           pf = "Inf" if m["profit_factor"] is None else f"{m['profit_factor']:.2f}"
           span = f"{m.get('start_date') or 'N/A'} to {m.get('end_date') or 'N/A'}"
           sym_count = len(m.get("by_symbol", []))
+          repo = os.environ["GITHUB_REPOSITORY"]
+          ref = os.environ["GITHUB_REF_NAME"]
+          pdf_url = f"https://github.com/{repo}/blob/{ref}/reports/latest/backtest_report.pdf"
+
           lines = [
-              f"## NSE Backtest Engine Report (`{os.environ['INPUT_MODE']}` | `{os.environ['INPUT_INTERVAL']}` | `{os.environ['INPUT_YEARS']}y`)",
-              f"Universe: `{os.environ['INPUT_SYMBOLS']}` ({sym_count} symbols with executed trades) | Span: `{span}`",
+              f"## NSE Backtest Engine Report (`{os.environ['INPUT_MODE']}` | `{os.environ['INPUT_INTERVAL']}` candles)",
+              f"Universe: `{os.environ['INPUT_SYMBOLS']}` ({sym_count} symbols with executed trades) | Trade Span: `{span}`",
+              "",
+              f"**PDF Report in Repo:** [`reports/latest/backtest_report.pdf`]({pdf_url}) *(also downloadable below under **Artifacts → nse-backtest-report**)*",
               "",
               "### Overall Performance & Accuracy",
               "| Metric | Value |",
@@ -209,6 +248,19 @@ jobs:
               f"| SL Shakeouts (Hit TP1 Later) | `{m['stopped_then_tp1_count']}` (`{m['stopped_then_tp1_rate'] * 100:.1f}%` of SL exits) |",
               "",
           ]
+          if m.get("by_session_window") and os.environ["INPUT_INTERVAL"] != "1d":
+              lines.extend([
+                  "### Session Time-Window Breakdown (IST)",
+                  "| Window | Trades | Win Rate | TP1 Accuracy | Avg Net % | Total Net % | Avg Net R |",
+                  "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+              ])
+              for w in m["by_session_window"]:
+                  lines.append(
+                      f"| {w['bucket']} | {w['trades']} | {w['win_rate'] * 100:.1f}% | "
+                      f"{w['tp1_hit_rate'] * 100:.1f}% | {w['avg_net_return'] * 100:+.2f}% | "
+                      f"{w['total_net_return'] * 100:+.2f}% | {w['avg_net_r']:+.2f}R |"
+                  )
+              lines.append("")
           if m.get("by_year"):
               lines.extend([
                   "### Year-by-Year Breakdown",
@@ -235,9 +287,6 @@ jobs:
                       f"{s['total_net_return'] * 100:+.2f}% | {s['avg_net_r']:+.2f}R |"
                   )
               lines.append("")
-          lines.append(
-              "Download **`backtest_report.pdf`**, `trades.csv`, and `metrics.json` from **Artifacts** below."
-          )
           Path(os.environ["GITHUB_STEP_SUMMARY"]).write_text("\n".join(lines) + "\n")
           PY
 
