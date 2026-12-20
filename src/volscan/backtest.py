@@ -46,6 +46,7 @@ TRADE_COLUMNS = [
     "exit_ema9",
     "atr",
     "rvol",
+    "prior_vol_dry_ratio",
     "breakout_line",
     "vwap",
     "exit_reason",
@@ -382,9 +383,11 @@ def run_backtest(
     cost_frac = config.round_trip_cost_bps / 10000.0
     total_signals = 0
     trades: list[dict] = []
+    daily_volume_tail: dict[str, list[dict]] = {}
 
     tf_series = bars["timeframe"].astype(str) if "timeframe" in bars.columns else pd.Series("5m", index=bars.index)
     sym_series = bars["symbol"].astype(str).str.upper().str.strip()
+    unique_syms = int(sym_series.nunique())
 
     for (symbol, timeframe), raw_group in bars.groupby([sym_series, tf_series], sort=False):
         if len(raw_group) < 2:
@@ -393,6 +396,34 @@ def run_backtest(
         n = len(g)
         if n < 2:
             continue
+        if unique_syms <= 5 or str(symbol) == "SIGACHI":
+            dv = (
+                g.groupby("session", sort=True)
+                .agg(
+                    daily_volume=("volume", "sum"),
+                    bars=("volume", "size"),
+                    day_close=("close", "last"),
+                    day_high=("high", "max"),
+                    recent_daily_vol=("recent_daily_vol", "first"),
+                    baseline_daily_vol=("baseline_daily_vol", "first"),
+                    prior_vol_dry_ratio=("prior_vol_dry_ratio", "first"),
+                )
+                .tail(25)
+                .reset_index()
+            )
+            daily_volume_tail[str(symbol)] = [
+                {
+                    "date": str(r["session"]),
+                    "bars": int(r["bars"]),
+                    "daily_volume": float(r["daily_volume"]),
+                    "day_high": float(r["day_high"]),
+                    "day_close": float(r["day_close"]),
+                    "prior_5d_avg": None if pd.isna(r["recent_daily_vol"]) else float(r["recent_daily_vol"]),
+                    "prior_20d_avg": None if pd.isna(r["baseline_daily_vol"]) else float(r["baseline_daily_vol"]),
+                    "dry_ratio": None if pd.isna(r["prior_vol_dry_ratio"]) else float(r["prior_vol_dry_ratio"]),
+                }
+                for _, r in dv.iterrows()
+            ]
 
         valid = qualify_signals(g, config)
         is_sig = valid.to_numpy(dtype=bool)
@@ -420,6 +451,7 @@ def run_backtest(
         emas = g["trail_ema"].to_numpy(dtype=float)
         atrs = g["atr"].to_numpy(dtype=float)
         rvols = g["rvol"].to_numpy(dtype=float)
+        dry_ratios = g["prior_vol_dry_ratio"].to_numpy(dtype=float)
         blines = g["breakout_line"].to_numpy(dtype=float)
         vwaps = g["vwap"].to_numpy(dtype=float)
         timestamps = g["timestamp"].to_numpy()
@@ -557,6 +589,7 @@ def run_backtest(
                     "exit_ema9": float(emas[exit_idx]) if not math.isnan(emas[exit_idx]) else np.nan,
                     "atr": float(atrs[i]) if not math.isnan(atrs[i]) else np.nan,
                     "rvol": float(rvols[i]),
+                    "prior_vol_dry_ratio": float(dry_ratios[i]) if not math.isnan(dry_ratios[i]) else np.nan,
                     "breakout_line": float(blines[i]),
                     "vwap": float(vwaps[i]),
                     "exit_reason": exit_reason,
@@ -576,4 +609,6 @@ def run_backtest(
 
     trades_df = pd.DataFrame(trades, columns=TRADE_COLUMNS) if trades else _empty_trades()
     metrics = compute_metrics(trades_df, total_signals=total_signals, config=config)
+    if daily_volume_tail:
+        metrics["daily_volume_tail"] = daily_volume_tail
     return trades_df, metrics

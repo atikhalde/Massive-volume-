@@ -289,3 +289,160 @@ def test_sigachi_filters_reject_flat_doji_low_turnover_and_upper_wick():
     assert s_metrics["tp1_hit_rate"] == pytest.approx(1.0)
 
 
+def test_chartink_sma50_and_dry_prior_days_filter():
+    """Verify Chartink SMA(50)*5 baseline mode and dry prior-days volume filter work without lookahead."""
+    rows = []
+    # Build 12 sessions: first 7 sessions high volume (100k/day), next 4 sessions DRY (20k/day),
+    # then Day 12 has a massive 5m breakout after 10:00 (prior_vol_dry_ratio ~= 20k / 70.9k ~= 0.28 <= 0.70)
+    base_day = datetime(2026, 12, 1, 9, 30)
+    for d in range(11):
+        day_start = base_day + timedelta(days=d)
+        bar_vol = 5000 if d < 7 else 1000
+        for b in range(20):
+            rows.append({
+                "timestamp": day_start + timedelta(minutes=5 * b),
+                "symbol": "DRYTEST",
+                "timeframe": "5m",
+                "open": 100.0,
+                "high": 100.2,
+                "low": 99.8,
+                "close": 100.0,
+                "volume": bar_vol,
+            })
+    # Day 12: 15 quiet bars (09:30 - 10:40), then explosive 5m breakout at 10:45 (> 5x SMA50)
+    d12 = base_day + timedelta(days=11)
+    for b in range(15):
+        rows.append({
+            "timestamp": d12 + timedelta(minutes=5 * b),
+            "symbol": "DRYTEST",
+            "timeframe": "5m",
+            "open": 100.0,
+            "high": 100.2,
+            "low": 99.8,
+            "close": 100.0,
+            "volume": 1000,
+        })
+    rows.append({
+        "timestamp": d12 + timedelta(minutes=75),  # 10:45 IST
+        "symbol": "DRYTEST",
+        "timeframe": "5m",
+        "open": 100.1,
+        "high": 102.4,
+        "low": 100.0,
+        "close": 102.2,
+        "volume": 35000,
+    })
+    rows.append({
+        "timestamp": d12 + timedelta(minutes=80),
+        "symbol": "DRYTEST",
+        "timeframe": "5m",
+        "open": 102.2,
+        "high": 106.5,
+        "low": 102.0,
+        "close": 105.5,
+        "volume": 12000,
+    })
+    df = pd.DataFrame(rows)
+
+    cfg_dry = StrategyConfig(
+        rvol_threshold=5.0,
+        baseline_bars=50,
+        volume_baseline_mode="sma_inclusive",
+        dry_days=4,
+        dry_baseline_days=11,
+        max_prior_vol_ratio=0.70,
+        entry_start_time="10:00",
+    )
+    trades, _ = run_backtest(df, cfg_dry)
+    assert len(trades) == 1
+    assert trades.iloc[0]["prior_vol_dry_ratio"] < 0.70
+
+    # Requiring an impossibly low dryness ratio (0.10) rejects the trade
+    cfg_too_strict = StrategyConfig(
+        rvol_threshold=5.0,
+        baseline_bars=50,
+        volume_baseline_mode="sma_inclusive",
+        dry_days=4,
+        dry_baseline_days=11,
+        max_prior_vol_ratio=0.10,
+        entry_start_time="10:00",
+    )
+    trades_strict, _ = run_backtest(df, cfg_too_strict)
+    assert len(trades_strict) == 0
+
+
+def test_entry_candle_must_close_above_vwap_ema9_and_ema15():
+    """Verify breakout candle is rejected if close <= EMA15 even when breaking prior 12-bar range."""
+    # Start high at 120 so EMA15 remains elevated (~105-108), then drop & consolidate at 100 for 12 bars,
+    # then print a 5m breakout bar closing at 102.2 (above prior 12-bar high 100.2, above EMA9 ~101.8,
+    # but STILL BELOW EMA15 ~103.5!).
+    start = datetime(2026, 12, 18, 10, 0)
+    rows = []
+    for i in range(15):
+        rows.append({
+            "timestamp": start + timedelta(minutes=5 * i),
+            "symbol": "EMA15TEST",
+            "timeframe": "5m",
+            "open": 120.0,
+            "high": 120.2,
+            "low": 119.8,
+            "close": 120.0,
+            "volume": 500,
+        })
+    for i in range(15, 28):
+        rows.append({
+            "timestamp": start + timedelta(minutes=5 * i),
+            "symbol": "EMA15TEST",
+            "timeframe": "5m",
+            "open": 100.0,
+            "high": 100.2,
+            "low": 99.8,
+            "close": 100.0,
+            "volume": 1000,
+        })
+    # Breakout bar at bar 28: closes at 102.2 (above 12-bar high 100.2, above EMA9, but below EMA15!)
+    rows.append({
+        "timestamp": start + timedelta(minutes=5 * 28),
+        "symbol": "EMA15TEST",
+        "timeframe": "5m",
+        "open": 100.1,
+        "high": 102.4,
+        "low": 100.0,
+        "close": 102.2,
+        "volume": 40000,
+    })
+    rows.append({
+        "timestamp": start + timedelta(minutes=5 * 29),
+        "symbol": "EMA15TEST",
+        "timeframe": "5m",
+        "open": 102.2,
+        "high": 105.0,
+        "low": 102.0,
+        "close": 104.5,
+        "volume": 10000,
+    })
+    df = pd.DataFrame(rows)
+
+    cfg_require_ema15 = StrategyConfig(
+        require_session_high_break=False,
+        require_above_vwap=False,
+        require_ema_trend=False,
+        require_above_ema9_ema15=True,
+        min_atr_mult=0.0,
+    )
+    trades_blocked, _ = run_backtest(df, cfg_require_ema15)
+    assert len(trades_blocked) == 0
+
+    cfg_allow_below_ema15 = StrategyConfig(
+        require_session_high_break=False,
+        require_above_vwap=False,
+        require_ema_trend=False,
+        require_above_ema9_ema15=False,
+        min_atr_mult=0.0,
+    )
+    trades_allowed, _ = run_backtest(df, cfg_allow_below_ema15)
+    assert len(trades_allowed) == 1
+
+
+
+

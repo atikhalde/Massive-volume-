@@ -113,5 +113,19 @@
       "total_net_return": 0.05783545945945941,
       "avg_net_r": 2.7414431003324036
     }
-  ]
+  ],
+  "daily_volume_tail": {
+    "SIGACHI": [
+      {
+        "date": "2026-12-18",
+        "bars": 28,
+        "daily_volume": 41301309.0,
+        "day_high": 30.69,
+        "day_close": 29.9,
+        "prior_5d_avg": null,
+        "prior_20d_avg": null,
+        "dry_ratio": null
+      }
+    ]
+  }
 }
