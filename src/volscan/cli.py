@@ -359,6 +359,23 @@ def cmd_first_cross_study(args) -> int:
     return 0
 
 
+def cmd_forensic_study(args) -> int:
+    from .forensic import run_forensic_study
+
+    bars = pd.read_csv(args.csv)
+    if args.timeframe:
+        if "timeframe" in bars.columns:
+            bars = bars[bars["timeframe"].astype(str) == args.timeframe]
+        else:
+            bars["timeframe"] = args.timeframe
+    res = run_forensic_study(bars, args.out)
+    print(
+        f"Forensic study saved to {args.out} ({res['total_symbols']} symbols, "
+        f"pool={res['pool_size']}, rockets={res['pool_rockets']} [{res['pool_rocket_rate_pct']}%])"
+    )
+    return 0
+
+
 def cmd_replay(args) -> int:
     provider = CsvReplayProvider(args.csv, delay_seconds=args.delay)
     frame = provider.load()
@@ -563,6 +580,12 @@ def build_parser() -> argparse.ArgumentParser:
     fc.add_argument("--timeframe", default="5m")
     fc.add_argument("--out", required=True, help="Output JSON path")
     fc.set_defaults(func=cmd_first_cross_study)
+
+    forensic = sub.add_parser("forensic-study", help="Deep forensic analysis of 7 gold early-entries, H25 trades & full-NSE background edge")
+    forensic.add_argument("--csv", required=True)
+    forensic.add_argument("--timeframe", default="5m")
+    forensic.add_argument("--out", required=True, help="Output JSON path")
+    forensic.set_defaults(func=cmd_forensic_study)
 
     replay = sub.add_parser("replay", help="Replay historical bars and optionally send Telegram alerts")
     replay.add_argument("--csv", required=True)
