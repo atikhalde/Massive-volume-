@@ -3,26 +3,37 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class StrategyConfig:
-    """Volume breakout and backtest conditions. All thresholds are configurable."""
+    """SIGACHI-style massive volume breakout and backtest parameters (all configurable)."""
 
-    # Signal detection
-    rvol_threshold: float = 3.0
-    breakout_lookback: int = 12
-    baseline_bars: int = 20
+    # Signal detection — tuned to isolate rare, explosive SIGACHI-like institutional breakouts
+    rvol_threshold: float = 12.0           # Massive volume surge (>= 12x median baseline)
+    breakout_lookback: int = 12            # Prior 12 bars (1h on 5m) consolidation range
+    baseline_bars: int = 20                # Volume baseline lookback
     min_baseline_observations: int = 3
-    min_close: float = 5.0
-    breakout_buffer_pct: float = 0.001
-    require_above_vwap: bool = True
+    min_close: float = 10.0                # Ignore sub-₹10 penny stocks
+    min_volume: float = 25_000.0           # Minimum candle share volume
+    min_turnover: float = 2_500_000.0      # Minimum candle rupee turnover (₹25 Lakh)
+    breakout_buffer_pct: float = 0.0075    # Close clears prior high by >= 0.75%
+    min_body_pct: float = 0.015            # Explosive green body: (close - open) / open >= 1.5%
+    min_close_pos: float = 0.70            # Close in top 30% of candle (minimal upper wick)
+    min_risk_pct: float = 0.010            # Min SL distance 1.0% (filters flat/tight chop)
+    max_risk_pct: float = 0.045            # Max SL distance 4.5% (avoids chasing blown-out spikes)
+    min_atr_mult: float = 3.0              # Sudden expansion >= 3x prior ATR out of quiet base
+    require_session_high_break: bool = True  # Must break fresh intraday Day High (not mid-day bounce)
+    require_above_vwap: bool = True        # Close > session VWAP (or 20-bar VWAP on 1d)
+    require_ema_trend: bool = True         # Close > EMA9 >= EMA20 upward momentum alignment
+    entry_start_time: str | None = "10:00" # Skip chaotic opening hour (09:15-09:55)
+    entry_end_time: str | None = "14:30"   # Skip late-session exhaustion (14:35-15:30)
     atr_period: int = 14
 
     # Backtest execution & exit rules (5m candle close entry, candle-low SL, TP1 1:2, EMA9 trail, EOD exit)
     sl_buffer_pct: float = 0.0002          # 0.02% buffer below entry candle low
     tp1_rr: float = 2.0                    # TP1 at 1:2 risk-to-reward
     tp1_partial_pct: float = 0.5           # 50% booked at TP1, 50% trailed (0.0 = trail 100%, 1.0 = exit 100% at TP1)
-    trail_ema_period: int = 9              # trail target until 5m candle closes below EMA9
-    trail_after_tp1_only: bool = True      # trail target after TP1 hit; set False to exit on close < EMA9 anytime
-    move_sl_to_breakeven_after_tp1: bool = False  # optionally move SL to entry price once TP1 is hit
-    eod_time: str | None = None            # optional HH:MM EOD exit cutoff (None = last bar of session)
+    trail_ema_period: int = 9              # Trail target until 5m candle closes below EMA9
+    trail_after_tp1_only: bool = True      # Trail target after TP1 hit; set False to exit on close < EMA9 anytime
+    move_sl_to_breakeven_after_tp1: bool = False  # Optionally move SL to entry price once TP1 is hit
+    eod_time: str | None = None            # Optional HH:MM EOD exit cutoff (None = last bar of session)
     round_trip_cost_bps: float = 20.0
 
 

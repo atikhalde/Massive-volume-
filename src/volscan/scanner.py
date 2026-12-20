@@ -6,7 +6,7 @@ from datetime import datetime
 import pandas as pd
 
 from .config import StrategyConfig
-from .indicators import add_features, prepare_bars
+from .indicators import add_features, prepare_bars, qualify_signals
 from .models import Signal
 
 log = logging.getLogger(__name__)
@@ -17,14 +17,8 @@ def scan_bars(bars: pd.DataFrame, config: StrategyConfig | None = None) -> list[
 
     config = config or StrategyConfig()
     features = add_features(prepare_bars(bars), config)
-    valid = (
-        features["rvol"].ge(config.rvol_threshold)
-        & features["is_breakout"]
-        & features["close"].ge(config.min_close)
-    )
-    if config.require_above_vwap:
-        valid &= features["above_vwap"]
-    rows = features.loc[valid & features["rvol"].notna()]
+    valid = qualify_signals(features, config)
+    rows = features.loc[valid]
     signals: list[Signal] = []
     for row in rows.itertuples(index=False):
         signals.append(

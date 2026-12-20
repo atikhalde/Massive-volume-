@@ -52,7 +52,22 @@ on:
         default: true
         type: boolean
       rvol:
-        description: "Minimum RVOL threshold (default 3.0)"
+        description: "Minimum RVOL threshold (default 12.0x for SIGACHI-style massive volume)"
+        required: false
+        default: "12.0"
+        type: string
+      min_turnover:
+        description: "Min 5m candle rupee turnover (default 2500000 = ₹25 Lakh; kills illiquid noise)"
+        required: false
+        default: "2500000"
+        type: string
+      min_body:
+        description: "Min explosive bullish green candle body % (default 1.5)"
+        required: false
+        default: "1.5"
+        type: string
+      min_atr_mult:
+        description: "Min breakout candle range / prior ATR multiple (default 3.0x)"
         required: false
         default: "3.0"
         type: string
@@ -79,7 +94,7 @@ on:
       rvol_grid:
         description: "Optimize mode: RVOL grid (comma-separated)"
         required: false
-        default: "2,3,4,5"
+        default: "8,10,15,20"
         type: string
       sl_buffer_grid:
         description: "Optimize mode: SL buffer % grid"
@@ -116,12 +131,15 @@ jobs:
       INPUT_MODE: ${{ inputs.mode || 'backtest' }}
       INPUT_CSV_PATH: ${{ inputs.csv_path || '' }}
       INPUT_COMMIT_REPORT: ${{ github.event_name == 'pull_request' && 'false' || (inputs.commit_report != '' && inputs.commit_report || 'true') }}
-      INPUT_RVOL: ${{ inputs.rvol || '3.0' }}
+      INPUT_RVOL: ${{ inputs.rvol || '12.0' }}
+      INPUT_MIN_TURNOVER: ${{ inputs.min_turnover || '2500000' }}
+      INPUT_MIN_BODY: ${{ inputs.min_body || '1.5' }}
+      INPUT_MIN_ATR_MULT: ${{ inputs.min_atr_mult || '3.0' }}
       INPUT_SL_BUFFER: ${{ inputs.sl_buffer || '0.02' }}
       INPUT_TP1_RR: ${{ inputs.tp1_rr || '2.0' }}
       INPUT_TP1_PARTIAL: ${{ inputs.tp1_partial || '0.5' }}
       INPUT_TRAIL_EMA: ${{ inputs.trail_ema || '9' }}
-      INPUT_RVOL_GRID: ${{ inputs.rvol_grid || '2,3,4,5' }}
+      INPUT_RVOL_GRID: ${{ inputs.rvol_grid || '8,10,15,20' }}
       INPUT_SL_BUFFER_GRID: ${{ inputs.sl_buffer_grid || '0.02,0.05,0.10' }}
       INPUT_TP1_RR_GRID: ${{ inputs.tp1_rr_grid || '1.5,2.0,3.0' }}
       INPUT_TP1_PARTIAL_GRID: ${{ inputs.tp1_partial_grid || '0.0,0.5,1.0' }}
@@ -166,6 +184,9 @@ jobs:
             volscan optimize \
               --csv runs/engine/ohlcv.csv \
               --timeframe "$INPUT_INTERVAL" \
+              --min-turnover "$INPUT_MIN_TURNOVER" \
+              --min-body "$INPUT_MIN_BODY" \
+              --min-atr-mult "$INPUT_MIN_ATR_MULT" \
               --rvol-grid "$INPUT_RVOL_GRID" \
               --sl-buffer-grid "$INPUT_SL_BUFFER_GRID" \
               --tp1-rr-grid "$INPUT_TP1_RR_GRID" \
@@ -178,6 +199,9 @@ jobs:
               --csv runs/engine/ohlcv.csv \
               --timeframe "$INPUT_INTERVAL" \
               --rvol "$INPUT_RVOL" \
+              --min-turnover "$INPUT_MIN_TURNOVER" \
+              --min-body "$INPUT_MIN_BODY" \
+              --min-atr-mult "$INPUT_MIN_ATR_MULT" \
               --sl-buffer "$INPUT_SL_BUFFER" \
               --tp1-rr "$INPUT_TP1_RR" \
               --tp1-partial "$INPUT_TP1_PARTIAL" \

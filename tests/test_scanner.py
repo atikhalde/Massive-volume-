@@ -10,14 +10,14 @@ from volscan.scanner import scan_bars
 def sample_bars() -> pd.DataFrame:
     start = datetime(2026, 1, 5, 9, 15)
     rows = []
-    price = 10.0
+    price = 100.0
     for i in range(32):
-        # Flat, liquid baseline, followed by a high-volume range break.
+        # Flat, liquid baseline, followed by a SIGACHI-like massive-volume range break.
         if i < 31:
             o = c = price
-            h, l, v = price + 0.02, price - 0.02, 1000
+            h, l, v = price + 0.2, price - 0.2, 2000
         else:
-            o, h, l, c, v = 10.0, 11.2, 9.98, 11.0, 12000
+            o, h, l, c, v = 100.0, 102.5, 99.9, 102.2, 40000
         rows.append({
             "timestamp": start + timedelta(minutes=5 * i), "symbol": "TEST", "timeframe": "5m",
             "open": o, "high": h, "low": l, "close": c, "volume": v,
@@ -25,23 +25,23 @@ def sample_bars() -> pd.DataFrame:
     # Add a following bar so the backtest manages the trade after entry at signal candle close.
     rows.append({
         "timestamp": start + timedelta(minutes=5 * 32), "symbol": "TEST", "timeframe": "5m",
-        "open": 11.0, "high": 11.5, "low": 10.9, "close": 11.3, "volume": 2000,
+        "open": 102.2, "high": 104.0, "low": 101.9, "close": 103.5, "volume": 10000,
     })
     return pd.DataFrame(rows)
 
 
 def test_scanner_detects_volume_breakout():
     config = StrategyConfig(
-        rvol_threshold=3, breakout_lookback=5, baseline_bars=10,
+        rvol_threshold=10, breakout_lookback=5, baseline_bars=10,
         min_baseline_observations=3, atr_period=4, require_above_vwap=True,
     )
     signals = scan_bars(sample_bars(), config)
-    assert any(s.symbol == "TEST" and s.relative_volume >= 3 for s in signals)
+    assert any(s.symbol == "TEST" and s.relative_volume >= 10 for s in signals)
 
 
 def test_backtest_enters_on_signal_close_with_low_buffer_sl_and_eod_exit():
     config = StrategyConfig(
-        rvol_threshold=3, breakout_lookback=5, baseline_bars=10,
+        rvol_threshold=10, breakout_lookback=5, baseline_bars=10,
         min_baseline_observations=3, atr_period=4,
         sl_buffer_pct=0.0002, tp1_rr=2.0, tp1_partial_pct=0.5,
         trail_ema_period=9, round_trip_cost_bps=10,
@@ -50,8 +50,8 @@ def test_backtest_enters_on_signal_close_with_low_buffer_sl_and_eod_exit():
     assert len(trades) == 1
     tr = trades.iloc[0]
     assert tr.entry_time == tr.signal_time
-    assert tr.entry_price == 11.0
-    assert abs(tr.stop_price - (9.98 * (1 - 0.0002))) < 1e-9
+    assert tr.entry_price == 102.2
+    assert abs(tr.stop_price - (99.9 * (1 - 0.0002))) < 1e-9
     assert tr.exit_reason == "eod"
     assert metrics["trades"] == 1
 
@@ -59,7 +59,7 @@ def test_backtest_enters_on_signal_close_with_low_buffer_sl_and_eod_exit():
 def test_no_signal_without_volume_and_range_break():
     data = sample_bars().iloc[:30].copy()
     config = StrategyConfig(
-        rvol_threshold=3, breakout_lookback=5, baseline_bars=10,
+        rvol_threshold=10, breakout_lookback=5, baseline_bars=10,
         min_baseline_observations=3, atr_period=4,
     )
     assert scan_bars(data, config) == []
