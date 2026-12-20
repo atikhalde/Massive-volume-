@@ -159,6 +159,12 @@ def enrich_forensic_features(bars: pd.DataFrame, cfg: StrategyConfig) -> pd.Data
 
     prior_sess_low = by_sess["low"].transform(lambda s: s.shift(1).expanding().min())
     extra["prior_session_range_pct"] = (df["prior_session_high"] - prior_sess_low) / df["day_open"].replace(0, np.nan)
+    # Session high excluding noisy 09:15-09:25 opening bars (many coiled setups like SIGACHI/CENTENKA/PARAGMILK open higher at 09:15 then coil flat!)
+    hi_ex_open = df["high"].where(df["clock_slot"] >= "09:30", np.nan)
+    prior_hi_ex_open = hi_ex_open.groupby([df["symbol"], df["timeframe"], df["session"]], sort=False).transform(
+        lambda s: s.shift(1).expanding().max()
+    )
+    extra["close_vs_sess_high_ex_open_pct"] = (df["close"] - prior_hi_ex_open) / prior_hi_ex_open.replace(0, np.nan)
 
     extra["prior_atr_pct"] = df["prior_atr"] / prev_close.replace(0, np.nan)
     # 50-bar ATR for intraday volatility squeeze
@@ -215,7 +221,7 @@ FEATURE_COLS: list[str] = [
     "prior_range_pct", "prior_24bar_range_pct", "prior_session_range_pct",
     "prior_atr_pct", "atr_squeeze_14_50", "intraday_vol_drought_12_50", "prior_6bar_max_rvol",
     "open_vs_vwap_pct", "low_above_cluster_pct", "close_vs_vwap_pct",
-    "close_vs_prior12_high_pct", "close_vs_session_high_pct",
+    "close_vs_prior12_high_pct", "close_vs_session_high_pct", "close_vs_sess_high_ex_open_pct",
     "pre_move_from_day_open_pct", "pre_move_from_12bar_low_pct",
     "ema9_slope_prev6_pct", "vwap_slope_pct",
     # Multi-day / daily background
@@ -625,6 +631,43 @@ def run_forensic_study(bars: pd.DataFrame, out_json: str | Path) -> dict:
         })
     feature_rankings.sort(key=lambda x: x["edge_rocket"], reverse=True)
 
+    # Also rank features by scale-invariant TP1 (+2R before SL within 15 bars) edge!
+    feature_rankings_tp1: list[dict] = []
+    for c in FEATURE_COLS:
+        vals = pd.to_numeric(pool_df[c], errors="coerce").to_numpy(dtype=float)
+        auc_t = _roc_auc(y_tp1, vals)
+        if auc_t is None:
+            continue
+        valid = np.isfinite(vals)
+        direction = "HIGH" if auc_t >= 0.5 else "LOW"
+        if direction == "HIGH":
+            q_cut = float(np.nanpercentile(vals[valid], 85))
+            top_mask = valid & (vals >= q_cut)
+            bot_mask = valid & (vals <= float(np.nanmedian(vals[valid])))
+        else:
+            q_cut = float(np.nanpercentile(vals[valid], 15))
+            top_mask = valid & (vals <= q_cut)
+            bot_mask = valid & (vals >= float(np.nanmedian(vals[valid])))
+        top_t = float(y_tp1[top_mask].mean()) if top_mask.any() else 0.0
+        bot_t = float(y_tp1[bot_mask].mean()) if bot_mask.any() else 0.0
+        top_r = float(y_rocket[top_mask].mean()) if top_mask.any() else 0.0
+        top_ret15 = float(pool_df.loc[top_mask, "ret15"].mean()) if top_mask.any() else 0.0
+        bot_ret15 = float(pool_df.loc[bot_mask, "ret15"].mean()) if bot_mask.any() else 0.0
+        feature_rankings_tp1.append({
+            "feature": c,
+            "dir": direction,
+            "auc_tp1": _safe_float(auc_t, 4),
+            "edge_tp1": _safe_float(abs(auc_t - 0.5), 4),
+            "top15_cut": _safe_float(q_cut, 4),
+            "top15_tp1_pct": _safe_float(top_t * 100, 2),
+            "bot50_tp1_pct": _safe_float(bot_t * 100, 2),
+            "tp1_lift_x": _safe_float(top_t / max(bot_t, 1e-6), 2),
+            "top15_rocket_pct": _safe_float(top_r * 100, 2),
+            "top15_ret15_pct": _safe_float(top_ret15 * 100, 2),
+            "bot50_ret15_pct": _safe_float(bot_ret15 * 100, 2),
+        })
+    feature_rankings_tp1.sort(key=lambda x: x["edge_tp1"], reverse=True)
+
     # Top 25 actual fastest rockets in the NSE early-ignition pool (to see what other SIGACHIs we missed!)
     top_rockets_df = pool_df[pool_df["is_rocket"] == 1].sort_values("mfe15", ascending=False).head(30)
     top_rockets = [
@@ -680,6 +723,7 @@ def run_forensic_study(bars: pd.DataFrame, out_json: str | Path) -> dict:
         "h25_autopsy": h25_autopsy,
         "h25_winner_vs_dud": h25_winner_vs_dud,
         "feature_rankings": feature_rankings,
+        "feature_rankings_tp1": feature_rankings_tp1,
         "top_rockets_in_nse": top_rockets,
     }
     Path(out_json).parent.mkdir(parents=True, exist_ok=True)

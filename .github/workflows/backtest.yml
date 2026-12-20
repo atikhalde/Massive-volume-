@@ -377,5 +377,6 @@ jobs:
             runs/engine/trades.csv
             runs/engine/metrics.json
             runs/engine/optimization_results.csv
+            runs/engine/forensic_edge.json
           if-no-files-found: ignore
           retention-days: 30
