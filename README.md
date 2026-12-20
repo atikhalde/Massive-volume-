@@ -8,15 +8,17 @@ Historical CSV replay and backtesting are usable now. Yahoo Finance download is 
 
 No exchange/broker order placement is implemented.
 
-Signal definition (defaults; all configurable)
+Signal definition (SIGACHI-grade defaults; all configurable)
 
-On a completed 1m or 5m candle, alert when:
+On a completed 5m (or 1m) candle, alert only on genuine SIGACHI-like explosive institutional breakouts:
 
-- Candle volume is at least 3× the median baseline. The preferred baseline is that instrument/timeframe's same clock-slot across prior sessions; if the history is too short, it falls back to the previous 20 bars. The current candle is excluded.
-- Candle close clears the prior 12-bar high by 0.1%.
-- Close is above that session's cumulative VWAP and is at least ₹5.
+- **Massive Relative Volume**: Candle volume is at least **12×** (`--rvol 12`) the median same-clock-slot baseline (falling back to prior 20 bars), excluding the current candle.
+- **Institutional Liquidity**: Minimum **₹25 Lakh** single-candle rupee turnover (`--min-turnover 2500000`), **25,000 shares** (`--min-volume 25000`), and price **≥ ₹10** (`--min-price 10`).
+- **Fresh Day-High & Range Breakout**: Close clears both the prior 12-bar high and the intraday session Day High by **≥ 0.75%** (`--breakout-buffer 0.75`).
+- **Explosive Bullish Candle Quality**: Green body **≥ 1.5%** (`--min-body 1.5`), close in the top 30% of candle range (`--min-close-pos 0.70`), sudden volatility expansion **≥ 3.0× prior ATR** (`--min-atr-mult 3.0`), and healthy SL risk distance **1.0%–4.5%** (`--min-risk 1.0 --max-risk 4.5`) to eliminate flat-bar 0-range bugs and overextended spikes.
+- **Trend & Prime Intraday Window**: Close above session VWAP with `Close > EMA9 >= EMA20`, within **10:00–14:30 IST** (`--entry-start 10:00 --entry-end 14:30`).
 
-These are initial research settings, not optimized parameters or investment advice. For NSE names, a production configuration should additionally apply instrument eligibility, liquidity/turnover, circuit/auction, bad-tick and corporate-action filters.
+All thresholds are configurable research defaults, not investment advice. For live NSE production alerts, also enforce broker feed health, circuit/auction, bad-tick and corporate-action checks.
 
 CSV schema
 

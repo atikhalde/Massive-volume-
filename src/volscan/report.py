@@ -561,12 +561,12 @@ def generate_pdf_report(
         else f"{config.entry_start_time or '09:15'} - {config.entry_end_time or '15:30'} IST"
     )
     candle_label = (
-        f"Body >={config.min_body_pct * 100:.1f}%, Pos >={config.min_close_pos * 100:.0f}%, "
-        f"ATR >={config.min_atr_mult:g}x, Risk {config.min_risk_pct * 100:.1f}-{config.max_risk_pct * 100:.1f}%"
+        f"Body>={config.min_body_pct * 100:.1f}%, Pos>={config.min_close_pos * 100:.0f}%, "
+        f"ATR>={config.min_atr_mult:g}x, SL {config.min_risk_pct * 100:.1f}-{config.max_risk_pct * 100:.1f}%"
     )
     trend_parts = []
     if config.require_session_high_break and not is_multiday_tf:
-        trend_parts.append("DayHigh")
+        trend_parts.append("DayHi")
     if config.require_above_vwap:
         trend_parts.append("VWAP")
     if config.require_ema_trend:
@@ -581,7 +581,7 @@ def generate_pdf_report(
         ["EOD / Final Exit", eod_label, "Trend & Entry Window", f"{trend_label} | {window_label}"],
         ["SL to BE @ TP1", "Yes" if config.move_sl_to_breakeven_after_tp1 else "No (keep initial SL)", "Round-Trip Cost", f"{config.round_trip_cost_bps:g} bps ({config.round_trip_cost_bps / 100:.2f}%)"],
     ]
-    story.append(_styled_table(cfg_rows, [94, 168, 102, 159], font_size=7.4))
+    story.append(_styled_table(cfg_rows, [86, 162, 96, 179], font_size=7.3))
     story.append(Spacer(1, 6))
 
     # --- Detailed Performance & Accuracy Diagnostics Table ---
@@ -730,6 +730,8 @@ def generate_pdf_report(
                 if is_multiday_tf
                 else f"{entry_dt.strftime('%H:%M')}-{exit_dt.strftime('%H:%M')}"
             )
+            rvol_v = float(tr["rvol"])
+            rvol_str = f"{rvol_v / 1000:.1f}kx" if rvol_v >= 1000 else f"{rvol_v:.1f}x"
             t_rows.append([
                 Paragraph(str(tr["symbol"])[:14], cell_txt_style),
                 Paragraph(date_str, cell_txt_style),
@@ -740,13 +742,13 @@ def generate_pdf_report(
                 Paragraph(f"{tr['exit_price']:.2f}", cell_txt_style),
                 Paragraph("Yes" if bool(tr["tp1_hit"]) else "No", cell_txt_style),
                 Paragraph(str(tr["exit_reason"]), cell_txt_style),
-                Paragraph(f"{tr['rvol']:.1f}x", cell_txt_style),
+                Paragraph(rvol_str, cell_txt_style),
                 Paragraph(f"{tr['net_return'] * 100:+.2f}%", cell_txt_style),
                 Paragraph(f"{tr['net_r']:+.2f}R", cell_txt_style),
                 Paragraph(f"{tr['mfe_r']:+.1f}/{tr['mae_r']:+.1f}", cell_txt_style),
                 Paragraph(str(int(tr["holding_bars"])), cell_txt_style),
             ])
-        raw_w = [60, 46, 46, 36, 36, 36, 36, 21, 41, 34, 36, 32, 40, 23]
+        raw_w = [56, 45, 45, 35, 35, 35, 35, 25, 41, 34, 36, 32, 41, 28]
         scale = CONTENT_WIDTH / sum(raw_w)
         t_widths = [w * scale for w in raw_w]
         story.append(_styled_table(t_rows, t_widths, font_size=6.2))
