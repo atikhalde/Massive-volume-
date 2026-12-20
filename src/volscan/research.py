@@ -528,64 +528,85 @@ def run_first_cross_study(bars: pd.DataFrame, out_json: str | Path) -> dict:
     )
     forensic_audit = _run_forensic_fc_audit(bars, precomputed, audit_base)
 
-    # True First-Cross variants: EVERY variant strictly requires require_first_cross_all3=True!
+    # True First-Cross variants built directly from the forensic audit winners:
+    # local_rvol >= 15x (58.8% WR, PF 2.49), DHi >= -0.3% (47.7% WR, PF 1.70), tight coil <= 0.6%, fresh cross!
     fc = replace(
         audit_base,
+        require_first_cross_all3=True,
+        first_cross_max_bars=1,
+        first_cross_min_below_bars=5,
+        require_ema_trend=False,
+        require_session_high_break=True,
+        session_high_buffer_pct=-0.003,     # Within 0.3% of Day High (catches SIGACHI -0.18%, PARAGMILK -0.11%, CENTENKA +0.02%!)
+        require_breakout=True,
+        breakout_buffer_pct=0.005,          # >= +0.5% above 12-bar consolidation high
+        rvol_threshold=7.0,
+        min_local_rvol=15.0,                # Forensic #1 winner: >= 15x quiet 12-bar coil volume!
+        max_prior_vol_ratio=0.65,
+        min_volume=0.0,
         min_turnover=2_500_000.0,
-        min_close_pos=0.65,
+        min_body_pct=0.010,
+        min_close_pos=0.70,
+        min_risk_pct=0.008,
+        max_risk_pct=0.045,
+        min_atr_mult=3.0,
+        max_coil_spread_pct=0.006,
+        max_vwap_ext_pct=0.030,
         skip_lunch_window=True,
+        entry_mode="close",
+        be_trigger_r=None,
     )
 
     variants: list[tuple[str, StrategyConfig]] = [
-        ("00_CURRENT_CHAMP_V2", base_current),
+        ("00_CURRENT_CHAMP_V2_LATE", base_current),
 
-        # 1. Fresh Cross Discipline (min_below_bars & first_cross_of_day)
-        ("M01_fc_minBelow3_rvol8_close", replace(fc, first_cross_min_below_bars=3, rvol_threshold=8.0)),
-        ("M02_fc_minBelow5_rvol8_close", replace(fc, first_cross_min_below_bars=5, rvol_threshold=8.0)),
-        ("M03_fc_minBelow8_rvol8_close", replace(fc, first_cross_min_below_bars=8, rvol_threshold=8.0)),
-        ("M04_fc_minBelow12_rvol8_close", replace(fc, first_cross_min_below_bars=12, rvol_threshold=8.0)),
-        ("M05_fc_1stOfDay_rvol8_close", replace(fc, only_first_cross_of_day=True, rvol_threshold=8.0)),
-        ("M06_fc_minBelow5_rvol8_confHi", replace(fc, first_cross_min_below_bars=5, rvol_threshold=8.0, entry_mode="confirm_high")),
-        ("M07_fc_minBelow8_rvol8_confHi", replace(fc, first_cross_min_below_bars=8, rvol_threshold=8.0, entry_mode="confirm_high")),
-        ("M08_fc_1stOfDay_rvol8_confHi", replace(fc, only_first_cross_of_day=True, rvol_threshold=8.0, entry_mode="confirm_high")),
+        # STRICT FIRST-CROSS (K=1) — Close Entry (enters on the EXACT first-cross candle!)
+        ("FC01_k1_minB5_lrv15_rvol7_dhi-0.3_dry0.65_close", fc),
+        ("FC02_k1_minB5_lrv15_rvol7_dhi-0.3_dry0.65_confHi", replace(fc, entry_mode="confirm_high")),
+        ("FC03_k1_minB5_lrv15_rvol7_dhi-0.3_dry0.65_be1R_confHi", replace(fc, entry_mode="confirm_high", be_trigger_r=1.0)),
+        ("FC04_k1_minB5_lrv15_rvol10_dhi-0.3_dry0.65_close", replace(fc, rvol_threshold=10.0)),
+        ("FC05_k1_minB5_lrv15_rvol10_dhi-0.3_dry0.65_confHi", replace(fc, rvol_threshold=10.0, entry_mode="confirm_high")),
+        ("FC06_k1_minB5_lrv15_rvol15_dhi-0.3_dry0.65_close", replace(fc, rvol_threshold=15.0)),
+        ("FC07_k1_minB5_lrv15_rvol15_dhi-0.3_dry0.65_confHi", replace(fc, rvol_threshold=15.0, entry_mode="confirm_high")),
+        ("FC08_k1_minB5_lrv15_rvol15_dhi-0.3_dry0.65_be1R_confHi", replace(fc, rvol_threshold=15.0, entry_mode="confirm_high", be_trigger_r=1.0)),
+        ("FC09_k1_minB5_lrv20_rvol10_dhi-0.3_dry0.65_close", replace(fc, min_local_rvol=20.0, rvol_threshold=10.0)),
+        ("FC10_k1_minB5_lrv20_rvol10_dhi-0.3_dry0.65_confHi", replace(fc, min_local_rvol=20.0, rvol_threshold=10.0, entry_mode="confirm_high")),
+        ("FC11_k1_minB5_lrv20_rvol15_dhi-0.3_dry0.65_close", replace(fc, min_local_rvol=20.0, rvol_threshold=15.0)),
+        ("FC12_k1_minB5_lrv20_rvol15_dhi-0.3_dry0.65_confHi", replace(fc, min_local_rvol=20.0, rvol_threshold=15.0, entry_mode="confirm_high")),
 
-        # 2. Base Quality (flat open base, non-falling VWAP, coil squeeze, dry prior days)
-        ("M09_fc_minB5_flatBase_rvol8_close", replace(fc, first_cross_min_below_bars=5, require_flat_base_open=True, rvol_threshold=8.0)),
-        ("M10_fc_minB5_flatBase_vwapUp_rvol8_close", replace(fc, first_cross_min_below_bars=5, require_flat_base_open=True, require_vwap_non_falling=True, rvol_threshold=8.0)),
-        ("M11_fc_minB5_flatBase_vwapUp_rvol8_confHi", replace(fc, first_cross_min_below_bars=5, require_flat_base_open=True, require_vwap_non_falling=True, rvol_threshold=8.0, entry_mode="confirm_high")),
-        ("M12_fc_minB8_flatBase_coil0.5_rvol8_confHi", replace(fc, first_cross_min_below_bars=8, require_flat_base_open=True, max_coil_spread_pct=0.005, rvol_threshold=8.0, entry_mode="confirm_high")),
-        ("M13_fc_minB8_flatBase_coil0.5_dry0.65_confHi", replace(fc, first_cross_min_below_bars=8, require_flat_base_open=True, max_coil_spread_pct=0.005, max_prior_vol_ratio=0.65, rvol_threshold=8.0, entry_mode="confirm_high")),
-        ("M14_fc_minB8_flatBase_coil0.5_dryNone_rvol10_confHi", replace(fc, first_cross_min_below_bars=8, require_flat_base_open=True, max_coil_spread_pct=0.005, max_prior_vol_ratio=None, rvol_threshold=10.0, entry_mode="confirm_high")),
-        ("M15_fc_minB5_dryNone_turn1Cr_rvol8_confHi", replace(fc, first_cross_min_below_bars=5, min_turnover=10_000_000.0, rvol_threshold=8.0, entry_mode="confirm_high")),
-        ("M16_fc_minB5_dryNone_turn1Cr_rvol10_close", replace(fc, first_cross_min_below_bars=5, min_turnover=10_000_000.0, rvol_threshold=10.0, entry_mode="close")),
+        # STRICT FIRST-CROSS (K=1) — With EMA9>=EMA20 & No Dry Filter & Dry 0.80
+        ("FC13_k1_minB5_lrv15_rvol10_emaOk_dry0.65_confHi", replace(fc, rvol_threshold=10.0, require_ema_trend=True, entry_mode="confirm_high")),
+        ("FC14_k1_minB5_lrv15_rvol10_emaOk_dryNone_confHi", replace(fc, rvol_threshold=10.0, require_ema_trend=True, max_prior_vol_ratio=None, entry_mode="confirm_high")),
+        ("FC15_k1_minB5_lrv15_rvol15_emaOk_dryNone_confHi", replace(fc, rvol_threshold=15.0, require_ema_trend=True, max_prior_vol_ratio=None, entry_mode="confirm_high")),
+        ("FC16_k1_minB5_lrv15_rvol15_emaOk_dryNone_close", replace(fc, rvol_threshold=15.0, require_ema_trend=True, max_prior_vol_ratio=None, entry_mode="close")),
+        ("FC17_k1_minB5_lrv15_rvol15_dryNone_close", replace(fc, rvol_threshold=15.0, max_prior_vol_ratio=None, entry_mode="close")),
+        ("FC18_k1_minB5_lrv15_rvol15_dryNone_confHi", replace(fc, rvol_threshold=15.0, max_prior_vol_ratio=None, entry_mode="confirm_high")),
+        ("FC19_k1_minB5_lrv20_rvol15_dryNone_confHi", replace(fc, min_local_rvol=20.0, rvol_threshold=15.0, max_prior_vol_ratio=None, entry_mode="confirm_high")),
+        ("FC20_k1_minB5_lrv20_rvol15_dryNone_close", replace(fc, min_local_rvol=20.0, rvol_threshold=15.0, max_prior_vol_ratio=None, entry_mode="close")),
 
-        # 3. Stop-Loss & Breakeven Adaptation for Tight First-Cross Candles!
-        ("M17_fc_minB5_rvol10_slSwing3_beNone_close", replace(fc, first_cross_min_below_bars=5, rvol_threshold=10.0, sl_mode="swing_low_3", be_trigger_r=None)),
-        ("M18_fc_minB5_rvol10_slSwing3_be1R_close", replace(fc, first_cross_min_below_bars=5, rvol_threshold=10.0, sl_mode="swing_low_3", be_trigger_r=1.0)),
-        ("M19_fc_minB5_rvol10_slSwing3_be1R_confHi", replace(fc, first_cross_min_below_bars=5, rvol_threshold=10.0, sl_mode="swing_low_3", be_trigger_r=1.0, entry_mode="confirm_high")),
-        ("M20_fc_minB5_rvol10_slVwap_be1R_close", replace(fc, first_cross_min_below_bars=5, rvol_threshold=10.0, sl_mode="vwap", be_trigger_r=1.0)),
-        ("M21_fc_minB5_rvol10_slLow_beNone_confHi", replace(fc, first_cross_min_below_bars=5, rvol_threshold=10.0, sl_mode="candle_low", be_trigger_r=None, entry_mode="confirm_high")),
-        ("M22_fc_minB5_rvol10_slLow_be1.5R_confHi", replace(fc, first_cross_min_below_bars=5, rvol_threshold=10.0, sl_mode="candle_low", be_trigger_r=1.5, entry_mode="confirm_high")),
+        # STRICT FIRST-CROSS (K=1) — Higher Conviction: ATR>=4x, Body>=1.2/1.5%, Brk>=0.7/1.0%, DayHigh >= 0% / -0.3%
+        ("FC21_k1_minB8_lrv15_rvol12_atr3_brk0.7_dhi-0.3_confHi", replace(fc, first_cross_min_below_bars=8, rvol_threshold=12.0, breakout_buffer_pct=0.007, entry_mode="confirm_high")),
+        ("FC22_k1_minB8_lrv15_rvol12_atr3_brk0.7_dhi-0.3_close", replace(fc, first_cross_min_below_bars=8, rvol_threshold=12.0, breakout_buffer_pct=0.007, entry_mode="close")),
+        ("FC23_k1_minB5_lrv15_rvol15_atr4_body1.1_dhi-0.3_confHi", replace(fc, rvol_threshold=15.0, min_atr_mult=4.0, min_body_pct=0.011, entry_mode="confirm_high")),
+        ("FC24_k1_minB5_lrv15_rvol15_atr4_body1.1_dhi-0.3_close", replace(fc, rvol_threshold=15.0, min_atr_mult=4.0, min_body_pct=0.011, entry_mode="close")),
+        ("FC25_k1_minB5_lrv15_rvol15_atr4_body1.1_dryNone_confHi", replace(fc, rvol_threshold=15.0, min_atr_mult=4.0, min_body_pct=0.011, max_prior_vol_ratio=None, entry_mode="confirm_high")),
+        ("FC26_k1_minB5_lrv15_rvol15_atr4_body1.1_dry0.80_confHi", replace(fc, rvol_threshold=15.0, min_atr_mult=4.0, min_body_pct=0.011, max_prior_vol_ratio=0.80, entry_mode="confirm_high")),
+        ("FC27_k1_minB1_lrv15_rvol15_atr4_body1.1_dry0.65_confHi", replace(fc, first_cross_min_below_bars=1, rvol_threshold=15.0, min_atr_mult=4.0, min_body_pct=0.011, entry_mode="confirm_high")),
+        ("FC28_k1_minB1_lrv15_rvol15_atr4_body1.1_dry0.65_be1R_confHi", replace(fc, first_cross_min_below_bars=1, rvol_threshold=15.0, min_atr_mult=4.0, min_body_pct=0.011, be_trigger_r=1.0, entry_mode="confirm_high")),
+        ("FC29_k1_minB1_lrv15_rvol15_atr4_body1.1_dry0.65_be1.5R_confHi", replace(fc, first_cross_min_below_bars=1, rvol_threshold=15.0, min_atr_mult=4.0, min_body_pct=0.011, be_trigger_r=1.5, entry_mode="confirm_high")),
+        ("FC30_k1_minB1_lrv15_rvol15_atr4_body1.1_dry0.65_close", replace(fc, first_cross_min_below_bars=1, rvol_threshold=15.0, min_atr_mult=4.0, min_body_pct=0.011, entry_mode="close")),
 
-        # 4. High-Conviction Institutional First-Cross (Large Turnover + Strong Body + Day High Proximity + Tight Coil)
-        ("M23_fc_minB5_rvol12_atr3_body1_dhi0_confHi", replace(fc, first_cross_min_below_bars=5, rvol_threshold=12.0, min_atr_mult=3.0, min_body_pct=0.010, require_session_high_break=True, session_high_buffer_pct=0.0, entry_mode="confirm_high")),
-        ("M24_fc_minB5_rvol12_atr3_body1_dhi0.5_confHi", replace(fc, first_cross_min_below_bars=5, rvol_threshold=12.0, min_atr_mult=3.0, min_body_pct=0.010, require_session_high_break=True, session_high_buffer_pct=0.005, entry_mode="confirm_high")),
-        ("M25_fc_minB5_rvol12_atr3_body1_dhi1.0_confHi", replace(fc, first_cross_min_below_bars=5, rvol_threshold=12.0, min_atr_mult=3.0, min_body_pct=0.010, require_session_high_break=True, session_high_buffer_pct=0.010, entry_mode="confirm_high")),
-        ("M26_fc_minB5_rvol15_atr3_body1.5_dhi0_confHi", replace(fc, first_cross_min_below_bars=5, rvol_threshold=15.0, min_atr_mult=3.0, min_body_pct=0.015, require_session_high_break=True, session_high_buffer_pct=0.0, entry_mode="confirm_high")),
-        ("M27_fc_minB5_rvol15_atr3_body1.5_dhi0.5_confHi", replace(fc, first_cross_min_below_bars=5, rvol_threshold=15.0, min_atr_mult=3.0, min_body_pct=0.015, require_session_high_break=True, session_high_buffer_pct=0.005, entry_mode="confirm_high")),
-        ("M28_fc_minB5_rvol15_atr3_body1.5_dhi1.0_confHi", replace(fc, first_cross_min_below_bars=5, rvol_threshold=15.0, min_atr_mult=3.0, min_body_pct=0.015, require_session_high_break=True, session_high_buffer_pct=0.010, entry_mode="confirm_high")),
-        ("M29_fc_minB5_rvol15_atr3_body1.5_dhi-0.5_coil0.5_confHi", replace(fc, first_cross_min_below_bars=5, rvol_threshold=15.0, min_atr_mult=3.0, min_body_pct=0.015, require_session_high_break=True, session_high_buffer_pct=-0.005, max_coil_spread_pct=0.005, entry_mode="confirm_high")),
-        ("M30_fc_minB5_rvol15_atr3_body1.5_dhi-0.5_coil0.5_close", replace(fc, first_cross_min_below_bars=5, rvol_threshold=15.0, min_atr_mult=3.0, min_body_pct=0.015, require_session_high_break=True, session_high_buffer_pct=-0.005, max_coil_spread_pct=0.005, entry_mode="close")),
-        ("M31_fc_minB5_rvol10_lrv15_atr3.5_coil0.5_turn50L_confHi", replace(fc, first_cross_min_below_bars=5, rvol_threshold=10.0, min_local_rvol=15.0, min_atr_mult=3.5, max_coil_spread_pct=0.005, min_turnover=5_000_000.0, entry_mode="confirm_high")),
-        ("M32_fc_minB5_rvol10_lrv15_atr3.5_coil0.5_turn50L_close", replace(fc, first_cross_min_below_bars=5, rvol_threshold=10.0, min_local_rvol=15.0, min_atr_mult=3.5, max_coil_spread_pct=0.005, min_turnover=5_000_000.0, entry_mode="close")),
-        ("M33_fc_minB8_rvol12_atr3_coil0.6_brk1.0_dhi-0.3_confHi", replace(fc, first_cross_min_below_bars=8, rvol_threshold=12.0, min_atr_mult=3.0, max_coil_spread_pct=0.006, require_breakout=True, breakout_buffer_pct=0.010, require_session_high_break=True, session_high_buffer_pct=-0.003, entry_mode="confirm_high")),
-        ("M34_fc_minB8_rvol12_atr3_coil0.6_brk1.0_dhi-0.3_close", replace(fc, first_cross_min_below_bars=8, rvol_threshold=12.0, min_atr_mult=3.0, max_coil_spread_pct=0.006, require_breakout=True, breakout_buffer_pct=0.010, require_session_high_break=True, session_high_buffer_pct=-0.003, entry_mode="close")),
-        ("M35_fc_1stOfDay_coil0.5_flatBase_rvol10_atr3_confHi", replace(fc, only_first_cross_of_day=True, max_coil_spread_pct=0.005, require_flat_base_open=True, rvol_threshold=10.0, min_atr_mult=3.0, entry_mode="confirm_high")),
-        ("M36_fc_1stOfDay_coil0.5_flatBase_rvol10_atr3_close", replace(fc, only_first_cross_of_day=True, max_coil_spread_pct=0.005, require_flat_base_open=True, rvol_threshold=10.0, min_atr_mult=3.0, entry_mode="close")),
-        ("M37_fc2_minB5_coil0.6_rvol15_atr3_body1.2_dhi0_confHi", replace(fc, first_cross_max_bars=2, first_cross_min_below_bars=5, max_coil_spread_pct=0.006, rvol_threshold=15.0, min_atr_mult=3.0, min_body_pct=0.012, require_session_high_break=True, session_high_buffer_pct=0.0, entry_mode="confirm_high")),
-        ("M38_fc2_minB5_coil0.6_rvol15_atr3_body1.2_dhi-0.3_confHi", replace(fc, first_cross_max_bars=2, first_cross_min_below_bars=5, max_coil_spread_pct=0.006, rvol_threshold=15.0, min_atr_mult=3.0, min_body_pct=0.012, require_session_high_break=True, session_high_buffer_pct=-0.003, entry_mode="confirm_high")),
-        ("M39_fc2_minB5_coil0.6_rvol15_atr3_body1.2_dhi-0.3_dry0.65_confHi", replace(fc, first_cross_max_bars=2, first_cross_min_below_bars=5, max_coil_spread_pct=0.006, rvol_threshold=15.0, min_atr_mult=3.0, min_body_pct=0.012, require_session_high_break=True, session_high_buffer_pct=-0.003, max_prior_vol_ratio=0.65, entry_mode="confirm_high")),
-        ("M40_fc2_minB5_coil0.6_rvol15_atr3_body1.2_dhi-0.3_dry0.65_close", replace(fc, first_cross_max_bars=2, first_cross_min_below_bars=5, max_coil_spread_pct=0.006, rvol_threshold=15.0, min_atr_mult=3.0, min_body_pct=0.012, require_session_high_break=True, session_high_buffer_pct=-0.003, max_prior_vol_ratio=0.65, entry_mode="close")),
+        # FIRST-2-BAR FRESH CROSS (K=2) — Catches SIGACHI 14:20, CENTENKA 10:45, PARAGMILK 11:00, SPMLINFRA 12:10/15!
+        ("FC31_k2_minB5_lrv15_rvol15_atr3_body1.1_dry0.65_confHi", replace(fc, first_cross_max_bars=2, rvol_threshold=15.0, min_body_pct=0.011, entry_mode="confirm_high")),
+        ("FC32_k2_minB5_lrv15_rvol15_atr3_body1.1_dry0.65_be1R_confHi", replace(fc, first_cross_max_bars=2, rvol_threshold=15.0, min_body_pct=0.011, be_trigger_r=1.0, entry_mode="confirm_high")),
+        ("FC33_k2_minB5_lrv15_rvol15_atr3_body1.1_dry0.65_close", replace(fc, first_cross_max_bars=2, rvol_threshold=15.0, min_body_pct=0.011, entry_mode="close")),
+        ("FC34_k2_minB5_lrv15_rvol15_atr4_body1.1_dry0.65_be1R_confHi", replace(fc, first_cross_max_bars=2, rvol_threshold=15.0, min_atr_mult=4.0, min_body_pct=0.011, be_trigger_r=1.0, entry_mode="confirm_high")),
+        ("FC35_k2_minB5_lrv15_rvol15_atr3_body1.1_dryNone_be1R_confHi", replace(fc, first_cross_max_bars=2, rvol_threshold=15.0, min_body_pct=0.011, max_prior_vol_ratio=None, be_trigger_r=1.0, entry_mode="confirm_high")),
+        ("FC36_k2_minB1_lrv15_rvol15_atr4_body1.2_dhi0_dry0.65_be1R_confHi", replace(fc, first_cross_max_bars=2, first_cross_min_below_bars=1, rvol_threshold=15.0, min_atr_mult=4.0, min_body_pct=0.012, session_high_buffer_pct=0.0, be_trigger_r=1.0, entry_mode="confirm_high")),
+        ("FC37_k2_minB1_lrv15_rvol15_atr4_body1.2_dhi0.5_dry0.65_be1R_confHi", replace(fc, first_cross_max_bars=2, first_cross_min_below_bars=1, rvol_threshold=15.0, min_atr_mult=4.0, min_body_pct=0.012, session_high_buffer_pct=0.005, be_trigger_r=1.0, entry_mode="confirm_high")),
+        ("FC38_k2_minB1_lrv15_rvol15_atr3_body1.5_dhi0_dry0.65_be1R_confHi", replace(fc, first_cross_max_bars=2, first_cross_min_below_bars=1, rvol_threshold=15.0, min_atr_mult=3.0, min_body_pct=0.015, session_high_buffer_pct=0.0, be_trigger_r=1.0, entry_mode="confirm_high")),
+        ("FC39_k1_minB1_lrv15_rvol15_atr3_body1.5_dhi-0.3_dry0.65_be1R_confHi", replace(fc, first_cross_max_bars=1, first_cross_min_below_bars=1, rvol_threshold=15.0, min_atr_mult=3.0, min_body_pct=0.015, session_high_buffer_pct=-0.003, be_trigger_r=1.0, entry_mode="confirm_high")),
+        ("FC40_k1_minB1_lrv15_rvol15_atr3_body1.5_dhi-0.3_dry0.65_close", replace(fc, first_cross_max_bars=1, first_cross_min_below_bars=1, rvol_threshold=15.0, min_atr_mult=3.0, min_body_pct=0.015, session_high_buffer_pct=-0.003, be_trigger_r=None, entry_mode="close")),
     ]
 
     results = {
