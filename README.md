@@ -57,6 +57,8 @@ volscan backtest --csv data/sigachi_sample_5m.csv --timeframe 5m --out runs/siga
 volscan replay --csv data/sigachi_sample_5m.csv --timeframe 5m --delay 0.05
 ```
 
+See `reports/backtest_report.md` (with `reports/sigachi_sample_5m/trades.csv` and `metrics.json`) for the committed sample backtest report.
+
 Backtest
 
 ```bash
