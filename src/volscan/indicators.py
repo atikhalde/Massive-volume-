@@ -136,10 +136,13 @@ def add_features(bars: pd.DataFrame, config) -> pd.DataFrame:
     df["is_session_high_break"] = df["close"] > (df["prior_session_high"] * (1 + config.breakout_buffer_pct))
 
     df["ema9"] = by_symbol["close"].transform(lambda s: s.ewm(span=9, adjust=False).mean())
+    df["ema15"] = by_symbol["close"].transform(lambda s: s.ewm(span=15, adjust=False).mean())
     df["ema20"] = by_symbol["close"].transform(lambda s: s.ewm(span=20, adjust=False).mean())
     trail_span = max(2, int(getattr(config, "trail_ema_period", 9)))
     if trail_span == 9:
         df["trail_ema"] = df["ema9"]
+    elif trail_span == 15:
+        df["trail_ema"] = df["ema15"]
     elif trail_span == 20:
         df["trail_ema"] = df["ema20"]
     else:
@@ -149,7 +152,8 @@ def add_features(bars: pd.DataFrame, config) -> pd.DataFrame:
     df["breakout_line"] = df["prior_range_high"] * (1 + config.breakout_buffer_pct)
     df["is_breakout"] = df["close"] > df["breakout_line"]
     df["above_vwap"] = df["close"] > df["vwap"]
-    df["ema_trend_ok"] = (df["close"] > df["ema9"]) & (df["ema9"] >= df["ema20"])
+    df["above_ema9_ema15"] = (df["close"] > df["ema9"]) & (df["close"] > df["ema15"])
+    df["ema_trend_ok"] = df["above_ema9_ema15"] & (df["ema9"] >= df["ema20"])
     return df
 
 
@@ -178,6 +182,8 @@ def qualify_signals(features: pd.DataFrame, config) -> pd.Series:
         valid &= features["atr_mult"].notna() & features["atr_mult"].ge(config.min_atr_mult)
     if config.require_above_vwap:
         valid &= features["above_vwap"]
+    if getattr(config, "require_above_ema9_ema15", True):
+        valid &= features["above_ema9_ema15"]
     if getattr(config, "require_ema_trend", False):
         valid &= features["ema_trend_ok"]
     max_dry = getattr(config, "max_prior_vol_ratio", None)

@@ -16,7 +16,8 @@ On a completed 5m (or 1m) candle, alert only on genuine SIGACHI-like explosive i
 - **Institutional Liquidity**: Minimum **₹25 Lakh** single-candle rupee turnover (`--min-turnover 2500000`), **25,000 shares** (`--min-volume 25000`), and price **≥ ₹10** (`--min-price 10`).
 - **Fresh Day-High & Range Breakout**: Close clears both the prior 12-bar high and the intraday session Day High by **≥ 0.75%** (`--breakout-buffer 0.75`).
 - **Explosive Bullish Candle Quality**: Green body **≥ 1.5%** (`--min-body 1.5`), close in the top 30% of candle range (`--min-close-pos 0.70`), sudden volatility expansion **≥ 3.0× prior ATR** (`--min-atr-mult 3.0`), and healthy SL risk distance **1.0%–4.5%** (`--min-risk 1.0 --max-risk 4.5`) to eliminate flat-bar 0-range bugs and overextended spikes.
-- **Trend & Prime Intraday Window**: Close above session VWAP with `Close > EMA9 >= EMA20`, within **10:00–14:30 IST** (`--entry-start 10:00 --entry-end 14:30`).
+- **Trend & Prime Intraday Window**: Entry candle must close **above session VWAP, EMA9, and EMA15** (`Close > VWAP`, `Close > EMA9`, `Close > EMA15`, and `EMA9 >= EMA20`), within **10:00–14:30 IST** (`--entry-start 10:00 --entry-end 14:30`).
+- **Optional Chartink SMA & Dry-Volume Modes**: Supports `--baseline-mode sma_inclusive --baseline-bars 50 --rvol 5` (Chartink `[0] 5m Vol > SMA(Vol, 50) * 5`) and prior-days dry-volume filtering via `--max-prior-vol-ratio 0.70 --dry-days 5 --dry-baseline-days 20`.
 
 All thresholds are configurable research defaults, not investment advice. For live NSE production alerts, also enforce broker feed health, circuit/auction, bad-tick and corporate-action checks.
 

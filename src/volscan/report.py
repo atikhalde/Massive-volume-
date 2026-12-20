@@ -569,8 +569,10 @@ def generate_pdf_report(
         trend_parts.append("DayHi")
     if config.require_above_vwap:
         trend_parts.append("VWAP")
+    if getattr(config, "require_above_ema9_ema15", True):
+        trend_parts.append("EMA9&15")
     if config.require_ema_trend:
-        trend_parts.append("EMA9>=20")
+        trend_parts.append("9>=20")
     trend_label = "+".join(trend_parts) if trend_parts else "Disabled"
     base_mode = str(getattr(config, "volume_baseline_mode", "median"))
     rvol_label = (
