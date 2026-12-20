@@ -715,10 +715,14 @@ def generate_pdf_report(
         story.append(PageBreak())
         sec_num = 7 if (optimization_df is not None and len(optimization_df) > 0) else 6
         total_tr = len(trades_df)
+        max_display = 150
+        recent_trades = trades_df.sort_values("entry_time", ascending=False).head(max_display)
+        shown_min = pd.to_datetime(recent_trades["entry_time"]).min().strftime("%Y-%m-%d")
+        shown_max = pd.to_datetime(recent_trades["entry_time"]).max().strftime("%Y-%m-%d")
         log_note = (
-            f"latest 100 of {total_tr} trades; full log in trades.csv"
-            if total_tr > 100
-            else f"all {total_tr} trade{'s' if total_tr != 1 else ''}"
+            f"latest {max_display} of {total_tr} trades: {shown_min} to {shown_max}; full log in trades.csv"
+            if total_tr > max_display
+            else f"all {total_tr} trade{'s' if total_tr != 1 else ''}: {shown_min} to {shown_max}"
         )
         story.append(Paragraph(f"{sec_num}. Detailed Trade Log ({log_note})", section_style))
 
@@ -731,7 +735,6 @@ def generate_pdf_report(
             ]
         ]
         t_rows = [t_hdr]
-        recent_trades = trades_df.sort_values("entry_time", ascending=False).head(100)
         for _, tr in recent_trades.iterrows():
             entry_dt = pd.to_datetime(tr["entry_time"])
             exit_dt = pd.to_datetime(tr["exit_time"])

@@ -3,21 +3,21 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class StrategyConfig:
-    """SIGACHI-style massive volume breakout and backtest parameters (all configurable)."""
+    """SIGACHI-only massive volume breakout and backtest parameters (all configurable)."""
 
-    # Signal detection — tuned to isolate rare, explosive SIGACHI-like institutional breakouts
-    rvol_threshold: float = 12.0           # Massive volume surge (>= 12x baseline)
+    # Signal detection — tuned to isolate rare, explosive SIGACHI-like breakouts out of dry volume bases
+    rvol_threshold: float = 15.0           # Massive 5m volume surge (>= 15x rolling SMA(50) baseline)
     breakout_lookback: int = 12            # Prior 12 bars (1h on 5m) consolidation range
-    baseline_bars: int = 20                # Volume baseline lookback (use 50 for SMA(50))
-    volume_baseline_mode: str = "median"   # 'median' (same-slot), 'sma' (prior N bars), or 'sma_inclusive' (Chartink)
+    baseline_bars: int = 50                # 50-bar rolling volume baseline (~4h intraday SMA50)
+    volume_baseline_mode: str = "sma"      # 'sma' (prior 50 bars), 'sma_inclusive' (Chartink), or 'median'
     min_baseline_observations: int = 3
     dry_days: int = 5                      # Recent completed days checked for dry volume
     dry_baseline_days: int = 20            # Reference daily volume baseline window (days)
-    max_prior_vol_ratio: float | None = None  # e.g. 0.80 => last dry_days avg vol <= 80% of 20d avg (None = off)
+    max_prior_vol_ratio: float | None = 0.65  # Prior 5d avg daily vol <= 65% of 20d avg (dry base before ignition)
     min_close: float = 10.0                # Ignore sub-₹10 penny stocks
     min_volume: float = 25_000.0           # Minimum candle share volume
     min_turnover: float = 2_500_000.0      # Minimum candle rupee turnover (₹25 Lakh)
-    breakout_buffer_pct: float = 0.0075    # Close clears prior high by >= 0.75%
+    breakout_buffer_pct: float = 0.015     # Decisive breakout: close clears prior high & Day High by >= 1.5%
     min_body_pct: float = 0.015            # Explosive green body: (close - open) / open >= 1.5%
     min_close_pos: float = 0.70            # Close in top 30% of candle (minimal upper wick)
     min_risk_pct: float = 0.010            # Min SL distance 1.0% (filters flat/tight chop)
@@ -27,7 +27,7 @@ class StrategyConfig:
     require_above_vwap: bool = True        # Entry candle must close above session VWAP (or 20-bar VWAP on 1d)
     require_above_ema9_ema15: bool = True  # Entry candle must close above both EMA9 and EMA15
     require_ema_trend: bool = True         # Close > EMA9 >= EMA20 upward momentum alignment
-    entry_start_time: str | None = "10:00" # Skip chaotic opening hour (09:15-09:55)
+    entry_start_time: str | None = "10:00" # Entry allowed only after 10:00 IST
     entry_end_time: str | None = "14:30"   # Skip late-session exhaustion (14:35-15:30)
     atr_period: int = 14
 
