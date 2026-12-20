@@ -11,8 +11,9 @@ from .backtest import run_backtest
 from .config import StrategyConfig
 from .indicators import add_features, prepare_bars, qualify_signals
 
-# User's 7 gold-standard early-ignition candles (symbol, date, HH:MM IST)
+# User's 8 gold-standard early-ignition candles (symbol, date, HH:MM IST)
 GOLD_SETUPS: list[tuple[str, str, str]] = [
+    ("ARROWGREEN", "2026-12-16", "12:15"),
     ("CENTENKA", "2026-12-17", "10:45"),
     ("SURAKSHA", "2026-12-17", "12:05"),
     ("AVTNPL", "2026-12-17", "10:30"),
