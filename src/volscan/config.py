@@ -29,14 +29,20 @@ class StrategyConfig:
     require_ema_trend: bool = True         # Close > EMA9 >= EMA20 upward momentum alignment
     entry_start_time: str | None = "10:00" # Entry allowed only after 10:00 IST
     entry_end_time: str | None = "14:30"   # Skip late-session exhaustion (14:35-15:30)
+    skip_lunch_window: bool = False        # Optionally skip 12:30-13:25 IST lunchtime chop
+    max_vwap_ext_pct: float | None = None  # Optional cap on (close - vwap) / vwap (e.g. 0.035)
     atr_period: int = 14
 
     # Backtest execution & exit rules (5m candle close entry, candle-low SL, TP1 1:2, EMA9 trail, EOD exit)
-    sl_buffer_pct: float = 0.0002          # 0.02% buffer below entry candle low
+    entry_mode: str = "close"              # 'close' (candle close), 'confirm_high' (next-bar high break), 'pullback_mid'
+    sl_mode: str = "candle_low"            # 'candle_low', 'candle_mid' (half-candle), or 'ema9'
+    sl_buffer_pct: float = 0.0002          # 0.02% buffer below SL reference
     tp1_rr: float = 2.0                    # TP1 at 1:2 risk-to-reward
     tp1_partial_pct: float = 0.5           # 50% booked at TP1, 50% trailed (0.0 = trail 100%, 1.0 = exit 100% at TP1)
-    trail_ema_period: int = 9              # Trail target until 5m candle closes below EMA9
-    trail_after_tp1_only: bool = True      # Trail target after TP1 hit; set False to exit on close < EMA9 anytime
+    trail_ema_period: int = 9              # Trail target until 5m candle closes below EMA
+    trail_after_tp1_only: bool = True      # Trail target after TP1 hit; set False to exit on close < EMA anytime
+    trail_trigger_r: float | None = None   # Optional R-multiple to arm EMA trailing (overrides trail_after_tp1_only)
+    be_trigger_r: float | None = None      # Optional R-multiple to move SL to net breakeven (e.g. 1.0)
     move_sl_to_breakeven_after_tp1: bool = False  # Optionally move SL to entry price once TP1 is hit
     eod_time: str | None = None            # Optional HH:MM EOD exit cutoff (None = last bar of session)
     round_trip_cost_bps: float = 20.0
