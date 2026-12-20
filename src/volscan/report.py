@@ -621,13 +621,23 @@ def generate_pdf_report(
         if config.tp1_partial_pct == 0.0
         else f"1:{config.tp1_rr:g} R:R (book {config.tp1_partial_pct * 100:.0f}% partial)"
     )
+    timeout_lbl = (
+        f"Exit if < +{config.momentum_min_r:g}R in {config.momentum_timeout_bars}b"
+        if getattr(config, "momentum_timeout_bars", None)
+        else eod_label
+    )
+    cap_lbl = (
+        f" | Max {config.max_trades_per_day}/day"
+        if getattr(config, "max_trades_per_day", None)
+        else ""
+    )
     cfg_rows = [
         ["Rule / Parameter", "Setting", "Rule / Parameter", "Setting"],
         ["Entry Rule", entry_mode_lbl, "Volume / Dryness", rvol_label],
         ["Stop Loss (SL)", f"Signal {getattr(config, 'sl_mode', 'candle_low')} - {config.sl_buffer_pct * 100:.2f}%", "Min Turnover / Vol", turnover_label],
         ["TP1 & Runner", tp1_lbl, "Breakout & Coil", f"{config.breakout_lookback}b (+{config.breakout_buffer_pct * 100:.1f}%{coil_note}{vwap_cap_note})"],
         ["Trailing Target", trail_mode, "Candle Quality", candle_label],
-        ["EOD / Final Exit", eod_label, "Trend & Window", f"{trend_label} | {window_label}"],
+        ["Fast-Move / EOD", f"{timeout_lbl} | EOD {eod_label}", "Trend & Window", f"{trend_label} | {window_label}{cap_lbl}"],
         ["Breakeven Lock", be_lbl, "Round-Trip Cost", f"{config.round_trip_cost_bps:g} bps ({config.round_trip_cost_bps / 100:.2f}%)"],
     ]
     story.append(_styled_table(cfg_rows, [86, 162, 96, 179], font_size=7.3))
@@ -646,7 +656,7 @@ def generate_pdf_report(
         ["Max Drawdown (Seq. Equity)", _fmt_pct(metrics["max_drawdown"]), "Sharpe / Sortino (Per-Trade)", f"{metrics['sharpe_trade']:.2f} / {metrics['sortino_trade']:.2f}"],
         ["Max Consec. Wins / Losses", f"{metrics['max_consecutive_wins']} / {metrics['max_consecutive_losses']}", "Avg Risk % / Avg Holding Bars", f"{_fmt_pct(metrics['avg_risk_pct'])} / {metrics['avg_holding_bars']:.1f}"],
         ["Avg MFE (% / R)", f"{_fmt_pct(metrics['avg_mfe_pct'], True)} / {_fmt_num(metrics['avg_mfe_r'], 2, 'R', True)}", "Avg MAE (% / R)", f"{_fmt_pct(metrics['avg_mae_pct'], True)} / {_fmt_num(metrics['avg_mae_r'], 2, 'R', True)}"],
-        ["SL Exits / EMA Trail / EOD", f"{metrics['stop_exits']} / {metrics['ema9_trail_exits']} / {metrics['eod_exits']}", "SL Shakeouts (Hit TP1 Later)", f"{metrics['stopped_then_tp1_count']} ({_fmt_pct(metrics['stopped_then_tp1_rate'])})"],
+        ["SL / Trail / TimeStop / EOD", f"{metrics['stop_exits']} / {metrics['ema9_trail_exits']} / {metrics.get('time_stop_exits', 0)} / {metrics['eod_exits']}", "SL Shakeouts (Hit TP1 Later)", f"{metrics['stopped_then_tp1_count']} ({_fmt_pct(metrics['stopped_then_tp1_rate'])})"],
     ]
     story.append(_styled_table(stat_rows, [145, 116, 146, 116], align_right_cols={1, 3}, font_size=7.6))
 
