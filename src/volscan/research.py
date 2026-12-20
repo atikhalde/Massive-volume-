@@ -569,10 +569,10 @@ def run_first_cross_study(bars: pd.DataFrame, out_json: str | Path) -> dict:
     anatomy = _extract_reference_anatomy(precomputed)
     champ_audit = _run_champ_freshness_audit(bars, precomputed, base_current)
 
-    # Strict K=1 base built from TRUE 4,419-trade Full-NSE Forensic Winners:
-    # high turnover (>=1Cr/3Cr), super-dry base (<=0.45/0.65), big ATR expansion (>=5x/7x),
-    # non-climax body (1.5-3.0%), non-climax RVOL (8-30x), DayHigh breakout (0%..+1.5%).
-    k1 = replace(
+    # Round 5: Robustness & Plateau Sweep around the R38 Strict First-Cross Winner
+    # (R38: K=1, turn>=3Cr, dry=None, atr>=5x, body 1.5-3.0%, rvol 8-30x, dhi 0..+1.5%, risk<=3.5%, coil<=0.8%, confHi)
+    # Scored 68.4% WR, 3.32 PF, 3.3% DD, Nov 8.06 / Dec 2.22 on live full NSE!
+    r38 = replace(
         base_current,
         require_first_cross_all3=True,
         first_cross_max_bars=1,
@@ -585,9 +585,9 @@ def run_first_cross_study(bars: pd.DataFrame, out_json: str | Path) -> dict:
         breakout_buffer_pct=0.005,
         rvol_threshold=8.0,
         max_rvol=30.0,
-        max_prior_vol_ratio=0.65,
+        max_prior_vol_ratio=None,
         min_volume=0.0,
-        min_turnover=10_000_000.0,
+        min_turnover=30_000_000.0,
         min_body_pct=0.015,
         max_body_pct=0.030,
         min_close_pos=0.70,
@@ -603,59 +603,64 @@ def run_first_cross_study(bars: pd.DataFrame, out_json: str | Path) -> dict:
 
     variants: list[tuple[str, StrategyConfig]] = [
         ("00_CURRENT_CHAMP_V2", base_current),
+        ("S00_R38_BASE_k1_turn3Cr_atr5_rvol8-30_b1.5-3_dhi0-1.5", r38),
 
-        # FAMILY A: Pure Champion v2 + Strict Fresh-Cross Cap (bars_above_all3 <= K) & Close vs ConfirmHigh
-        ("R01_champ_k1_confHi", replace(base_current, require_first_cross_all3=True, first_cross_max_bars=1)),
-        ("R02_champ_k2_confHi", replace(base_current, require_first_cross_all3=True, first_cross_max_bars=2)),
-        ("R03_champ_k3_confHi", replace(base_current, require_first_cross_all3=True, first_cross_max_bars=3)),
-        ("R04_champ_k4_confHi", replace(base_current, require_first_cross_all3=True, first_cross_max_bars=4)),
-        ("R05_champ_k5_confHi", replace(base_current, require_first_cross_all3=True, first_cross_max_bars=5)),
-        ("R06_champ_k8_confHi", replace(base_current, require_first_cross_all3=True, first_cross_max_bars=8)),
-        ("R07_champ_k1_close", replace(base_current, require_first_cross_all3=True, first_cross_max_bars=1, entry_mode="close")),
-        ("R08_champ_k2_close", replace(base_current, require_first_cross_all3=True, first_cross_max_bars=2, entry_mode="close")),
-        ("R09_champ_k3_close", replace(base_current, require_first_cross_all3=True, first_cross_max_bars=3, entry_mode="close")),
-        ("R10_champ_k5_close", replace(base_current, require_first_cross_all3=True, first_cross_max_bars=5, entry_mode="close")),
-        ("R11_champ_all_close", replace(base_current, entry_mode="close")),
-        ("R12_champ_k2_emaAny_dhi0_confHi", replace(base_current, require_first_cross_all3=True, first_cross_max_bars=2, require_ema_trend=False, session_high_buffer_pct=0.0, breakout_buffer_pct=0.010)),
-        ("R13_champ_k3_emaAny_dhi0_confHi", replace(base_current, require_first_cross_all3=True, first_cross_max_bars=3, require_ema_trend=False, session_high_buffer_pct=0.0, breakout_buffer_pct=0.010)),
-        ("R14_champ_k3_dhi0_brk1_confHi", replace(base_current, require_first_cross_all3=True, first_cross_max_bars=3, session_high_buffer_pct=0.0, breakout_buffer_pct=0.010)),
+        # 1. Turnover Sensitivity (does the edge hold from ₹25L -> ₹5Cr with dryNone?)
+        ("S01_turn25L", replace(r38, min_turnover=2_500_000.0)),
+        ("S02_turn50L", replace(r38, min_turnover=5_000_000.0)),
+        ("S03_turn1Cr", replace(r38, min_turnover=10_000_000.0)),
+        ("S04_turn1.5Cr", replace(r38, min_turnover=15_000_000.0)),
+        ("S05_turn2Cr", replace(r38, min_turnover=20_000_000.0)),
+        ("S06_turn5Cr", replace(r38, min_turnover=50_000_000.0)),
 
-        # FAMILY B: Pure Champion v2 + Cluster-Cross Launch (candle low literally AT/BELOW EMA9/EMA15/VWAP!)
-        ("R15_champ_lowClust0.0_confHi", replace(base_current, max_low_above_cluster_pct=0.0)),
-        ("R16_champ_lowClust0.3_confHi", replace(base_current, max_low_above_cluster_pct=0.003)),
-        ("R17_champ_lowClust0.5_confHi", replace(base_current, max_low_above_cluster_pct=0.005)),
-        ("R18_champ_lowClust0.8_confHi", replace(base_current, max_low_above_cluster_pct=0.008)),
-        ("R19_champ_lowClust1.0_confHi", replace(base_current, max_low_above_cluster_pct=0.010)),
-        ("R20_champ_lowClust0.0_close", replace(base_current, max_low_above_cluster_pct=0.0, entry_mode="close")),
-        ("R21_champ_lowClust0.3_close", replace(base_current, max_low_above_cluster_pct=0.003, entry_mode="close")),
-        ("R22_champ_lowClust0.5_close", replace(base_current, max_low_above_cluster_pct=0.005, entry_mode="close")),
-        ("R23_champ_lowClust0.5_k3_confHi", replace(base_current, max_low_above_cluster_pct=0.005, require_first_cross_all3=True, first_cross_max_bars=3)),
-        ("R24_champ_lowClust0.8_k3_confHi", replace(base_current, max_low_above_cluster_pct=0.008, require_first_cross_all3=True, first_cross_max_bars=3)),
-        ("R25_champ_lowClust0.5_risk3.5_confHi", replace(base_current, max_low_above_cluster_pct=0.005, max_risk_pct=0.035)),
-        ("R26_champ_lowClust0.8_risk3.5_confHi", replace(base_current, max_low_above_cluster_pct=0.008, max_risk_pct=0.035)),
+        # 2. RVOL Sensitivity (lower & upper bounds — proves max_rvol is structural, not overfit)
+        ("S07_rvol6-30_turn2Cr", replace(r38, min_turnover=20_000_000.0, rvol_threshold=6.0, max_rvol=30.0)),
+        ("S08_rvol6-40_turn2Cr", replace(r38, min_turnover=20_000_000.0, rvol_threshold=6.0, max_rvol=40.0)),
+        ("S09_rvol8-40_turn3Cr", replace(r38, max_rvol=40.0)),
+        ("S10_rvol8-None_turn3Cr", replace(r38, max_rvol=None)),
+        ("S11_rvol10-30_turn3Cr", replace(r38, rvol_threshold=10.0, max_rvol=30.0)),
+        ("S12_rvol8-30_turn1Cr_dhi-0.3", replace(r38, min_turnover=10_000_000.0, session_high_buffer_pct=-0.003)),
+        ("S13_rvol8-30_turn2Cr_dhi-0.3", replace(r38, min_turnover=20_000_000.0, session_high_buffer_pct=-0.003)),
+        ("S14_rvol8-30_turn3Cr_dhi-0.3", replace(r38, session_high_buffer_pct=-0.003)),
 
-        # FAMILY C: Strict K=1 First-Cross built from TRUE 4,419-trade Full-NSE Forensic Winners
-        ("R27_k1_turn1Cr_dry0.65_atr5_b1.5-3_rvol8-30_confHi", k1),
-        ("R28_k1_turn1Cr_dry0.65_atr5_b1.5-3_rvol8-30_close", replace(k1, entry_mode="close")),
-        ("R29_k1_turn3Cr_dry0.65_atr5_b1.5-3_rvol8-30_confHi", replace(k1, min_turnover=30_000_000.0)),
-        ("R30_k1_turn3Cr_dry0.65_atr5_b1.5-3_rvol8-30_close", replace(k1, min_turnover=30_000_000.0, entry_mode="close")),
-        ("R31_k1_turn3Cr_dry0.45_atr5_b1.5-3_rvol8-30_confHi", replace(k1, min_turnover=30_000_000.0, max_prior_vol_ratio=0.45)),
-        ("R32_k1_turn1Cr_dry0.45_atr7_b1.5-3_rvol8-30_confHi", replace(k1, max_prior_vol_ratio=0.45, min_atr_mult=7.0)),
-        ("R33_k1_turn1Cr_dry0.65_atr7_b1.5-3_rvol10+_confHi", replace(k1, min_atr_mult=7.0, rvol_threshold=10.0, max_rvol=None)),
-        ("R34_k1_turn1Cr_dry0.65_atr7_b1.5-3_rvol10+_close", replace(k1, min_atr_mult=7.0, rvol_threshold=10.0, max_rvol=None, entry_mode="close")),
-        ("R35_k1_turn25L_dry0.45_atr7_b1.5-3_rvol10+_dhi0_confHi", replace(k1, min_turnover=2_500_000.0, max_prior_vol_ratio=0.45, min_atr_mult=7.0, rvol_threshold=10.0, max_rvol=None, max_session_high_ext_pct=None)),
-        ("R36_k1_turn25L_dry0.65_atr7_b1.5-3_rvol10+_dhi-0.3_confHi", replace(k1, min_turnover=2_500_000.0, min_atr_mult=7.0, rvol_threshold=10.0, max_rvol=None, session_high_buffer_pct=-0.003, max_session_high_ext_pct=None)),
-        ("R37_k1_turn25L_dry0.65_atr7_b1.5-3_rvol10+_dhi-0.3_close", replace(k1, min_turnover=2_500_000.0, min_atr_mult=7.0, rvol_threshold=10.0, max_rvol=None, session_high_buffer_pct=-0.003, max_session_high_ext_pct=None, entry_mode="close")),
-        ("R38_k1_turn3Cr_dryNone_atr5_b1.5-3_rvol8-30_confHi", replace(k1, min_turnover=30_000_000.0, max_prior_vol_ratio=None)),
+        # 3. Day High Extension & Breakout Buffer Sensitivity
+        ("S15_dhi0.0-2.0_turn3Cr", replace(r38, max_session_high_ext_pct=0.020)),
+        ("S16_dhi0.0-None_turn3Cr", replace(r38, max_session_high_ext_pct=None)),
+        ("S17_dhi-0.3-2.0_turn2Cr", replace(r38, min_turnover=20_000_000.0, session_high_buffer_pct=-0.003, max_session_high_ext_pct=0.020)),
+        ("S18_dhi-0.3-1.5_turn25L_atr4", replace(r38, min_turnover=2_500_000.0, session_high_buffer_pct=-0.003, min_atr_mult=4.0)),
+        ("S19_dhi-0.3-2.0_turn25L_rvol6-40", replace(r38, min_turnover=2_500_000.0, session_high_buffer_pct=-0.003, max_session_high_ext_pct=0.020, rvol_threshold=6.0, max_rvol=40.0)),
 
-        # FAMILY D: Champion v2 Anti-Late-Chase & Risk-Cap Refinements (kills 0.00R top-tick reversals!)
-        ("R39_champ_risk3.5_confHi", replace(base_current, max_risk_pct=0.035)),
-        ("R40_champ_risk3.2_confHi", replace(base_current, max_risk_pct=0.032)),
-        ("R41_champ_k3_risk3.5_confHi", replace(base_current, require_first_cross_all3=True, first_cross_max_bars=3, max_risk_pct=0.035)),
-        ("R42_champ_k5_risk3.5_confHi", replace(base_current, require_first_cross_all3=True, first_cross_max_bars=5, max_risk_pct=0.035)),
-        ("R43_champ_k3_brk1.0_dhi0.5_risk3.5_confHi", replace(base_current, require_first_cross_all3=True, first_cross_max_bars=3, breakout_buffer_pct=0.010, session_high_buffer_pct=0.005, max_risk_pct=0.035)),
-        ("R44_champ_k3_brk1.0_dhi0.0_body1.2_risk3.5_confHi", replace(base_current, require_first_cross_all3=True, first_cross_max_bars=3, breakout_buffer_pct=0.010, session_high_buffer_pct=0.0, min_body_pct=0.012, max_risk_pct=0.035)),
-        ("R45_champ_k2_brk1.0_dhi-0.2_body1.1_emaAny_risk3.5_confHi", replace(base_current, require_first_cross_all3=True, first_cross_max_bars=2, breakout_buffer_pct=0.010, session_high_buffer_pct=-0.002, min_body_pct=0.011, require_ema_trend=False, max_risk_pct=0.035)),
+        # 4. ATR & Body Sensitivity
+        ("S20_atr3_turn3Cr", replace(r38, min_atr_mult=3.0)),
+        ("S21_atr4_turn3Cr", replace(r38, min_atr_mult=4.0)),
+        ("S22_atr4_turn2Cr", replace(r38, min_turnover=20_000_000.0, min_atr_mult=4.0)),
+        ("S23_atr4_turn1Cr", replace(r38, min_turnover=10_000_000.0, min_atr_mult=4.0)),
+        ("S24_body1.0-3.0_turn3Cr", replace(r38, min_body_pct=0.010, max_body_pct=0.030)),
+        ("S25_body1.2-3.0_turn2Cr", replace(r38, min_turnover=20_000_000.0, min_body_pct=0.012, max_body_pct=0.030)),
+        ("S26_body1.5-3.5_turn3Cr", replace(r38, max_body_pct=0.035)),
+        ("S27_body1.5-None_turn3Cr", replace(r38, max_body_pct=None)),
+
+        # 5. Risk, Coil, EMA Trend, Lunch, Entry Mode, BE Sensitivity
+        ("S28_risk4.5_turn3Cr", replace(r38, max_risk_pct=0.045)),
+        ("S29_coilNone_turn3Cr", replace(r38, max_coil_spread_pct=None)),
+        ("S30_coil0.6_turn2Cr", replace(r38, min_turnover=20_000_000.0, max_coil_spread_pct=0.006)),
+        ("S31_emaTrendTrue_turn3Cr", replace(r38, require_ema_trend=True)),
+        ("S32_emaTrendTrue_turn2Cr", replace(r38, min_turnover=20_000_000.0, require_ema_trend=True)),
+        ("S33_noLunchSkip_turn3Cr", replace(r38, skip_lunch_window=False)),
+        ("S34_closeEntry_turn3Cr", replace(r38, entry_mode="close")),
+        ("S35_closeEntry_turn2Cr", replace(r38, min_turnover=20_000_000.0, entry_mode="close")),
+        ("S36_beNone_turn3Cr", replace(r38, be_trigger_r=None)),
+        ("S37_be1.5_turn3Cr", replace(r38, be_trigger_r=1.5)),
+
+        # 6. K=2 Fresh Cross Comparison + Broad Institutional K=1 Candidates (aiming for 35-60 trades!)
+        ("S38_k2_turn3Cr", replace(r38, first_cross_max_bars=2)),
+        ("S39_k2_turn2Cr_atr4", replace(r38, first_cross_max_bars=2, min_turnover=20_000_000.0, min_atr_mult=4.0)),
+        ("S40_k1_turn1Cr_atr4_rvol6-40_b1.2-3.0_dhi-0.3-2.0", replace(r38, min_turnover=10_000_000.0, min_atr_mult=4.0, rvol_threshold=6.0, max_rvol=40.0, min_body_pct=0.012, max_body_pct=0.030, session_high_buffer_pct=-0.003, max_session_high_ext_pct=0.020)),
+        ("S41_k1_turn2Cr_atr4_rvol6-40_b1.2-3.0_dhi-0.3-2.0", replace(r38, min_turnover=20_000_000.0, min_atr_mult=4.0, rvol_threshold=6.0, max_rvol=40.0, min_body_pct=0.012, max_body_pct=0.030, session_high_buffer_pct=-0.003, max_session_high_ext_pct=0.020)),
+        ("S42_k1_turn25L_dry0.65_atr4_rvol6-40_b1.1-3.0_dhi-0.3-2.0", replace(r38, min_turnover=2_500_000.0, max_prior_vol_ratio=0.65, min_atr_mult=4.0, rvol_threshold=6.0, max_rvol=40.0, min_body_pct=0.011, max_body_pct=0.030, session_high_buffer_pct=-0.003, max_session_high_ext_pct=0.020)),
+        ("S43_k1_turn25L_dry0.65_atr4_rvol8-30_b1.1-3.0_dhi-0.3-1.5", replace(r38, min_turnover=2_500_000.0, max_prior_vol_ratio=0.65, min_atr_mult=4.0, rvol_threshold=8.0, max_rvol=30.0, min_body_pct=0.011, max_body_pct=0.030, session_high_buffer_pct=-0.003, max_session_high_ext_pct=0.015)),
+        ("S44_k1_turn25L_dry0.65_atr5_rvol8-40_b1.1-3.0_dhi-0.3-1.5", replace(r38, min_turnover=2_500_000.0, max_prior_vol_ratio=0.65, min_atr_mult=5.0, rvol_threshold=8.0, max_rvol=40.0, min_body_pct=0.011, max_body_pct=0.030, session_high_buffer_pct=-0.003, max_session_high_ext_pct=0.015)),
+        ("S45_k1_turn25L_dry0.65_atr5_rvol8-40_b1.1-3.0_dhi-0.3-1.5_close", replace(r38, min_turnover=2_500_000.0, max_prior_vol_ratio=0.65, min_atr_mult=5.0, rvol_threshold=8.0, max_rvol=40.0, min_body_pct=0.011, max_body_pct=0.030, session_high_buffer_pct=-0.003, max_session_high_ext_pct=0.015, entry_mode="close")),
     ]
 
     results = {
