@@ -587,29 +587,30 @@ def run_first_cross_study(bars: pd.DataFrame, out_json: str | Path) -> dict:
     anatomy = _extract_reference_anatomy(precomputed)
     champ_audit = _run_champ_freshness_audit(bars, precomputed, base_current)
 
-    # SIGACHI-Only Fast 5-15 Bar Quick-Move Study (1-3 max daily, UNCAPPED massive volume!)
-    # Base = PR #11 Champion v2 (caught SIGACHI +8.84%, EPACKPEB +5.53%, INDNIPPON +4.00%, SUBROS +3.81%, etc.)
-    sigachi_base = StrategyConfig(
-        rvol_threshold=16.0,
-        max_rvol=None,                  # NEVER cap massive volume (SIGACHI was 98.9x!)
-        max_prior_vol_ratio=0.65,       # Dead-quiet dry prior base before explosion
+    # Round 2 SIGACHI Frontier: Compare exact PR #11 base (atr=3, turn=25L, rvol=15) vs tighter ATR (4x, 5x) & Turnover (50L, 1Cr, 1.5Cr)
+    # ALL variants enforce UNCAPPED massive volume (max_rvol=None), dry base (<=0.65), tight coil (<=0.8%),
+    # actual entry-to-SL risk cap, fast 5-15 bar momentum timeout, and max_trades_per_day=3!
+    pr11_exact = StrategyConfig(
+        rvol_threshold=15.0,
+        max_rvol=None,
+        max_prior_vol_ratio=0.65,
         min_volume=0.0,
-        min_turnover=15_000_000.0,      # ₹1.5Cr institutional blast
-        breakout_buffer_pct=0.015,      # >= +1.5% decisive range breakout
+        min_turnover=2_500_000.0,
+        breakout_buffer_pct=0.015,
         min_body_pct=0.015,
         max_body_pct=None,
         min_close_pos=0.70,
         min_risk_pct=0.010,
-        max_risk_pct=0.060,
-        min_atr_mult=5.0,
+        max_risk_pct=0.045,
+        min_atr_mult=3.0,
         require_session_high_break=True,
-        session_high_buffer_pct=0.010,  # >= +1.0% fresh Day High breakout
+        session_high_buffer_pct=None,   # uses breakout_buffer_pct=1.5%
         max_session_high_ext_pct=None,
         require_above_vwap=True,
         require_above_ema9_ema15=True,
         require_ema_trend=True,
         require_first_cross_all3=False,
-        max_coil_spread_pct=0.008,      # Tight <= 0.8% EMA9/EMA15/VWAP coil
+        max_coil_spread_pct=0.008,
         max_vwap_ext_pct=0.035,
         entry_start_time="10:00",
         entry_end_time="14:30",
@@ -623,59 +624,41 @@ def run_first_cross_study(bars: pd.DataFrame, out_json: str | Path) -> dict:
         enforce_entry_risk_cap=False,
     )
 
-    g_r32 = replace(sigachi_base, max_risk_pct=0.032, enforce_entry_risk_cap=True, max_trades_per_day=3)
-    g_r30 = replace(sigachi_base, max_risk_pct=0.030, enforce_entry_risk_cap=True, max_trades_per_day=3)
-    g_r32_ts12 = replace(g_r32, momentum_timeout_bars=12, momentum_min_r=1.0)
+    h_r32 = replace(pr11_exact, max_risk_pct=0.032, enforce_entry_risk_cap=True, max_trades_per_day=3)
 
     variants: list[tuple[str, StrategyConfig]] = [
-        ("00_PR12_S02_BROKEN_NO_SIGACHI", base_current),
-        ("G00_PR11_SIGACHI_CHAMP_V2", sigachi_base),
+        ("H00_PR11_EXACT_BASE", pr11_exact),
+        ("H01_PR11_r32_cap3_noTstop", h_r32),
+        ("H02_PR11_r32_cap3_ts8_r1.0", replace(h_r32, momentum_timeout_bars=8, momentum_min_r=1.0)),
+        ("H03_PR11_r32_cap3_ts10_r1.0", replace(h_r32, momentum_timeout_bars=10, momentum_min_r=1.0)),
+        ("H04_PR11_r32_cap3_ts12_r1.0", replace(h_r32, momentum_timeout_bars=12, momentum_min_r=1.0)),
+        ("H05_PR11_r32_cap3_ts15_r1.0", replace(h_r32, momentum_timeout_bars=15, momentum_min_r=1.0)),
+        ("H06_PR11_r32_cap3_ts12_r0.5", replace(h_r32, momentum_timeout_bars=12, momentum_min_r=0.5)),
+        ("H07_PR11_r32_cap3_ts12_tp1", replace(h_r32, momentum_timeout_bars=12, momentum_min_r=2.0)),
+        ("H08_PR11_r32_cap3_hard15", replace(h_r32, max_hold_bars=15)),
+        ("H09_PR11_r30_cap3_ts10_r1.0", replace(h_r32, max_risk_pct=0.030, momentum_timeout_bars=10, momentum_min_r=1.0)),
+        ("H10_PR11_r30_cap3_ts12_r1.0", replace(h_r32, max_risk_pct=0.030, momentum_timeout_bars=12, momentum_min_r=1.0)),
+        ("H11_PR11_r35_cap3_ts12_r1.0", replace(h_r32, max_risk_pct=0.035, momentum_timeout_bars=12, momentum_min_r=1.0)),
 
-        # Group A: Tight Risk Cap (cuts wide >3.2% top-tick losers while keeping EVERY SIGACHI rocket!)
-        ("G01_risk3.2_enforce", replace(sigachi_base, max_risk_pct=0.032, enforce_entry_risk_cap=True)),
-        ("G02_risk3.0_enforce", replace(sigachi_base, max_risk_pct=0.030, enforce_entry_risk_cap=True)),
-        ("G03_risk2.8_enforce", replace(sigachi_base, max_risk_pct=0.028, enforce_entry_risk_cap=True)),
-        ("G04_risk3.5_enforce", replace(sigachi_base, max_risk_pct=0.035, enforce_entry_risk_cap=True)),
-        ("G05_risk3.2_cap3day", g_r32),
-        ("G06_risk3.0_cap3day", g_r30),
-
-        # Group B: Fast 5-15 Bar Quick-Move Momentum Time-Stop (kills slow 40-60 bar EOD drifters!)
-        ("G07_r32_tstop6_r1.0", replace(g_r32, momentum_timeout_bars=6, momentum_min_r=1.0)),
-        ("G08_r32_tstop8_r1.0", replace(g_r32, momentum_timeout_bars=8, momentum_min_r=1.0)),
-        ("G09_r32_tstop10_r1.0", replace(g_r32, momentum_timeout_bars=10, momentum_min_r=1.0)),
-        ("G10_r32_tstop12_r1.0", g_r32_ts12),
-        ("G11_r32_tstop15_r1.0", replace(g_r32, momentum_timeout_bars=15, momentum_min_r=1.0)),
-        ("G12_r32_tstop8_r0.5", replace(g_r32, momentum_timeout_bars=8, momentum_min_r=0.5)),
-        ("G13_r32_tstop10_r0.5", replace(g_r32, momentum_timeout_bars=10, momentum_min_r=0.5)),
-        ("G14_r32_tstop12_r0.5", replace(g_r32, momentum_timeout_bars=12, momentum_min_r=0.5)),
-        ("G15_r32_tstop10_tp1", replace(g_r32, momentum_timeout_bars=10, momentum_min_r=2.0)),
-        ("G16_r32_tstop12_tp1", replace(g_r32, momentum_timeout_bars=12, momentum_min_r=2.0)),
-        ("G17_r32_tstop15_tp1", replace(g_r32, momentum_timeout_bars=15, momentum_min_r=2.0)),
-        ("G18_r32_hardHold15", replace(g_r32, max_hold_bars=15)),
-        ("G19_r32_tstop10_r1.0_hardHold20", replace(g_r32, momentum_timeout_bars=10, momentum_min_r=1.0, max_hold_bars=20)),
-        ("G20_r30_tstop10_r1.0", replace(g_r30, momentum_timeout_bars=10, momentum_min_r=1.0)),
-        ("G21_r30_tstop12_r1.0", replace(g_r30, momentum_timeout_bars=12, momentum_min_r=1.0)),
-        ("G22_r30_tstop15_r1.0", replace(g_r30, momentum_timeout_bars=15, momentum_min_r=1.0)),
-        ("G23_r30_tstop12_tp1", replace(g_r30, momentum_timeout_bars=12, momentum_min_r=2.0)),
-        ("G24_PR11_tstop12_r1.0_cap3day", replace(sigachi_base, momentum_timeout_bars=12, momentum_min_r=1.0, max_trades_per_day=3)),
-        ("G25_PR11_tstop10_r1.0_cap3day", replace(sigachi_base, momentum_timeout_bars=10, momentum_min_r=1.0, max_trades_per_day=3)),
-
-        # Group C: Pure SIGACHI Selectivity & Quick-Move Velocity Sensitivity (UNCAPPED RVOL!)
-        ("G26_rvol18_r32_ts12", replace(g_r32_ts12, rvol_threshold=18.0)),
-        ("G27_rvol20_r32_ts12", replace(g_r32_ts12, rvol_threshold=20.0)),
-        ("G28_rvol25_r32_ts12", replace(g_r32_ts12, rvol_threshold=25.0)),
-        ("G29_dry0.55_r32_ts12", replace(g_r32_ts12, max_prior_vol_ratio=0.55)),
-        ("G30_dry0.50_r32_ts12", replace(g_r32_ts12, max_prior_vol_ratio=0.50)),
-        ("G31_coil0.5_r32_ts12", replace(g_r32_ts12, max_coil_spread_pct=0.005)),
-        ("G32_turn1Cr_r32_ts12", replace(g_r32_ts12, min_turnover=10_000_000.0)),
-        ("G33_turn2Cr_r32_ts12", replace(g_r32_ts12, min_turnover=20_000_000.0)),
-        ("G34_localRvol10_r32_ts12", replace(g_r32_ts12, min_local_rvol=10.0)),
-        ("G35_localRvol15_r32_ts12", replace(g_r32_ts12, min_local_rvol=15.0)),
-        ("G36_k5_r32_ts12", replace(g_r32_ts12, require_first_cross_all3=True, first_cross_max_bars=5)),
-        ("G37_k4_r32_ts12", replace(g_r32_ts12, require_first_cross_all3=True, first_cross_max_bars=4)),
-        ("G38_tp1_1.5R_r32_ts10", replace(g_r32, tp1_rr=1.5, momentum_timeout_bars=10, momentum_min_r=1.0)),
-        ("G39_be0.75_r32_ts12", replace(g_r32_ts12, be_trigger_r=0.75)),
-        ("G40_cap2day_r32_ts12", replace(g_r32_ts12, max_trades_per_day=2)),
+        # ATR x Turnover Frontier (all with risk<=3.2%, cap 3/day, momentum_timeout_bars=10..12, UNCAPPED RVOL!)
+        ("H12_atr3_t50L_r32_ts12", replace(h_r32, min_turnover=5_000_000.0, momentum_timeout_bars=12, momentum_min_r=1.0)),
+        ("H13_atr3_t1Cr_r32_ts12", replace(h_r32, min_turnover=10_000_000.0, momentum_timeout_bars=12, momentum_min_r=1.0)),
+        ("H14_atr3_t1.5Cr_r32_ts12", replace(h_r32, min_turnover=15_000_000.0, momentum_timeout_bars=12, momentum_min_r=1.0)),
+        ("H15_atr4_t25L_r32_ts10", replace(h_r32, min_atr_mult=4.0, momentum_timeout_bars=10, momentum_min_r=1.0)),
+        ("H16_atr4_t25L_r32_ts12", replace(h_r32, min_atr_mult=4.0, momentum_timeout_bars=12, momentum_min_r=1.0)),
+        ("H17_atr4_t50L_r32_ts10", replace(h_r32, min_atr_mult=4.0, min_turnover=5_000_000.0, momentum_timeout_bars=10, momentum_min_r=1.0)),
+        ("H18_atr4_t50L_r32_ts12", replace(h_r32, min_atr_mult=4.0, min_turnover=5_000_000.0, momentum_timeout_bars=12, momentum_min_r=1.0)),
+        ("H19_atr4_t1Cr_r32_ts10", replace(h_r32, min_atr_mult=4.0, min_turnover=10_000_000.0, momentum_timeout_bars=10, momentum_min_r=1.0)),
+        ("H20_atr4_t1Cr_r32_ts12", replace(h_r32, min_atr_mult=4.0, min_turnover=10_000_000.0, momentum_timeout_bars=12, momentum_min_r=1.0)),
+        ("H21_atr4_t1.5Cr_r32_ts12", replace(h_r32, min_atr_mult=4.0, min_turnover=15_000_000.0, momentum_timeout_bars=12, momentum_min_r=1.0)),
+        ("H22_atr5_t25L_r32_ts12", replace(h_r32, min_atr_mult=5.0, momentum_timeout_bars=12, momentum_min_r=1.0)),
+        ("H23_atr5_t50L_r32_ts12", replace(h_r32, min_atr_mult=5.0, min_turnover=5_000_000.0, momentum_timeout_bars=12, momentum_min_r=1.0)),
+        ("H24_atr5_t1Cr_r32_ts10", replace(h_r32, min_atr_mult=5.0, min_turnover=10_000_000.0, momentum_timeout_bars=10, momentum_min_r=1.0)),
+        ("H25_atr5_t1Cr_r32_ts12", replace(h_r32, min_atr_mult=5.0, min_turnover=10_000_000.0, momentum_timeout_bars=12, momentum_min_r=1.0)),
+        ("H26_atr5_t1.5Cr_dhi1.0_r32_ts10", replace(h_r32, rvol_threshold=16.0, min_atr_mult=5.0, min_turnover=15_000_000.0, session_high_buffer_pct=0.010, momentum_timeout_bars=10, momentum_min_r=1.0)),
+        ("H27_atr4_t50L_dhi1.0_r32_ts12", replace(h_r32, min_atr_mult=4.0, min_turnover=5_000_000.0, session_high_buffer_pct=0.010, momentum_timeout_bars=12, momentum_min_r=1.0)),
+        ("H28_atr3_t25L_dhi1.0_r32_ts12", replace(h_r32, session_high_buffer_pct=0.010, momentum_timeout_bars=12, momentum_min_r=1.0)),
+        ("H29_atr3_t50L_dhi1.0_r32_ts10", replace(h_r32, min_turnover=5_000_000.0, session_high_buffer_pct=0.010, momentum_timeout_bars=10, momentum_min_r=1.0)),
     ]
 
     results = {
