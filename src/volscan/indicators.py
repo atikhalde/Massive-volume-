@@ -153,7 +153,31 @@ def add_features(bars: pd.DataFrame, config) -> pd.DataFrame:
     df["is_breakout"] = df["close"] > df["breakout_line"]
     df["above_vwap"] = df["close"] > df["vwap"]
     df["above_ema9_ema15"] = (df["close"] > df["ema9"]) & (df["close"] > df["ema15"])
+    df["above_all3"] = df["above_vwap"] & df["above_ema9_ema15"]
     df["ema_trend_ok"] = df["above_ema9_ema15"] & (df["ema9"] >= df["ema20"])
+
+    # No-lookahead First-Cross & Tight-Coil compression features
+    prev_above_all3 = by_symbol["above_all3"].shift(1).fillna(False).astype(bool)
+    min_below = max(1, int(getattr(config, "first_cross_min_below_bars", 1)))
+    if min_below == 1:
+        df["first_cross_all3"] = df["above_all3"] & (~prev_above_all3)
+    else:
+        not_above_int = (~df["above_all3"]).astype(int)
+        consec_below = by_symbol["above_all3"].transform(
+            lambda s: (~s).shift(1).rolling(min_below, min_periods=min_below).sum()
+        )
+        df["first_cross_all3"] = df["above_all3"] & (consec_below >= min_below)
+    prev_ema9 = by_symbol["ema9"].shift(1)
+    prev_ema15 = by_symbol["ema15"].shift(1)
+    prev_vwap = by_symbol["vwap"].shift(1)
+    coil_hi = np.maximum(np.maximum(prev_ema9, prev_ema15), prev_vwap)
+    coil_lo = np.minimum(np.minimum(prev_ema9, prev_ema15), prev_vwap)
+    df["coil_spread_pct"] = (coil_hi - coil_lo) / prev_close.replace(0, np.nan)
+    df["prior_range_pct"] = (df["prior_range_high"] - df["prior_range_low"]) / prev_close.replace(0, np.nan)
+    local_vol_base = by_symbol["volume"].transform(
+        lambda s: s.shift(1).rolling(config.breakout_lookback, min_periods=3).mean()
+    )
+    df["local_rvol"] = df["volume"] / local_vol_base.replace(0, np.nan)
     return df
 
 
@@ -163,9 +187,22 @@ def qualify_signals(features: pd.DataFrame, config) -> pd.Series:
     valid = (
         features["rvol"].notna()
         & features["rvol"].ge(config.rvol_threshold)
-        & features["is_breakout"]
         & features["close"].ge(config.min_close)
     )
+    if getattr(config, "require_breakout", True):
+        brk_line = features["prior_range_high"] * (1.0 + config.breakout_buffer_pct)
+        valid &= brk_line.notna() & features["close"].gt(brk_line)
+    if getattr(config, "require_first_cross_all3", False):
+        valid &= features["first_cross_all3"]
+    max_coil = getattr(config, "max_coil_spread_pct", None)
+    if max_coil is not None and max_coil > 0:
+        valid &= features["coil_spread_pct"].notna() & features["coil_spread_pct"].le(max_coil)
+    max_pr = getattr(config, "max_prior_range_pct", None)
+    if max_pr is not None and max_pr > 0:
+        valid &= features["prior_range_pct"].notna() & features["prior_range_pct"].le(max_pr)
+    min_lrvol = getattr(config, "min_local_rvol", None)
+    if min_lrvol is not None and min_lrvol > 0:
+        valid &= features["local_rvol"].notna() & features["local_rvol"].ge(min_lrvol)
     if config.min_volume > 0:
         valid &= features["volume"].ge(config.min_volume)
     if config.min_turnover > 0:
@@ -198,7 +235,8 @@ def qualify_signals(features: pd.DataFrame, config) -> pd.Series:
     # Apply intraday-only filters (Day High breakout & entry time window) only on intraday timeframes.
     is_intraday = ~features["timeframe"].astype(str).str.lower().isin(MULTIDAY_TIMEFRAMES)
     if getattr(config, "require_session_high_break", False):
-        valid &= (~is_intraday) | (features["prior_session_high"].notna() & features["is_session_high_break"])
+        sess_brk = features["prior_session_high"] * (1.0 + config.breakout_buffer_pct)
+        valid &= (~is_intraday) | (sess_brk.notna() & features["close"].gt(sess_brk))
     if config.entry_start_time:
         valid &= (~is_intraday) | (features["clock_slot"] >= config.entry_start_time)
     if config.entry_end_time:

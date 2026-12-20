@@ -27,6 +27,12 @@ class StrategyConfig:
     require_above_vwap: bool = True        # Entry candle must close above session VWAP (or 20-bar VWAP on 1d)
     require_above_ema9_ema15: bool = True  # Entry candle must close above both EMA9 and EMA15
     require_ema_trend: bool = True         # Close > EMA9 >= EMA20 upward momentum alignment
+    require_first_cross_all3: bool = False # Entry ONLY on first candle crossing above EMA9, EMA15 & VWAP
+    first_cross_min_below_bars: int = 1    # Minimum prior bars not above all 3 before first cross
+    require_breakout: bool = True          # Require close > prior_range_high * (1 + breakout_buffer_pct)
+    max_coil_spread_pct: float | None = None   # Max prior-bar spread of (EMA9, EMA15, VWAP) / close
+    max_prior_range_pct: float | None = None   # Max prior consolidation range (high-low)/close
+    min_local_rvol: float | None = None        # Optional min volume vs prior 12-bar quiet coil average
     entry_start_time: str | None = "10:00" # Entry allowed only after 10:00 IST
     entry_end_time: str | None = "14:30"   # Skip late-session exhaustion (14:35-15:30)
     skip_lunch_window: bool = True         # Skip 12:30-13:30 IST lunchtime chop (boosts WR + PF in Nov & Dec)

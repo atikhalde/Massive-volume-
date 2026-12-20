@@ -291,6 +291,20 @@ def cmd_research_sweep(args) -> int:
     return 0
 
 
+def cmd_first_cross_study(args) -> int:
+    from .research import run_first_cross_study
+
+    bars = pd.read_csv(args.csv)
+    if args.timeframe:
+        if "timeframe" in bars.columns:
+            bars = bars[bars["timeframe"].astype(str) == args.timeframe]
+        else:
+            bars["timeframe"] = args.timeframe
+    res = run_first_cross_study(bars, args.out)
+    print(f"First-cross study saved to {args.out} ({res['total_symbols']} symbols, {len(res['experiments'])} variants)")
+    return 0
+
+
 def cmd_replay(args) -> int:
     provider = CsvReplayProvider(args.csv, delay_seconds=args.delay)
     frame = provider.load()
@@ -489,6 +503,12 @@ def build_parser() -> argparse.ArgumentParser:
     research.add_argument("--timeframe", default="5m")
     research.add_argument("--out", required=True, help="Output JSON path")
     research.set_defaults(func=cmd_research_sweep)
+
+    fc = sub.add_parser("first-cross-study", help="Diagnose late entries & sweep First-Cross (EMA9+EMA15+VWAP) variants")
+    fc.add_argument("--csv", required=True)
+    fc.add_argument("--timeframe", default="5m")
+    fc.add_argument("--out", required=True, help="Output JSON path")
+    fc.set_defaults(func=cmd_first_cross_study)
 
     replay = sub.add_parser("replay", help="Replay historical bars and optionally send Telegram alerts")
     replay.add_argument("--csv", required=True)
