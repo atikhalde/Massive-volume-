@@ -1,0 +1,86 @@
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+REQUIRED_COLUMNS = {"timestamp", "symbol", "open", "high", "low", "close", "volume"}
+
+
+def prepare_bars(bars: pd.DataFrame, timeframe: str | None = None) -> pd.DataFrame:
+    """Validate, normalize and sort OHLCV bars. Timestamps should be candle-start times."""
+
+    missing = REQUIRED_COLUMNS - set(bars.columns)
+    if missing:
+        raise ValueError(f"Missing required columns: {', '.join(sorted(missing))}")
+
+    out = bars.copy()
+    out["timestamp"] = pd.to_datetime(out["timestamp"], errors="coerce")
+    if out["timestamp"].isna().any():
+        raise ValueError("Some timestamps could not be parsed")
+    for col in ("open", "high", "low", "close", "volume"):
+        out[col] = pd.to_numeric(out[col], errors="coerce")
+    out = out.dropna(subset=["open", "high", "low", "close", "volume"])
+    out = out[(out["volume"] >= 0) & (out["high"] >= out["low"])]
+    out["symbol"] = out["symbol"].astype(str).str.upper().str.strip()
+    if timeframe is not None:
+        out["timeframe"] = timeframe
+    elif "timeframe" not in out:
+        out["timeframe"] = "5m"
+    out = out.sort_values(["symbol", "timeframe", "timestamp"], kind="stable")
+    return out.reset_index(drop=True)
+
+
+def add_features(bars: pd.DataFrame, config) -> pd.DataFrame:
+    """Add no-lookahead relative volume, rolling range, VWAP, ATR and breakout columns.
+
+    Relative-volume baseline first uses the median of prior sessions at the same clock slot.
+    If fewer than min_baseline_observations exist, it falls back to the median of the prior
+    baseline_bars for that symbol/timeframe. The current bar is excluded in both cases.
+    """
+
+    df = prepare_bars(bars)
+    gkeys = ["symbol", "timeframe"]
+    df["session"] = df["timestamp"].dt.date
+    df["clock_slot"] = df["timestamp"].dt.strftime("%H:%M")
+
+    by_symbol = df.groupby(gkeys, sort=False, group_keys=False)
+
+    df["prior_range_high"] = by_symbol["high"].transform(
+        lambda s: s.shift(1).rolling(config.breakout_lookback, min_periods=config.breakout_lookback).max()
+    )
+    df["prior_range_low"] = by_symbol["low"].transform(
+        lambda s: s.shift(1).rolling(config.breakout_lookback, min_periods=config.breakout_lookback).min()
+    )
+
+    # Same-time-of-day baseline across sessions, with a rolling-bar fallback for new history.
+    same_slot = df.groupby(["symbol", "timeframe", "clock_slot"], sort=False)["volume"]
+    same_slot_base = same_slot.transform(
+        lambda s: s.shift(1).rolling(config.baseline_bars, min_periods=config.min_baseline_observations).median()
+    )
+    rolling_base = by_symbol["volume"].transform(
+        lambda s: s.shift(1).rolling(config.baseline_bars, min_periods=config.min_baseline_observations).median()
+    )
+    df["volume_baseline"] = same_slot_base.fillna(rolling_base)
+    df["rvol"] = df["volume"] / df["volume_baseline"].replace(0, np.nan)
+
+    typical = (df["high"] + df["low"] + df["close"]) / 3.0
+    df["price_volume"] = typical * df["volume"]
+    session_keys = ["symbol", "timeframe", "session"]
+    df["cum_pv"] = df.groupby(session_keys, sort=False)["price_volume"].cumsum()
+    df["cum_volume"] = df.groupby(session_keys, sort=False)["volume"].cumsum()
+    df["vwap"] = df["cum_pv"] / df["cum_volume"].replace(0, np.nan)
+
+    prev_close = by_symbol["close"].shift(1)
+    tr = pd.concat(
+        [df["high"] - df["low"], (df["high"] - prev_close).abs(), (df["low"] - prev_close).abs()],
+        axis=1,
+    ).max(axis=1)
+    df["atr"] = tr.groupby([df["symbol"], df["timeframe"]], sort=False).transform(
+        lambda s: s.rolling(config.atr_period, min_periods=max(2, config.atr_period // 2)).mean()
+    )
+    df["ema9"] = by_symbol["close"].transform(lambda s: s.ewm(span=9, adjust=False).mean())
+    df["ema20"] = by_symbol["close"].transform(lambda s: s.ewm(span=20, adjust=False).mean())
+    df["breakout_line"] = df["prior_range_high"] * (1 + config.breakout_buffer_pct)
+    df["is_breakout"] = df["close"] > df["breakout_line"]
+    df["above_vwap"] = df["close"] > df["vwap"]
+    return df

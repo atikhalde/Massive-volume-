@@ -1,0 +1,10 @@
+services:
+  scanner:
+    build: .
+    restart: unless-stopped
+    env_file:
+      - .env
+    command: ["sh", "-c", "volscan live --provider \"$${VOLSCAN_PROVIDER}\" --symbols config/symbols.txt --timeframes 1m,5m --telegram"]
+    volumes:
+      - ./config:/app/config:ro
+      - ./runs:/app/runs

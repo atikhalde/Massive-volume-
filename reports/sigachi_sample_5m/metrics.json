@@ -1,0 +1,14 @@
+{
+  "trades": 2,
+  "win_rate": 1.0,
+  "avg_gross_return": 0.018400456684959644,
+  "avg_net_return": 0.016400456684959645,
+  "total_net_return": 0.03280091336991929,
+  "median_net_return": 0.016400456684959645,
+  "best_net_return": 0.025006924852526542,
+  "worst_net_return": 0.007793988517392745,
+  "avg_holding_bars": 6.0,
+  "stop_exits": 0,
+  "target_exits": 1,
+  "timeout_exits": 1
+}
