@@ -1,0 +1,214 @@
+name: Yahoo Backtest & Strategy Optimizer
+
+on:
+  workflow_dispatch:
+    inputs:
+      tickers:
+        description: "Comma-separated NSE symbols (e.g. SIGACHI,RELIANCE,TCS,SBIN)"
+        required: true
+        default: "SIGACHI,RELIANCE,TCS,SBIN,INFY"
+        type: string
+      days_back:
+        description: "Lookback days from today (max ~55 for 5m, ~7 for 1m on Yahoo)"
+        required: true
+        default: "30"
+        type: string
+      interval:
+        description: "Candle interval"
+        required: true
+        default: "5m"
+        type: choice
+        options:
+          - "5m"
+          - "15m"
+          - "1m"
+          - "1d"
+      mode:
+        description: "Run single backtest or parameter grid optimization"
+        required: true
+        default: "backtest"
+        type: choice
+        options:
+          - "backtest"
+          - "optimize"
+      rvol:
+        description: "Minimum RVOL threshold (backtest mode)"
+        required: false
+        default: "3.0"
+        type: string
+      sl_buffer:
+        description: "SL buffer % below entry candle low (default 0.02)"
+        required: false
+        default: "0.02"
+        type: string
+      tp1_rr:
+        description: "TP1 risk-to-reward multiple (default 2.0 for 1:2)"
+        required: false
+        default: "2.0"
+        type: string
+      tp1_partial:
+        description: "Fraction booked at TP1 (0.0=trail 100%, 0.5=50%, 1.0=100%)"
+        required: false
+        default: "0.5"
+        type: string
+      trail_ema:
+        description: "Trailing EMA period (default 9)"
+        required: false
+        default: "9"
+        type: string
+      rvol_grid:
+        description: "Optimize mode: RVOL grid (comma-separated)"
+        required: false
+        default: "2,3,4,5"
+        type: string
+      sl_buffer_grid:
+        description: "Optimize mode: SL buffer % grid"
+        required: false
+        default: "0.02,0.05,0.10"
+        type: string
+      tp1_rr_grid:
+        description: "Optimize mode: TP1 R:R grid"
+        required: false
+        default: "1.5,2.0,3.0"
+        type: string
+      tp1_partial_grid:
+        description: "Optimize mode: TP1 partial fraction grid"
+        required: false
+        default: "0.0,0.5,1.0"
+        type: string
+      trail_ema_grid:
+        description: "Optimize mode: trailing EMA grid"
+        required: false
+        default: "9,15,20"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  yahoo-backtest:
+    runs-on: ubuntu-latest
+    env:
+      INPUT_TICKERS: ${{ inputs.tickers }}
+      INPUT_DAYS_BACK: ${{ inputs.days_back }}
+      INPUT_INTERVAL: ${{ inputs.interval }}
+      INPUT_MODE: ${{ inputs.mode }}
+      INPUT_RVOL: ${{ inputs.rvol }}
+      INPUT_SL_BUFFER: ${{ inputs.sl_buffer }}
+      INPUT_TP1_RR: ${{ inputs.tp1_rr }}
+      INPUT_TP1_PARTIAL: ${{ inputs.tp1_partial }}
+      INPUT_TRAIL_EMA: ${{ inputs.trail_ema }}
+      INPUT_RVOL_GRID: ${{ inputs.rvol_grid }}
+      INPUT_SL_BUFFER_GRID: ${{ inputs.sl_buffer_grid }}
+      INPUT_TP1_RR_GRID: ${{ inputs.tp1_rr_grid }}
+      INPUT_TP1_PARTIAL_GRID: ${{ inputs.tp1_partial_grid }}
+      INPUT_TRAIL_EMA_GRID: ${{ inputs.trail_ema_grid }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install package with Yahoo Finance support
+        run: pip install -e ".[yahoo]"
+
+      - name: Compute date window & download Yahoo Finance OHLCV
+        run: |
+          python - << 'PY'
+          import os, subprocess
+          from datetime import date, timedelta
+
+          days = max(1, int(float(os.environ["INPUT_DAYS_BACK"])))
+          interval = os.environ["INPUT_INTERVAL"]
+          if interval == "1m" and days > 7:
+              days = 7
+          elif interval in ("5m", "15m") and days > 55:
+              days = 55
+
+          end = date.today() + timedelta(days=1)
+          start = date.today() - timedelta(days=days)
+          print(f"Downloading {os.environ['INPUT_TICKERS']} ({interval}) from {start} to {end}")
+          subprocess.run(
+              [
+                  "volscan",
+                  "download-yahoo",
+                  "--tickers",
+                  os.environ["INPUT_TICKERS"],
+                  "--start",
+                  start.isoformat(),
+                  "--end",
+                  end.isoformat(),
+                  "--interval",
+                  interval,
+                  "--out",
+                  "runs/yahoo/nse_ohlcv.csv",
+              ],
+              check=True,
+          )
+          PY
+
+      - name: Run backtest or optimization & generate PDF report
+        run: |
+          if [ "$INPUT_MODE" = "optimize" ]; then
+            volscan optimize \
+              --csv runs/yahoo/nse_ohlcv.csv \
+              --timeframe "$INPUT_INTERVAL" \
+              --rvol-grid "$INPUT_RVOL_GRID" \
+              --sl-buffer-grid "$INPUT_SL_BUFFER_GRID" \
+              --tp1-rr-grid "$INPUT_TP1_RR_GRID" \
+              --tp1-partial-grid "$INPUT_TP1_PARTIAL_GRID" \
+              --trail-ema-grid "$INPUT_TRAIL_EMA_GRID" \
+              --out runs/yahoo
+          else
+            volscan backtest \
+              --csv runs/yahoo/nse_ohlcv.csv \
+              --timeframe "$INPUT_INTERVAL" \
+              --rvol "$INPUT_RVOL" \
+              --sl-buffer "$INPUT_SL_BUFFER" \
+              --tp1-rr "$INPUT_TP1_RR" \
+              --tp1-partial "$INPUT_TP1_PARTIAL" \
+              --trail-ema "$INPUT_TRAIL_EMA" \
+              --out runs/yahoo
+          fi
+
+      - name: Publish job summary
+        run: |
+          python - << 'PY'
+          import json, os
+          from pathlib import Path
+
+          m = json.loads(Path("runs/yahoo/metrics.json").read_text())
+          pf = "Inf" if m["profit_factor"] is None else f"{m['profit_factor']:.2f}"
+          lines = [
+              f"## Yahoo Backtest Report ({os.environ['INPUT_MODE']} | {os.environ['INPUT_INTERVAL']})",
+              f"Tickers: `{os.environ['INPUT_TICKERS']}`",
+              "",
+              "| Metric | Value |",
+              "| --- | --- |",
+              f"| Signals / Trades | `{m['total_signals']}` / `{m['trades']}` |",
+              f"| Net Win Rate | `{m['win_rate'] * 100:.2f}%` ({m['wins']}W / {m['losses']}L) |",
+              f"| TP1 Accuracy | `{m['tp1_hit_rate'] * 100:.2f}%` ({m['tp1_hits']} trades) |",
+              f"| Directional Accuracy (>=0.5R) | `{m['directional_accuracy'] * 100:.2f}%` |",
+              f"| Profit Factor | `{pf}` |",
+              f"| Total Net Return | `{m['total_net_return'] * 100:+.2f}%` |",
+              f"| Expectancy / Trade | `{m['expectancy_r']:+.2f}R` (`{m['avg_net_return'] * 100:+.2f}%`) |",
+              f"| Max Drawdown | `{m['max_drawdown'] * 100:.2f}%` |",
+              f"| Capture Efficiency | `{m['capture_efficiency'] * 100:.2f}%` |",
+              f"| SL / EMA Trail / EOD Exits | `{m['stop_exits']}` / `{m['ema9_trail_exits']}` / `{m['eod_exits']}` |",
+              "",
+              "Download the full **PDF Report**, `trades.csv`, `metrics.json`, and downloaded CSV from the **Artifacts** section below.",
+          ]
+          Path(os.environ["GITHUB_STEP_SUMMARY"]).write_text("\n".join(lines) + "\n")
+          PY
+
+      - name: Upload PDF report & backtest artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: yahoo-backtest-report
+          path: runs/yahoo/
+          retention-days: 30

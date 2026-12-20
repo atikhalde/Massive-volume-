@@ -135,6 +135,11 @@ Cloud template
 
 Dockerfile and compose.yml are deployment scaffolding. They need a selected provider adapter and cloud secrets before live mode can run. Keep the worker in the same region/network as the provider when possible, and add a restart policy, persistent alert log, health monitoring and clock sync for production.
 
+GitHub Actions workflows
+
+- **CI Tests & Sample Backtest** (`.github/workflows/ci.yml`): runs automatically on every push and PR, executes `pytest`, generates the SIGACHI 5m sample PDF report, prints summary metrics in the job summary, and uploads `backtest_report.pdf`, `trades.csv`, and `metrics.json` as workflow artifacts.
+- **Yahoo Backtest & Strategy Optimizer** (`.github/workflows/backtest-yahoo.yml`): manual **Run workflow** trigger in the GitHub **Actions** tab. Downloads NSE history from Yahoo Finance, runs either `backtest` or `optimize` with your chosen tickers/parameters, prints summary metrics, and uploads the generated PDF report and CSV/JSON outputs as downloadable artifacts.
+
 Tests
 
 ```bash
