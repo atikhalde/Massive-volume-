@@ -52,9 +52,9 @@ on:
         default: true
         type: boolean
       rvol:
-        description: "Minimum RVOL threshold (default 15.0x SMA(50) for SIGACHI-only massive breakouts)"
+        description: "Minimum RVOL threshold (default 8.0x SMA(50); capped at 30x anti-climax)"
         required: false
-        default: "15.0"
+        default: "8.0"
         type: string
       baseline_mode:
         description: "Volume baseline mode: sma (prior N bars, default), sma_inclusive (Chartink), or median"
@@ -71,14 +71,14 @@ on:
         default: "50"
         type: string
       max_prior_vol_ratio:
-        description: "Dry prior-days volume filter: max prior 5d/20d daily vol ratio (default 0.65; set 0 to disable)"
+        description: "Optional dry prior-days volume filter (default 0 = disabled)"
         required: false
-        default: "0.65"
+        default: "0"
         type: string
       min_turnover:
-        description: "Min 5m candle rupee turnover (default 2500000 = ₹25 Lakh; kills thin micro-cap noise)"
+        description: "Min 5m candle rupee turnover (default 5000000 = ₹50 Lakh institutional liquidity)"
         required: false
-        default: "2500000"
+        default: "5000000"
         type: string
       min_body:
         description: "Min explosive bullish green candle body % (default 1.5)"
@@ -86,9 +86,9 @@ on:
         default: "1.5"
         type: string
       min_atr_mult:
-        description: "Min breakout candle range / prior ATR multiple (default 3.0x)"
+        description: "Min breakout candle range / prior ATR multiple (default 5.0x)"
         required: false
-        default: "3.0"
+        default: "5.0"
         type: string
       sl_buffer:
         description: "SL buffer % below entry candle low (default 0.02)"
@@ -164,13 +164,13 @@ jobs:
       INPUT_MODE: ${{ inputs.mode || 'backtest' }}
       INPUT_CSV_PATH: ${{ inputs.csv_path || '' }}
       INPUT_COMMIT_REPORT: ${{ github.event_name == 'pull_request' && 'false' || (inputs.commit_report != '' && inputs.commit_report || 'true') }}
-      INPUT_RVOL: ${{ inputs.rvol || '15.0' }}
+      INPUT_RVOL: ${{ inputs.rvol || '8.0' }}
       INPUT_BASELINE_MODE: ${{ inputs.baseline_mode || 'sma' }}
       INPUT_BASELINE_BARS: ${{ inputs.baseline_bars || '50' }}
-      INPUT_MAX_PRIOR_VOL_RATIO: ${{ inputs.max_prior_vol_ratio || '0.65' }}
-      INPUT_MIN_TURNOVER: ${{ inputs.min_turnover || '2500000' }}
+      INPUT_MAX_PRIOR_VOL_RATIO: ${{ inputs.max_prior_vol_ratio || '0' }}
+      INPUT_MIN_TURNOVER: ${{ inputs.min_turnover || '5000000' }}
       INPUT_MIN_BODY: ${{ inputs.min_body || '1.5' }}
-      INPUT_MIN_ATR_MULT: ${{ inputs.min_atr_mult || '3.0' }}
+      INPUT_MIN_ATR_MULT: ${{ inputs.min_atr_mult || '5.0' }}
       INPUT_SL_BUFFER: ${{ inputs.sl_buffer || '0.02' }}
       INPUT_TP1_RR: ${{ inputs.tp1_rr || '2.0' }}
       INPUT_TP1_PARTIAL: ${{ inputs.tp1_partial || '0.0' }}
@@ -260,7 +260,6 @@ jobs:
               --pdf-out runs/engine/backtest_report.pdf
           fi
           ls -lh runs/engine/backtest_report.pdf runs/engine/metrics.json runs/engine/trades.csv
-          volscan first-cross-study --csv runs/engine/ohlcv.csv --timeframe "$INPUT_INTERVAL" --out runs/engine/first_cross_study.json || true
 
       - name: Save PDF report into repo (reports/latest/backtest_report.pdf)
         if: env.INPUT_COMMIT_REPORT == 'true'
@@ -268,9 +267,6 @@ jobs:
           mkdir -p reports/latest
           cp runs/engine/backtest_report.pdf reports/latest/backtest_report.pdf
           cp runs/engine/metrics.json reports/latest/metrics.json
-          if [ -f runs/engine/first_cross_study.json ]; then
-            cp runs/engine/first_cross_study.json reports/latest/first_cross_study.json
-          fi
           if [ -f runs/engine/optimization_results.csv ]; then
             cp runs/engine/optimization_results.csv reports/latest/optimization_results.csv
           fi
