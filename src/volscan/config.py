@@ -59,6 +59,11 @@ class StrategyConfig:
     trail_trigger_r: float | None = None   # Optional custom R-multiple to arm EMA trailing
     be_trigger_r: float | None = 1.0       # Move SL to net breakeven once trade hits +1.0R (protects green trades)
     move_sl_to_breakeven_after_tp1: bool = False  # Handled earlier by be_trigger_r=1.0
+    momentum_timeout_bars: int | None = None  # Exit stalled trades if MFE < momentum_min_r * R after N bars (fast-move filter)
+    momentum_min_r: float = 1.0            # Minimum favorable excursion (in R) required within momentum_timeout_bars
+    max_hold_bars: int | None = None       # Optional hard max holding bars cap (None = ride trail until EOD)
+    max_trades_per_day: int | None = None  # Optional chronological cap per session (e.g. 3 = 1-3 max daily)
+    enforce_entry_risk_cap: bool = False   # When True, also enforce (entry_price - stop_price)/entry_price <= max_risk_pct
     eod_time: str | None = None            # Optional HH:MM EOD exit cutoff (None = last bar of session)
     round_trip_cost_bps: float = 20.0
 
