@@ -468,6 +468,7 @@ def run_backtest(
         dry_ratios = g["prior_vol_dry_ratio"].to_numpy(dtype=float)
         blines = g["breakout_line"].to_numpy(dtype=float)
         vwaps = g["vwap"].to_numpy(dtype=float)
+        swing_lows_3 = g["swing_low_3"].to_numpy(dtype=float) if "swing_low_3" in g.columns else lows
         timestamps = g["timestamp"].to_numpy()
         sessions = g["session"].to_numpy()
 
@@ -527,6 +528,10 @@ def run_backtest(
             # Determine initial SL reference based on sl_mode.
             if sl_mode == "candle_mid":
                 sl_ref = 0.5 * (sig_high + sig_low)
+            elif sl_mode == "swing_low_3":
+                sl_ref = min(sig_low, float(swing_lows_3[i]))
+            elif sl_mode == "vwap" and not math.isnan(vwaps[i]) and float(vwaps[i]) < entry_price:
+                sl_ref = min(sig_low, float(vwaps[i]))
             elif sl_mode == "ema9" and not math.isnan(ema9s[i]) and float(ema9s[i]) < entry_price:
                 sl_ref = max(sig_low, float(ema9s[i]))
             else:

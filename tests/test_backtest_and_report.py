@@ -10,7 +10,7 @@ from volscan.report import generate_pdf_report
 
 
 def _build_session(post_breakout_bars: list[tuple[float, float, float, float, int]]) -> pd.DataFrame:
-    """Build 15 flat baseline bars, 1 massive-volume breakout candle, then custom bars."""
+    """Build 15 flat baseline bars, 1 strict First-Cross institutional breakout candle, then custom bars."""
     start = datetime(2026, 12, 18, 13, 0)
     rows = []
     for i in range(15):
@@ -19,22 +19,22 @@ def _build_session(post_breakout_bars: list[tuple[float, float, float, float, in
             "symbol": "TEST",
             "timeframe": "5m",
             "open": 100.0,
-            "high": 100.25,
-            "low": 99.75,
+            "high": 100.15,
+            "low": 99.85,
             "close": 100.0,
-            "volume": 1000,
+            "volume": 3000,
         })
-    # Breakout candle: low=100.0, close=102.0 -> risk ~= 2.02 (with 0.02% SL buffer -> SL=99.98, TP1=106.04)
-    # Volume=30,000 (30x RVOL, turnover ₹30.6L, body +1.8%, close_pos 0.91) — passes all SIGACHI filters!
+    # Breakout candle: low=100.0, close=101.6 -> risk ~= 1.62 (with 0.02% SL buffer -> SL=99.98, TP1=104.84)
+    # Volume=55,000 (18.3x RVOL, turnover ₹55.9L, body +1.5%, close_pos 0.89, DayHi +1.45%, ATR ~6x) — passes all First-Cross defaults!
     rows.append({
         "timestamp": start + timedelta(minutes=5 * 15),
         "symbol": "TEST",
         "timeframe": "5m",
-        "open": 100.2,
-        "high": 102.2,
+        "open": 100.05,
+        "high": 101.8,
         "low": 100.0,
-        "close": 102.0,
-        "volume": 30000,
+        "close": 101.6,
+        "volume": 55000,
     })
     for idx, (o, h, l, c, v) in enumerate(post_breakout_bars, start=16):
         rows.append({
@@ -51,12 +51,12 @@ def _build_session(post_breakout_bars: list[tuple[float, float, float, float, in
 
 
 def test_tp1_hit_then_ema9_trail_exit():
-    # Entry=102.0, SL=99.98 (100 * 0.9998), risk=2.02, TP1=106.04
+    # Entry=101.6, SL=99.98 (100 * 0.9998), risk=1.62, TP1=104.84
     bars = _build_session([
-        (102.0, 106.5, 101.8, 106.2, 5000),  # Hits TP1 (106.04), stays above EMA9
-        (106.2, 108.0, 105.5, 107.5, 4000),  # Continues up above EMA9
-        (107.5, 107.6, 101.0, 101.2, 4000),  # Closes below EMA9 -> EMA9 trail exit!
-        (101.2, 102.0, 100.5, 101.5, 2000),  # EOD bar (already exited)
+        (101.6, 105.5, 101.5, 105.2, 8000),  # Hits TP1 (104.84), stays above EMA9
+        (105.2, 107.0, 104.8, 106.5, 6000),  # Continues up above EMA9
+        (106.5, 106.6, 101.0, 101.2, 6000),  # Closes below EMA9 -> EMA9 trail exit!
+        (101.2, 102.0, 100.5, 101.5, 3000),  # EOD bar (already exited)
     ])
     cfg = StrategyConfig(
         rvol_threshold=3.0,
@@ -83,10 +83,10 @@ def test_tp1_hit_then_ema9_trail_exit():
 
 
 def test_stop_loss_with_buffer_and_shakeout_detection():
-    # Entry=102.0, SL=99.98. Bar 1 dips to 99.95 (hits SL), then Bar 2 rallies past TP1 (106.04).
+    # Entry=101.6, SL=99.98. Bar 1 dips to 99.95 (hits SL), then Bar 2 rallies past TP1 (104.84).
     bars = _build_session([
-        (101.8, 102.0, 99.95, 100.5, 3000),  # Triggers SL (<= 99.98)
-        (100.5, 107.0, 100.5, 106.5, 8000),  # Later hits TP1 -> shakeout detected
+        (101.5, 101.7, 99.95, 100.5, 5000),  # Triggers SL (<= 99.98)
+        (100.5, 106.0, 100.5, 105.5, 9000),  # Later hits TP1 -> shakeout detected
     ])
     cfg = StrategyConfig(
         rvol_threshold=3.0,
@@ -113,9 +113,9 @@ def test_stop_loss_with_buffer_and_shakeout_detection():
 
 def test_tp1_hit_then_eod_exit_when_ema9_never_broken():
     bars = _build_session([
-        (102.0, 106.5, 101.8, 106.2, 5000),  # Hits TP1
-        (106.2, 109.0, 106.0, 108.5, 5000),  # Above EMA9
-        (108.5, 110.0, 108.0, 109.5, 5000),  # EOD close above EMA9 -> EOD exit
+        (101.6, 105.8, 101.5, 105.5, 8000),  # Breaks signal high 101.8 & hits TP1
+        (105.5, 108.0, 105.2, 107.5, 8000),  # Above EMA9
+        (107.5, 109.5, 107.0, 109.0, 8000),  # EOD close above EMA9 -> EOD exit
     ])
     cfg = StrategyConfig(
         rvol_threshold=3.0,
@@ -131,14 +131,15 @@ def test_tp1_hit_then_eod_exit_when_ema9_never_broken():
     tr = trades.iloc[0]
     assert bool(tr.tp1_hit) is True
     assert tr.exit_reason == "eod"
-    assert tr.exit_price == pytest.approx(109.5)
+    assert tr.exit_price == pytest.approx(109.0)
     assert metrics["eod_exits"] == 1
     assert metrics["win_rate"] == pytest.approx(1.0)
 
 
 def test_optimization_and_pdf_report_generation(tmp_path):
     bars = pd.read_csv("data/sigachi_sample_5m.csv")
-    base = StrategyConfig()
+    # Bundled 28-bar sample starts at 13:15 (₹28.4L turnover, 3.7x ATR on 14:20 first-cross candle)
+    base = StrategyConfig(min_turnover=2_500_000.0, min_atr_mult=3.0, max_session_high_ext_pct=None)
     opt_df, best_cfg, best_trades, best_metrics = run_optimization(
         bars,
         base,
@@ -152,6 +153,7 @@ def test_optimization_and_pdf_report_generation(tmp_path):
     assert len(opt_df) == 8
     assert opt_df.iloc[0]["rank"] == 1
     assert best_metrics["trades"] >= 1
+    assert str(best_trades.iloc[0]["signal_time"]).endswith("14:20:00")
 
     pdf_path = generate_pdf_report(
         trades_df=best_trades,
@@ -239,6 +241,7 @@ def test_multiday_5yr_backtest_and_by_year_pdf(tmp_path):
         rvol_threshold=3.0,
         breakout_lookback=10,
         baseline_bars=15,
+        min_atr_mult=3.0,
         require_ema_trend=False,
         entry_mode="close",
         be_trigger_r=None,
@@ -293,10 +296,14 @@ def test_sigachi_filters_reject_flat_doji_low_turnover_and_upper_wick():
     trades_wick, _ = run_backtest(wick_df, StrategyConfig())
     assert len(trades_wick) == 0
 
-    # 3) Real SIGACHI sample MUST still pass every default filter cleanly!
+    # 3) Real SIGACHI 28-bar sample enters on the EXACT 14:20 First-Cross candle (bar #1 above EMA9/15/VWAP)!
     sigachi = pd.read_csv("data/sigachi_sample_5m.csv")
-    s_trades, s_metrics = run_backtest(sigachi, StrategyConfig())
+    s_trades, s_metrics = run_backtest(
+        sigachi,
+        StrategyConfig(min_turnover=2_500_000.0, min_atr_mult=3.0, max_session_high_ext_pct=None),
+    )
     assert len(s_trades) == 1
+    assert str(s_trades.iloc[0]["signal_time"]).endswith("14:20:00")
     assert s_metrics["tp1_hit_rate"] == pytest.approx(1.0)
 
 
@@ -320,7 +327,7 @@ def test_chartink_sma50_and_dry_prior_days_filter():
                 "close": 100.0,
                 "volume": bar_vol,
             })
-    # Day 12: 15 quiet bars (09:30 - 10:40), then explosive 5m breakout at 10:45 (> 5x SMA50)
+    # Day 12: 15 quiet bars (09:30 - 10:40), then explosive 5m First-Cross breakout at 10:45 (> 5x SMA50)
     d12 = base_day + timedelta(days=11)
     for b in range(15):
         rows.append({
@@ -328,29 +335,29 @@ def test_chartink_sma50_and_dry_prior_days_filter():
             "symbol": "DRYTEST",
             "timeframe": "5m",
             "open": 100.0,
-            "high": 100.2,
-            "low": 99.8,
+            "high": 100.15,
+            "low": 99.85,
             "close": 100.0,
-            "volume": 1000,
+            "volume": 3000,
         })
     rows.append({
         "timestamp": d12 + timedelta(minutes=75),  # 10:45 IST
         "symbol": "DRYTEST",
         "timeframe": "5m",
-        "open": 100.1,
-        "high": 102.4,
+        "open": 100.05,
+        "high": 101.8,
         "low": 100.0,
-        "close": 102.2,
-        "volume": 35000,
+        "close": 101.6,
+        "volume": 55000,
     })
     rows.append({
         "timestamp": d12 + timedelta(minutes=80),
         "symbol": "DRYTEST",
         "timeframe": "5m",
-        "open": 102.2,
-        "high": 106.5,
-        "low": 102.0,
-        "close": 105.5,
+        "open": 101.6,
+        "high": 105.5,
+        "low": 101.5,
+        "close": 104.5,
         "volume": 12000,
     })
     df = pd.DataFrame(rows)
@@ -413,26 +420,26 @@ def test_entry_candle_must_close_above_vwap_ema9_and_ema15():
             "close": 100.0,
             "volume": 1000,
         })
-    # Breakout bar at bar 28: closes at 102.2 (above 12-bar high 100.2, above EMA9, but below EMA15!)
+    # Breakout bar at bar 28: closes at 101.6 (above 12-bar high 100.2, above EMA9, but below EMA15!)
     rows.append({
         "timestamp": start + timedelta(minutes=5 * 28),
         "symbol": "EMA15TEST",
         "timeframe": "5m",
-        "open": 100.1,
-        "high": 102.4,
+        "open": 100.05,
+        "high": 101.8,
         "low": 100.0,
-        "close": 102.2,
-        "volume": 40000,
+        "close": 101.6,
+        "volume": 55000,
     })
     rows.append({
         "timestamp": start + timedelta(minutes=5 * 29),
         "symbol": "EMA15TEST",
         "timeframe": "5m",
-        "open": 102.2,
-        "high": 105.0,
-        "low": 102.0,
-        "close": 104.5,
-        "volume": 10000,
+        "open": 101.6,
+        "high": 104.0,
+        "low": 101.4,
+        "close": 103.5,
+        "volume": 12000,
     })
     df = pd.DataFrame(rows)
 
@@ -440,8 +447,10 @@ def test_entry_candle_must_close_above_vwap_ema9_and_ema15():
         require_session_high_break=False,
         require_above_vwap=False,
         require_ema_trend=False,
+        require_first_cross_all3=False,
         require_above_ema9_ema15=True,
         min_atr_mult=0.0,
+        max_rvol=None,
         entry_mode="close",
     )
     trades_blocked, _ = run_backtest(df, cfg_require_ema15)
@@ -451,9 +460,11 @@ def test_entry_candle_must_close_above_vwap_ema9_and_ema15():
         require_session_high_break=False,
         require_above_vwap=False,
         require_ema_trend=False,
+        require_first_cross_all3=False,
         require_above_ema9_ema15=False,
         min_atr_mult=0.0,
         max_coil_spread_pct=None,
+        max_rvol=None,
         entry_mode="close",
     )
     trades_allowed, _ = run_backtest(df, cfg_allow_below_ema15)
@@ -462,10 +473,10 @@ def test_entry_candle_must_close_above_vwap_ema9_and_ema15():
 
 def test_confirm_high_rejects_one_bar_fakeout_and_be_locks_profit():
     """Verify confirm_high skips 1-bar fakeouts that never break signal high, and be_trigger_r=1.0 saves +1R winners."""
-    # 1) Fakeout: next bar never trades above signal candle high (102.2) -> confirm_high MUST skip!
+    # 1) Fakeout: next bar never trades above signal candle high (101.8) -> confirm_high MUST skip!
     fakeout_bars = _build_session([
-        (102.0, 102.1, 99.5, 99.8, 3000),  # High=102.1 < signal high 102.2 -> NO ENTRY!
-        (99.8, 100.5, 99.0, 99.2, 2000),
+        (101.6, 101.7, 99.5, 99.8, 5000),  # High=101.7 < signal high 101.8 -> NO ENTRY!
+        (99.8, 100.5, 99.0, 99.2, 3000),
     ])
     cfg_opt = StrategyConfig(
         rvol_threshold=3.0,
@@ -477,18 +488,18 @@ def test_confirm_high_rejects_one_bar_fakeout_and_be_locks_profit():
     trades_fake, _ = run_backtest(fakeout_bars, cfg_opt)
     assert len(trades_fake) == 0
 
-    # 2) Confirmed breakout + BE lock: bar +1 breaks 102.2 (entry=102.2, SL=99.98, risk=2.22, +1R=104.42),
-    #    bar +2 hits 105.0 (>= +1R, arms BE at ~102.40), bar +3 reverses to 99.5 -> exits at be_stop (NOT -1R stop)!
+    # 2) Confirmed breakout + BE lock: bar +1 breaks 101.8 (entry=101.8, SL=99.98, risk=1.82, +1R=103.62),
+    #    bar +2 hits 104.2 (>= +1R, arms BE at ~102.00), bar +3 reverses to 99.5 -> exits at be_stop (NOT -1R stop)!
     confirmed_bars = _build_session([
-        (102.1, 103.5, 102.0, 103.2, 5000),  # Breaks signal high 102.2 -> confirmed fill at 102.2!
-        (103.2, 105.2, 103.0, 104.5, 4000),  # Hits +1R (>= 104.42) -> arms BE lock!
-        (104.5, 104.6, 99.5, 99.8, 4000),    # Reverses -> stopped at net breakeven (~102.40), NOT 99.98!
-        (99.8, 100.2, 99.5, 100.0, 2000),
+        (101.7, 103.0, 101.6, 102.8, 8000),  # Breaks signal high 101.8 -> confirmed fill at 101.8!
+        (102.8, 104.5, 102.6, 103.8, 6000),  # Hits +1R (>= 103.62) -> arms BE lock!
+        (103.8, 103.9, 99.5, 99.8, 6000),    # Reverses -> stopped at net breakeven (~102.00), NOT 99.98!
+        (99.8, 100.2, 99.5, 100.0, 3000),
     ])
     trades_ok, _ = run_backtest(confirmed_bars, cfg_opt)
     assert len(trades_ok) == 1
     tr = trades_ok.iloc[0]
-    assert tr.entry_price == pytest.approx(102.2)
+    assert tr.entry_price == pytest.approx(101.8)
     assert tr.exit_reason == "be_stop"
     assert tr.net_return >= -1e-6
 
@@ -503,17 +514,17 @@ def test_skip_lunch_window_and_max_vwap_ext_filters():
             "symbol": "LUNCH",
             "timeframe": "5m",
             "open": 100.0,
-            "high": 100.2,
-            "low": 99.8,
+            "high": 100.15,
+            "low": 99.85,
             "close": 100.0,
-            "volume": 1000,
+            "volume": 3000,
         }
         for i in range(15)
     ]
     rows.extend([
-        {"timestamp": start + timedelta(minutes=75), "symbol": "LUNCH", "timeframe": "5m", "open": 100.1, "high": 102.4, "low": 100.0, "close": 102.2, "volume": 40000},
-        {"timestamp": start + timedelta(minutes=80), "symbol": "LUNCH", "timeframe": "5m", "open": 102.2, "high": 105.0, "low": 102.0, "close": 104.5, "volume": 10000},
-        {"timestamp": start + timedelta(minutes=85), "symbol": "LUNCH", "timeframe": "5m", "open": 104.5, "high": 106.0, "low": 104.0, "close": 105.5, "volume": 10000},
+        {"timestamp": start + timedelta(minutes=75), "symbol": "LUNCH", "timeframe": "5m", "open": 100.05, "high": 101.8, "low": 100.0, "close": 101.6, "volume": 55000},
+        {"timestamp": start + timedelta(minutes=80), "symbol": "LUNCH", "timeframe": "5m", "open": 101.6, "high": 104.5, "low": 101.5, "close": 104.0, "volume": 12000},
+        {"timestamp": start + timedelta(minutes=85), "symbol": "LUNCH", "timeframe": "5m", "open": 104.0, "high": 105.5, "low": 103.8, "close": 105.0, "volume": 12000},
     ])
     df = pd.DataFrame(rows)
     # Blocked when skip_lunch_window=True (default)
@@ -528,9 +539,9 @@ def test_skip_lunch_window_and_max_vwap_ext_filters():
 
 
 def test_coil_spread_blocks_late_extended_chase_and_high_price_stock_passes_turnover():
-    """Verify max_coil_spread_pct blocks late fanned-out chases and min_volume=0 allows ₹460+ stocks with ₹25L+ turnover."""
+    """Verify max_coil_spread_pct blocks late fanned-out chases and min_volume=0 allows ₹460+ stocks with ₹50L+ turnover."""
     start = datetime(2026, 12, 17, 10, 0)
-    # 1) High-priced stock (₹460, like CENTENKA): 6,500 shares = ₹30L turnover -> MUST pass default min_volume=0!
+    # 1) High-priced stock (₹460, like CENTENKA): 12,000 shares = ₹55.6L turnover (< 25k shares!) -> MUST pass default min_volume=0!
     rows = [
         {
             "timestamp": start + timedelta(minutes=5 * i),
@@ -540,14 +551,14 @@ def test_coil_spread_blocks_late_extended_chase_and_high_price_stock_passes_turn
             "high": 456.5,
             "low": 455.5,
             "close": 456.0,
-            "volume": 200,
+            "volume": 600,
         }
         for i in range(15)
     ]
     rows.extend([
-        {"timestamp": start + timedelta(minutes=75), "symbol": "HIGHPX", "timeframe": "5m", "open": 456.5, "high": 468.0, "low": 456.0, "close": 467.0, "volume": 6500},
-        {"timestamp": start + timedelta(minutes=80), "symbol": "HIGHPX", "timeframe": "5m", "open": 467.5, "high": 480.0, "low": 467.0, "close": 478.0, "volume": 4000},
-        {"timestamp": start + timedelta(minutes=85), "symbol": "HIGHPX", "timeframe": "5m", "open": 478.0, "high": 485.0, "low": 477.0, "close": 482.0, "volume": 3000},
+        {"timestamp": start + timedelta(minutes=75), "symbol": "HIGHPX", "timeframe": "5m", "open": 456.2, "high": 463.8, "low": 456.0, "close": 463.2, "volume": 12000},
+        {"timestamp": start + timedelta(minutes=80), "symbol": "HIGHPX", "timeframe": "5m", "open": 463.5, "high": 475.0, "low": 463.0, "close": 473.0, "volume": 5000},
+        {"timestamp": start + timedelta(minutes=85), "symbol": "HIGHPX", "timeframe": "5m", "open": 473.0, "high": 480.0, "low": 472.0, "close": 478.0, "volume": 4000},
     ])
     df_hi = pd.DataFrame(rows)
     trades_hi, _ = run_backtest(df_hi, StrategyConfig())
@@ -566,18 +577,71 @@ def test_coil_spread_blocks_late_extended_chase_and_high_price_stock_passes_turn
             "high": px + 0.15,
             "low": px - 0.15,
             "close": px,
-            "volume": 1000,
+            "volume": 3000,
         })
     late_rows.extend([
-        {"timestamp": start + timedelta(minutes=75), "symbol": "LATECHASE", "timeframe": "5m", "open": px, "high": px + 3.0, "low": px - 0.1, "close": px + 2.8, "volume": 40000},
-        {"timestamp": start + timedelta(minutes=80), "symbol": "LATECHASE", "timeframe": "5m", "open": px + 2.8, "high": px + 5.0, "low": px + 2.5, "close": px + 4.5, "volume": 10000},
-        {"timestamp": start + timedelta(minutes=85), "symbol": "LATECHASE", "timeframe": "5m", "open": px + 4.5, "high": px + 6.0, "low": px + 4.0, "close": px + 5.5, "volume": 10000},
+        {"timestamp": start + timedelta(minutes=75), "symbol": "LATECHASE", "timeframe": "5m", "open": px, "high": px + 2.6, "low": px - 0.1, "close": px + 2.4, "volume": 55000},
+        {"timestamp": start + timedelta(minutes=80), "symbol": "LATECHASE", "timeframe": "5m", "open": px + 2.4, "high": px + 4.5, "low": px + 2.2, "close": px + 4.0, "volume": 12000},
+        {"timestamp": start + timedelta(minutes=85), "symbol": "LATECHASE", "timeframe": "5m", "open": px + 4.0, "high": px + 5.5, "low": px + 3.8, "close": px + 5.0, "volume": 12000},
     ])
     df_late = pd.DataFrame(late_rows)
-    t_coil_blocked, _ = run_backtest(df_late, StrategyConfig(max_coil_spread_pct=0.008))
+    t_coil_blocked, _ = run_backtest(
+        df_late,
+        StrategyConfig(require_first_cross_all3=False, min_atr_mult=3.0, max_coil_spread_pct=0.008),
+    )
     assert len(t_coil_blocked) == 0
-    t_coil_off, _ = run_backtest(df_late, StrategyConfig(max_coil_spread_pct=None, max_vwap_ext_pct=None))
+    t_coil_off, _ = run_backtest(
+        df_late,
+        StrategyConfig(require_first_cross_all3=False, min_atr_mult=3.0, max_coil_spread_pct=None, max_vwap_ext_pct=None, max_session_high_ext_pct=None),
+    )
     assert len(t_coil_off) == 1
+
+
+def test_strict_first_cross_enters_on_bar1_blocks_late_bar2_and_climax_rvol():
+    """Verify default StrategyConfig strictly enters on 1st EMA9/EMA15/VWAP cross and blocks late bar #2 & >30x climax spikes."""
+    start = datetime(2026, 12, 18, 10, 0)
+    base_rows = [
+        {
+            "timestamp": start + timedelta(minutes=5 * i),
+            "symbol": "FC1",
+            "timeframe": "5m",
+            "open": 100.0,
+            "high": 100.15,
+            "low": 99.85,
+            "close": 100.0,
+            "volume": 3000,
+        }
+        for i in range(15)
+    ]
+
+    # 1) Late Bar #2: Bar 15 already quietly closed above EMA9/EMA15/VWAP, then Bar 16 surges -> MUST be blocked by strict First-Cross!
+    late_bar2 = pd.DataFrame(base_rows + [
+        {"timestamp": start + timedelta(minutes=75), "symbol": "FC1", "timeframe": "5m", "open": 100.0, "high": 100.4, "low": 100.0, "close": 100.35, "volume": 4000},
+        {"timestamp": start + timedelta(minutes=80), "symbol": "FC1", "timeframe": "5m", "open": 100.35, "high": 102.0, "low": 100.3, "close": 101.9, "volume": 55000},
+        {"timestamp": start + timedelta(minutes=85), "symbol": "FC1", "timeframe": "5m", "open": 101.9, "high": 104.5, "low": 101.8, "close": 104.0, "volume": 12000},
+        {"timestamp": start + timedelta(minutes=90), "symbol": "FC1", "timeframe": "5m", "open": 104.0, "high": 105.0, "low": 103.8, "close": 104.8, "volume": 10000},
+    ])
+    t_late_bar2, _ = run_backtest(late_bar2, StrategyConfig())
+    assert len(t_late_bar2) == 0
+
+    # 2) Climax >30x RVOL spike on Bar 15 (40x RVOL = 120,000 vs 3,000 SMA50) -> MUST be blocked by default max_rvol=30.0!
+    climax_df = pd.DataFrame(base_rows + [
+        {"timestamp": start + timedelta(minutes=75), "symbol": "FC1", "timeframe": "5m", "open": 100.05, "high": 101.8, "low": 100.0, "close": 101.6, "volume": 120000},
+        {"timestamp": start + timedelta(minutes=80), "symbol": "FC1", "timeframe": "5m", "open": 101.6, "high": 104.0, "low": 101.5, "close": 103.5, "volume": 12000},
+        {"timestamp": start + timedelta(minutes=85), "symbol": "FC1", "timeframe": "5m", "open": 103.5, "high": 105.0, "low": 103.2, "close": 104.6, "volume": 10000},
+    ])
+    t_climax, _ = run_backtest(climax_df, StrategyConfig())
+    assert len(t_climax) == 0
+
+    # 3) Clean Bar #1 First-Cross (18.3x RVOL, ₹55.9L turnover, +1.55% body, DayHi +1.45%) -> MUST fire!
+    clean_fc1 = pd.DataFrame(base_rows + [
+        {"timestamp": start + timedelta(minutes=75), "symbol": "FC1", "timeframe": "5m", "open": 100.05, "high": 101.8, "low": 100.0, "close": 101.6, "volume": 55000},
+        {"timestamp": start + timedelta(minutes=80), "symbol": "FC1", "timeframe": "5m", "open": 101.6, "high": 104.0, "low": 101.5, "close": 103.5, "volume": 12000},
+        {"timestamp": start + timedelta(minutes=85), "symbol": "FC1", "timeframe": "5m", "open": 103.5, "high": 105.0, "low": 103.2, "close": 104.6, "volume": 10000},
+    ])
+    t_clean, _ = run_backtest(clean_fc1, StrategyConfig())
+    assert len(t_clean) == 1
+    assert str(t_clean.iloc[0]["signal_time"]).endswith("11:15:00")
 
 
 

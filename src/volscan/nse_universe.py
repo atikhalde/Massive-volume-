@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import time
 import urllib.request
 from pathlib import Path
 
@@ -56,23 +57,26 @@ def parse_nse_equity_csv(csv_text: str) -> list[str]:
 
 def fetch_nse_all_symbols(
     fallback_file: str | Path = "config/symbols.txt",
-    timeout: int = 12,
+    timeout: int = 20,
 ) -> tuple[list[str], str]:
     """Fetch the full active NSE equity universe, falling back to config/symbols.txt.
 
     Returns:
         (symbols, source_description)
     """
-    for url in NSE_EQUITY_URLS:
-        try:
-            req = urllib.request.Request(url, headers=HEADERS)
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                raw = resp.read().decode("utf-8", errors="ignore")
-            symbols = parse_nse_equity_csv(raw)
-            if len(symbols) >= 100:
-                return symbols, f"NSE official EQUITY_L.csv ({len(symbols)} EQ symbols)"
-        except Exception as exc:
-            print(f"Warning: could not fetch NSE universe from {url}: {exc}")
+    for attempt in range(3):
+        for url in NSE_EQUITY_URLS:
+            try:
+                req = urllib.request.Request(url, headers=HEADERS)
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    raw = resp.read().decode("utf-8", errors="ignore")
+                symbols = parse_nse_equity_csv(raw)
+                if len(symbols) >= 100:
+                    return symbols, f"NSE official EQUITY_L.csv ({len(symbols)} EQ symbols)"
+            except Exception as exc:
+                print(f"Warning (attempt {attempt + 1}/3): could not fetch NSE universe from {url}: {exc}")
+        if attempt < 2:
+            time.sleep(2.0 * (attempt + 1))
 
     fallback = load_symbols_file(fallback_file)
     if fallback:

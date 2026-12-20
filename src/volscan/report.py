@@ -560,23 +560,38 @@ def generate_pdf_report(
         if is_multiday_tf
         else f"{config.entry_start_time or '09:15'} - {config.entry_end_time or '15:30'} IST"
     )
+    body_cap = f"-{config.max_body_pct * 100:.1f}%" if getattr(config, "max_body_pct", None) else "+"
     candle_label = (
-        f"Body>={config.min_body_pct * 100:.1f}%, Pos>={config.min_close_pos * 100:.0f}%, "
+        f"Body {config.min_body_pct * 100:.1f}{body_cap}, Pos>={config.min_close_pos * 100:.0f}%, "
         f"ATR>={config.min_atr_mult:g}x, SL {config.min_risk_pct * 100:.1f}-{config.max_risk_pct * 100:.1f}%"
     )
     trend_parts = []
+    if getattr(config, "require_first_cross_all3", False):
+        fc_k = int(getattr(config, "first_cross_max_bars", 1))
+        trend_parts.append("1stCross(9/15/VWAP)" if fc_k == 1 else f"Cross<={fc_k}b(9/15/VWAP)")
+    else:
+        if config.require_above_vwap:
+            trend_parts.append("VWAP")
+        if getattr(config, "require_above_ema9_ema15", True):
+            trend_parts.append("EMA9&15")
     if config.require_session_high_break and not is_multiday_tf:
-        trend_parts.append("DayHi")
-    if config.require_above_vwap:
-        trend_parts.append("VWAP")
-    if getattr(config, "require_above_ema9_ema15", True):
-        trend_parts.append("EMA9&15")
+        dhi_cap = (
+            f"<=+{config.max_session_high_ext_pct * 100:.1f}%"
+            if getattr(config, "max_session_high_ext_pct", None)
+            else ""
+        )
+        trend_parts.append(f"DayHi{dhi_cap}")
     if config.require_ema_trend:
         trend_parts.append("9>=20")
     trend_label = "+".join(trend_parts) if trend_parts else "Disabled"
     base_mode = str(getattr(config, "volume_baseline_mode", "median"))
+    rvol_range = (
+        f"{config.rvol_threshold:g}-{config.max_rvol:g}x"
+        if getattr(config, "max_rvol", None)
+        else f">={config.rvol_threshold:g}x"
+    )
     rvol_label = (
-        f"{config.rvol_threshold:g}x {base_mode}({config.baseline_bars})"
+        f"{rvol_range} {base_mode}({config.baseline_bars})"
         + (
             f" | Dry<={config.max_prior_vol_ratio:.2f}x ({config.dry_days}d)"
             if getattr(config, "max_prior_vol_ratio", None)

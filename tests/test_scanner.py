@@ -12,12 +12,12 @@ def sample_bars() -> pd.DataFrame:
     rows = []
     price = 100.0
     for i in range(32):
-        # Flat, liquid baseline, followed by a SIGACHI-like massive-volume range break.
+        # Flat, liquid baseline, followed by a strict First-Cross institutional breakout (18.3x RVOL, ₹56L turnover).
         if i < 31:
             o = c = price
-            h, l, v = price + 0.2, price - 0.2, 2000
+            h, l, v = price + 0.15, price - 0.15, 3000
         else:
-            o, h, l, c, v = 100.0, 102.5, 99.9, 102.2, 40000
+            o, h, l, c, v = 100.0, 101.8, 99.9, 101.6, 55000
         rows.append({
             "timestamp": start + timedelta(minutes=5 * i), "symbol": "TEST", "timeframe": "5m",
             "open": o, "high": h, "low": l, "close": c, "volume": v,
@@ -25,7 +25,7 @@ def sample_bars() -> pd.DataFrame:
     # Add a following bar so the backtest manages the trade after entry at signal candle close.
     rows.append({
         "timestamp": start + timedelta(minutes=5 * 32), "symbol": "TEST", "timeframe": "5m",
-        "open": 102.2, "high": 104.0, "low": 101.9, "close": 103.5, "volume": 10000,
+        "open": 101.6, "high": 103.5, "low": 101.4, "close": 103.0, "volume": 12000,
     })
     return pd.DataFrame(rows)
 
@@ -51,7 +51,7 @@ def test_backtest_enters_on_signal_close_with_low_buffer_sl_and_eod_exit():
     assert len(trades) == 1
     tr = trades.iloc[0]
     assert tr.entry_time == tr.signal_time
-    assert tr.entry_price == 102.2
+    assert tr.entry_price == 101.6
     assert abs(tr.stop_price - (99.9 * (1 - 0.0002))) < 1e-9
     assert tr.exit_reason == "eod"
     assert metrics["trades"] == 1

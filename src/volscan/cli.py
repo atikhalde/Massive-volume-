@@ -26,31 +26,34 @@ log = logging.getLogger("volscan")
 def config_from_args(args) -> StrategyConfig:
     return StrategyConfig(
         rvol_threshold=args.rvol,
+        max_rvol=(args.max_rvol if (args.max_rvol and args.max_rvol > 0) else None),
         breakout_lookback=args.lookback,
         baseline_bars=args.baseline_bars,
         volume_baseline_mode=args.baseline_mode,
         dry_days=args.dry_days,
         dry_baseline_days=args.dry_baseline_days,
-        max_prior_vol_ratio=args.max_prior_vol_ratio,
+        max_prior_vol_ratio=(args.max_prior_vol_ratio if (args.max_prior_vol_ratio and args.max_prior_vol_ratio > 0) else None),
         min_close=args.min_price,
         min_volume=args.min_volume,
         min_turnover=args.min_turnover,
         breakout_buffer_pct=args.breakout_buffer / 100.0,
         min_body_pct=args.min_body / 100.0,
+        max_body_pct=(args.max_body / 100.0) if (args.max_body and args.max_body > 0) else None,
         min_close_pos=args.min_close_pos,
         min_risk_pct=args.min_risk / 100.0,
         max_risk_pct=args.max_risk / 100.0,
         min_atr_mult=args.min_atr_mult,
         require_session_high_break=not args.no_day_high,
+        session_high_buffer_pct=(args.session_high_buffer / 100.0) if args.session_high_buffer is not None else None,
+        max_session_high_ext_pct=(args.max_day_high_ext / 100.0) if (args.max_day_high_ext and args.max_day_high_ext > 0) else None,
         require_above_vwap=not args.no_vwap,
         require_above_ema9_ema15=not args.no_ema9_15,
-        require_ema_trend=not args.no_ema_trend,
-        require_first_cross_all3=args.first_cross,
+        require_ema_trend=bool(args.ema_trend and not args.no_ema_trend),
+        require_first_cross_all3=not args.no_first_cross,
         first_cross_max_bars=args.first_cross_max_bars,
         max_coil_spread_pct=(args.max_coil_spread / 100.0) if (args.max_coil_spread and args.max_coil_spread > 0) else None,
         max_prior_range_pct=(args.max_prior_range / 100.0) if (args.max_prior_range and args.max_prior_range > 0) else None,
         min_local_rvol=(args.min_local_rvol if (args.min_local_rvol and args.min_local_rvol > 0) else None),
-        session_high_buffer_pct=(args.session_high_buffer / 100.0) if args.session_high_buffer is not None else None,
         entry_start_time=args.entry_start or None,
         entry_end_time=args.entry_end or None,
         skip_lunch_window=not args.include_lunch,
@@ -72,7 +75,8 @@ def config_from_args(args) -> StrategyConfig:
 
 
 def add_strategy_args(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--rvol", type=float, default=15.0, help="Minimum relative volume; default 15x SMA(50) (SIGACHI-only)")
+    parser.add_argument("--rvol", type=float, default=8.0, help="Minimum relative volume; default 8x SMA(50)")
+    parser.add_argument("--max-rvol", type=float, default=30.0, help="Max relative volume cap (default 30x; 0 to disable)")
     parser.add_argument("--lookback", type=int, default=12, help="Prior bars required for range breakout")
     parser.add_argument("--baseline-bars", type=int, default=50, help="Lookback for volume baseline (default 50 for SMA50)")
     parser.add_argument(
@@ -86,28 +90,32 @@ def add_strategy_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--max-prior-vol-ratio",
         type=float,
-        default=0.65,
-        help="Require prior dry-days avg daily vol <= ratio * 20d avg (default 0.65 = 35%% drier; 0 to disable)",
+        default=0.0,
+        help="Optional dry-base filter: prior dry-days avg daily vol <= ratio * 20d avg (default 0 = disabled)",
     )
     parser.add_argument("--min-price", type=float, default=10.0, help="Ignore prices below this value (default ₹10)")
     parser.add_argument("--min-volume", type=float, default=0.0, help="Min candle share volume (default 0; liquidity enforced via --min-turnover)")
-    parser.add_argument("--min-turnover", type=float, default=2500000.0, help="Min candle rupee turnover (default ₹25L)")
-    parser.add_argument("--breakout-buffer", type=float, default=1.5, help="Breakout margin in percent (default 1.5%%)")
+    parser.add_argument("--min-turnover", type=float, default=5000000.0, help="Min candle rupee turnover (default ₹50L)")
+    parser.add_argument("--breakout-buffer", type=float, default=0.5, help="Breakout margin in percent (default 0.5%%)")
     parser.add_argument("--min-body", type=float, default=1.5, help="Min explosive green candle body %% (default 1.5%%)")
+    parser.add_argument("--max-body", type=float, default=3.0, help="Max candle body %% anti-climax cap (default 3.0%%; 0 to disable)")
     parser.add_argument("--min-close-pos", type=float, default=0.70, help="Min (close-low)/(high-low) ratio (default 0.70)")
     parser.add_argument("--min-risk", type=float, default=1.0, help="Min SL distance in %% (default 1.0%%)")
-    parser.add_argument("--max-risk", type=float, default=4.5, help="Max SL distance in %% (default 4.5%%)")
-    parser.add_argument("--min-atr-mult", type=float, default=3.0, help="Min candle range / prior ATR multiple (default 3.0x)")
+    parser.add_argument("--max-risk", type=float, default=3.5, help="Max SL distance in %% (default 3.5%%)")
+    parser.add_argument("--min-atr-mult", type=float, default=5.0, help="Min candle range / prior ATR multiple (default 5.0x)")
     parser.add_argument("--no-day-high", action="store_true", help="Do not require breaking fresh intraday Day High")
     parser.add_argument("--no-vwap", action="store_true", help="Do not require entry candle close above session VWAP")
     parser.add_argument("--no-ema9-15", action="store_true", help="Do not require entry candle close above EMA9 and EMA15")
-    parser.add_argument("--no-ema-trend", action="store_true", help="Do not require EMA9 >= EMA20 trend alignment")
-    parser.add_argument("--first-cross", action="store_true", help="Require first candle crossing above EMA9, EMA15 & VWAP")
-    parser.add_argument("--first-cross-max-bars", type=int, default=1, help="Max bars since crossing above all 3 when --first-cross is set (default 1)")
+    parser.add_argument("--ema-trend", action="store_true", help="Require EMA9 >= EMA20 trend alignment (optional; off by default)")
+    parser.add_argument("--no-ema-trend", action="store_true", help="Disable EMA9 >= EMA20 trend alignment (default)")
+    parser.add_argument("--first-cross", action="store_true", default=True, help="Require 1st candle crossing above EMA9, EMA15 & VWAP (default ON)")
+    parser.add_argument("--no-first-cross", action="store_true", help="Allow later bars above EMA9, EMA15 & VWAP (disables strict first-cross)")
+    parser.add_argument("--first-cross-max-bars", type=int, default=1, help="Max bars since crossing above all 3 (default 1 = strict 1st candle)")
     parser.add_argument("--max-coil-spread", type=float, default=0.8, help="Max prior-bar spread %% of (EMA9, EMA15, VWAP) (default 0.8%%; 0 to disable)")
     parser.add_argument("--max-prior-range", type=float, default=0.0, help="Optional max prior consolidation range %% (default 0 = disabled)")
     parser.add_argument("--min-local-rvol", type=float, default=0.0, help="Optional min volume vs prior 12-bar coil average (default 0 = disabled)")
-    parser.add_argument("--session-high-buffer", type=float, default=None, help="Optional separate Day High buffer %% (default uses --breakout-buffer)")
+    parser.add_argument("--session-high-buffer", type=float, default=0.0, help="Day High breakout buffer %% (default 0.0%%)")
+    parser.add_argument("--max-day-high-ext", type=float, default=1.5, help="Max close extension above prior Day High %% (default 1.5%%; 0 to disable)")
     parser.add_argument("--entry-start", default="10:00", help="Earliest intraday entry HH:MM IST (default 10:00; empty to disable)")
     parser.add_argument("--entry-end", default="14:30", help="Latest intraday entry HH:MM IST (default 14:30; empty to disable)")
     parser.add_argument("--include-lunch", action="store_true", help="Include 12:30-13:30 IST lunchtime window (skipped by default)")
