@@ -3,9 +3,9 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class StrategyConfig:
-    """SIGACHI-only massive volume breakout and backtest parameters (all configurable)."""
+    """Optimized SIGACHI-only massive volume breakout & execution parameters (all configurable)."""
 
-    # Signal detection — tuned to isolate rare, explosive SIGACHI-like breakouts out of dry volume bases
+    # Signal detection — tuned for accuracy on rare, explosive SIGACHI-like breakouts out of dry volume bases
     rvol_threshold: float = 15.0           # Massive 5m volume surge (>= 15x rolling SMA(50) baseline)
     breakout_lookback: int = 12            # Prior 12 bars (1h on 5m) consolidation range
     baseline_bars: int = 50                # 50-bar rolling volume baseline (~4h intraday SMA50)
@@ -29,21 +29,21 @@ class StrategyConfig:
     require_ema_trend: bool = True         # Close > EMA9 >= EMA20 upward momentum alignment
     entry_start_time: str | None = "10:00" # Entry allowed only after 10:00 IST
     entry_end_time: str | None = "14:30"   # Skip late-session exhaustion (14:35-15:30)
-    skip_lunch_window: bool = False        # Optionally skip 12:30-13:25 IST lunchtime chop
-    max_vwap_ext_pct: float | None = None  # Optional cap on (close - vwap) / vwap (e.g. 0.035)
+    skip_lunch_window: bool = True         # Skip 12:30-13:30 IST lunchtime chop (boosts WR + PF in Nov & Dec)
+    max_vwap_ext_pct: float | None = 0.035 # Avoid chasing candles already > 3.5% extended above VWAP
     atr_period: int = 14
 
-    # Backtest execution & exit rules (5m candle close entry, candle-low SL, TP1 1:2, EMA9 trail, EOD exit)
-    entry_mode: str = "close"              # 'close' (candle close), 'confirm_high' (next-bar high break), 'pullback_mid'
-    sl_mode: str = "candle_low"            # 'candle_low', 'candle_mid' (half-candle), or 'ema9'
-    sl_buffer_pct: float = 0.0002          # 0.02% buffer below SL reference
-    tp1_rr: float = 2.0                    # TP1 at 1:2 risk-to-reward
-    tp1_partial_pct: float = 0.5           # 50% booked at TP1, 50% trailed (0.0 = trail 100%, 1.0 = exit 100% at TP1)
-    trail_ema_period: int = 9              # Trail target until 5m candle closes below EMA
-    trail_after_tp1_only: bool = True      # Trail target after TP1 hit; set False to exit on close < EMA anytime
-    trail_trigger_r: float | None = None   # Optional R-multiple to arm EMA trailing (overrides trail_after_tp1_only)
-    be_trigger_r: float | None = None      # Optional R-multiple to move SL to net breakeven (e.g. 1.0)
-    move_sl_to_breakeven_after_tp1: bool = False  # Optionally move SL to entry price once TP1 is hit
+    # Optimized execution & risk rules (next-bar high confirmation, candle-low SL, BE @ +1R, 100% EMA9 trail after TP1)
+    entry_mode: str = "confirm_high"       # 'confirm_high' (next bar breaks signal high), 'close', or 'pullback_mid'
+    sl_mode: str = "candle_low"            # 'candle_low' (proven best), 'candle_mid', or 'ema9'
+    sl_buffer_pct: float = 0.0002          # 0.02% buffer below signal candle low
+    tp1_rr: float = 2.0                    # TP1 threshold at 1:2 risk-to-reward to arm EMA9 trailing
+    tp1_partial_pct: float = 0.0           # 0.0 = trail 100% on EMA9 after TP1 for maximum move capture (e.g. +8.8% SIGACHI)
+    trail_ema_period: int = 9              # Trail runner until any 5m candle closes below EMA9
+    trail_after_tp1_only: bool = True      # Arm EMA9 trail only once TP1 (1:2) is reached (prevents premature shakeouts)
+    trail_trigger_r: float | None = None   # Optional custom R-multiple to arm EMA trailing
+    be_trigger_r: float | None = 1.0       # Move SL to net breakeven once trade hits +1.0R (protects green trades)
+    move_sl_to_breakeven_after_tp1: bool = False  # Handled earlier by be_trigger_r=1.0
     eod_time: str | None = None            # Optional HH:MM EOD exit cutoff (None = last bar of session)
     round_trip_cost_bps: float = 20.0
 
