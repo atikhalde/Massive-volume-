@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 
 REQUIRED_COLUMNS = {"timestamp", "symbol", "open", "high", "low", "close", "volume"}
+MULTIDAY_TIMEFRAMES = {"1d", "1wk", "1mo", "d", "daily"}
 
 
 def prepare_bars(bars: pd.DataFrame, timeframe: str | None = None) -> pd.DataFrame:
@@ -20,7 +21,7 @@ def prepare_bars(bars: pd.DataFrame, timeframe: str | None = None) -> pd.DataFra
     for col in ("open", "high", "low", "close", "volume"):
         out[col] = pd.to_numeric(out[col], errors="coerce")
     out = out.dropna(subset=["open", "high", "low", "close", "volume"])
-    out = out[(out["volume"] >= 0) & (out["high"] >= out["low"])]
+    out = out[(out["volume"] >= 0) & (out["high"] >= out["low"]) & (out["open"] > 0) & (out["close"] > 0)]
     out["symbol"] = out["symbol"].astype(str).str.upper().str.strip()
     if timeframe is not None:
         out["timeframe"] = timeframe
@@ -31,12 +32,7 @@ def prepare_bars(bars: pd.DataFrame, timeframe: str | None = None) -> pd.DataFra
 
 
 def add_features(bars: pd.DataFrame, config) -> pd.DataFrame:
-    """Add no-lookahead relative volume, rolling range, VWAP, ATR, EMAs and breakout columns.
-
-    Relative-volume baseline first uses the median of prior sessions at the same clock slot.
-    If fewer than min_baseline_observations exist, it falls back to the median of the prior
-    baseline_bars for that symbol/timeframe. The current bar is excluded in both cases.
-    """
+    """Add no-lookahead relative volume, liquidity, candle quality, VWAP, ATR, EMAs & breakout columns."""
 
     df = prepare_bars(bars)
     gkeys = ["symbol", "timeframe"]
@@ -62,6 +58,14 @@ def add_features(bars: pd.DataFrame, config) -> pd.DataFrame:
     )
     df["volume_baseline"] = same_slot_base.fillna(rolling_base)
     df["rvol"] = df["volume"] / df["volume_baseline"].replace(0, np.nan)
+    df["turnover"] = df["close"] * df["volume"]
+
+    # Candle expansion & quality metrics (prevents flat dojis and upper-wick fakeouts)
+    candle_range = (df["high"] - df["low"]).replace(0, np.nan)
+    df["body_pct"] = (df["close"] - df["open"]) / df["open"]
+    df["close_pos"] = (df["close"] - df["low"]) / candle_range
+    sl_buf = float(getattr(config, "sl_buffer_pct", 0.0002))
+    df["candle_risk_pct"] = (df["close"] - df["low"] * (1.0 - sl_buf)) / df["close"]
 
     typical = (df["high"] + df["low"] + df["close"]) / 3.0
     df["price_volume"] = typical * df["volume"]
@@ -71,7 +75,7 @@ def add_features(bars: pd.DataFrame, config) -> pd.DataFrame:
     session_vwap = df["cum_pv"] / df["cum_volume"].replace(0, np.nan)
 
     # For daily/weekly/monthly bars, each session has 1 bar; use rolling 20-bar VWAP instead.
-    is_multiday = df["timeframe"].astype(str).str.lower().isin({"1d", "1wk", "1mo", "d", "daily"})
+    is_multiday = df["timeframe"].astype(str).str.lower().isin(MULTIDAY_TIMEFRAMES)
     if is_multiday.any():
         roll_pv = by_symbol["price_volume"].transform(lambda s: s.rolling(20, min_periods=1).sum())
         roll_vol = by_symbol["volume"].transform(lambda s: s.rolling(20, min_periods=1).sum())
@@ -102,4 +106,41 @@ def add_features(bars: pd.DataFrame, config) -> pd.DataFrame:
     df["breakout_line"] = df["prior_range_high"] * (1 + config.breakout_buffer_pct)
     df["is_breakout"] = df["close"] > df["breakout_line"]
     df["above_vwap"] = df["close"] > df["vwap"]
+    df["ema_trend_ok"] = (df["close"] > df["ema9"]) & (df["ema9"] >= df["ema20"])
     return df
+
+
+def qualify_signals(features: pd.DataFrame, config) -> pd.Series:
+    """Apply all SIGACHI-style volume, liquidity, candle quality, trend and time filters."""
+
+    valid = (
+        features["rvol"].notna()
+        & features["rvol"].ge(config.rvol_threshold)
+        & features["is_breakout"]
+        & features["close"].ge(config.min_close)
+    )
+    if config.min_volume > 0:
+        valid &= features["volume"].ge(config.min_volume)
+    if config.min_turnover > 0:
+        valid &= features["turnover"].ge(config.min_turnover)
+    if config.min_body_pct > 0:
+        valid &= features["body_pct"].ge(config.min_body_pct)
+    if config.min_close_pos > 0:
+        valid &= features["close_pos"].notna() & features["close_pos"].ge(config.min_close_pos)
+    if config.min_risk_pct > 0:
+        valid &= features["candle_risk_pct"].ge(config.min_risk_pct)
+    if config.max_risk_pct > 0:
+        valid &= features["candle_risk_pct"].le(config.max_risk_pct)
+    if config.require_above_vwap:
+        valid &= features["above_vwap"]
+    if getattr(config, "require_ema_trend", False):
+        valid &= features["ema_trend_ok"]
+
+    # Apply intraday entry time window only on intraday timeframes (not 1d/1wk/1mo).
+    is_intraday = ~features["timeframe"].astype(str).str.lower().isin(MULTIDAY_TIMEFRAMES)
+    if config.entry_start_time:
+        valid &= (~is_intraday) | (features["clock_slot"] >= config.entry_start_time)
+    if config.entry_end_time:
+        valid &= (~is_intraday) | (features["clock_slot"] <= config.entry_end_time)
+
+    return valid

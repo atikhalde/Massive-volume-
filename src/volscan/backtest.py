@@ -6,7 +6,22 @@ import numpy as np
 import pandas as pd
 
 from .config import StrategyConfig
-from .indicators import add_features, prepare_bars
+from .indicators import MULTIDAY_TIMEFRAMES, add_features, prepare_bars, qualify_signals
+
+SESSION_WINDOW_ORDER = [
+    "09:15-10:15 (Open)",
+    "10:15-13:00 (Mid)",
+    "13:00-14:30 (Afternoon)",
+    "14:30-15:30 (Late)",
+]
+
+RVOL_BUCKET_ORDER = [
+    "<5x",
+    "5x-10x",
+    "10x-25x",
+    "25x-50x",
+    "50x+",
+]
 
 TRADE_COLUMNS = [
     "symbol",
@@ -47,9 +62,6 @@ TRADE_COLUMNS = [
 ]
 
 
-MULTIDAY_TIMEFRAMES = {"1d", "1wk", "1mo", "d", "daily"}
-
-
 def _empty_trades() -> pd.DataFrame:
     return pd.DataFrame(columns=TRADE_COLUMNS)
 
@@ -67,11 +79,13 @@ def _session_window(ts: pd.Timestamp) -> str:
 
 def _rvol_bucket(rvol: float) -> str:
     if rvol < 5.0:
-        return "3x-5x"
+        return "<5x"
     if rvol < 10.0:
         return "5x-10x"
+    if rvol < 25.0:
+        return "10x-25x"
     if rvol < 50.0:
-        return "10x-50x"
+        return "25x-50x"
     return "50x+"
 
 
@@ -256,6 +270,14 @@ def compute_metrics(
     enriched["rvol_bucket"] = enriched["rvol"].map(_rvol_bucket)
 
     by_year = sorted(_group_breakdown(enriched, "year"), key=lambda r: r["bucket"])
+    by_window = sorted(
+        _group_breakdown(enriched, "session_window"),
+        key=lambda r: SESSION_WINDOW_ORDER.index(r["bucket"]) if r["bucket"] in SESSION_WINDOW_ORDER else 99,
+    )
+    by_rvol = sorted(
+        _group_breakdown(enriched, "rvol_bucket"),
+        key=lambda r: RVOL_BUCKET_ORDER.index(r["bucket"]) if r["bucket"] in RVOL_BUCKET_ORDER else 99,
+    )
 
     return {
         "total_signals": int(total_signals),
@@ -315,8 +337,8 @@ def compute_metrics(
         "end_date": exit_ts.max().strftime("%Y-%m-%d"),
         "by_year": by_year,
         "by_exit_reason": _group_breakdown(enriched, "exit_reason"),
-        "by_session_window": _group_breakdown(enriched, "session_window"),
-        "by_rvol_bucket": _group_breakdown(enriched, "rvol_bucket"),
+        "by_session_window": by_window,
+        "by_rvol_bucket": by_rvol,
         "by_symbol": sorted(
             _group_breakdown(enriched, "symbol"),
             key=lambda r: (r["total_net_return"], r["trades"]),
@@ -372,14 +394,8 @@ def run_backtest(
         if n < 2:
             continue
 
-        valid = (
-            g["rvol"].ge(config.rvol_threshold)
-            & g["is_breakout"]
-            & g["close"].ge(config.min_close)
-        )
-        if config.require_above_vwap:
-            valid &= g["above_vwap"]
-        is_sig = (valid & g["rvol"].notna()).to_numpy(dtype=bool)
+        valid = qualify_signals(g, config)
+        is_sig = valid.to_numpy(dtype=bool)
         sig_count = int(is_sig.sum())
         total_signals += sig_count
         if sig_count == 0:

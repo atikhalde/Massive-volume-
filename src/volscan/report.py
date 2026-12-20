@@ -15,6 +15,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.platypus import (
     Image,
+    KeepTogether,
     PageBreak,
     Paragraph,
     SimpleDocTemplate,
@@ -436,16 +437,16 @@ def generate_pdf_report(
         "CellHdr",
         parent=styles["Normal"],
         fontName="Helvetica-Bold",
-        fontSize=6.7,
-        leading=8,
+        fontSize=6.3,
+        leading=7.6,
         textColor=colors.white,
     )
     cell_txt_style = ParagraphStyle(
         "CellTxt",
         parent=styles["Normal"],
         fontName="Helvetica",
-        fontSize=6.6,
-        leading=8,
+        fontSize=6.2,
+        leading=7.5,
         textColor=colors.HexColor("#1F2933"),
     )
 
@@ -549,15 +550,35 @@ def generate_pdf_report(
         else f"Any {timeframe} close < EMA{config.trail_ema_period} (before or after TP1)"
     )
     eod_label = "End of dataset (multi-day swing)" if is_multiday_tf else (config.eod_time or "Session last bar close")
+    turnover_label = (
+        f"Rs.{config.min_turnover / 1e5:.1f}L / {int(config.min_volume):,} sh"
+        if (config.min_turnover > 0 or config.min_volume > 0)
+        else "None"
+    )
+    window_label = (
+        "All day (multi-day)"
+        if is_multiday_tf
+        else f"{config.entry_start_time or '09:15'} - {config.entry_end_time or '15:30'} IST"
+    )
+    candle_label = (
+        f"Body >={config.min_body_pct * 100:.1f}%, Pos >={config.min_close_pos * 100:.0f}%, "
+        f"Risk {config.min_risk_pct * 100:.1f}-{config.max_risk_pct * 100:.1f}%"
+    )
+    trend_label = (
+        ("VWAP + EMA9>=EMA20" if config.require_ema_trend else "VWAP only")
+        if config.require_above_vwap
+        else ("EMA9>=EMA20" if config.require_ema_trend else "Disabled")
+    )
     cfg_rows = [
         ["Rule / Parameter", "Setting", "Rule / Parameter", "Setting"],
         ["Entry Rule", f"Completed {timeframe} breakout candle close", "Min RVOL Threshold", f"{config.rvol_threshold:g}x median baseline"],
-        ["Stop Loss (SL)", f"Entry candle low - {config.sl_buffer_pct * 100:.2f}% buffer", "Breakout Lookback", f"{config.breakout_lookback} bars (+{config.breakout_buffer_pct * 100:.2f}%)"],
-        ["TP1 Target", f"1:{config.tp1_rr:g} R:R (book {config.tp1_partial_pct * 100:.0f}% partial)", "VWAP Filter", ("Required (close > 20d VWAP)" if is_multiday_tf else "Required (close > session VWAP)") if config.require_above_vwap else "Disabled"],
-        ["Trailing Target", trail_mode, "SL to Breakeven @ TP1", "Yes" if config.move_sl_to_breakeven_after_tp1 else "No (keep initial SL)"],
-        ["EOD / Final Exit", eod_label, "Round-Trip Cost", f"{config.round_trip_cost_bps:g} bps ({config.round_trip_cost_bps / 100:.2f}%)"],
+        ["Stop Loss (SL)", f"Entry candle low - {config.sl_buffer_pct * 100:.2f}% buffer", "Min Turnover / Vol", turnover_label],
+        ["TP1 Target", f"1:{config.tp1_rr:g} R:R (book {config.tp1_partial_pct * 100:.0f}% partial)", "Breakout Range", f"{config.breakout_lookback} bars (+{config.breakout_buffer_pct * 100:.2f}%)"],
+        ["Trailing Target", trail_mode, "Candle Quality", candle_label],
+        ["EOD / Final Exit", eod_label, "Trend & Entry Window", f"{trend_label} | {window_label}"],
+        ["SL to BE @ TP1", "Yes" if config.move_sl_to_breakeven_after_tp1 else "No (keep initial SL)", "Round-Trip Cost", f"{config.round_trip_cost_bps:g} bps ({config.round_trip_cost_bps / 100:.2f}%)"],
     ]
-    story.append(_styled_table(cfg_rows, [98, 170, 108, 147], font_size=7.6))
+    story.append(_styled_table(cfg_rows, [94, 168, 102, 159], font_size=7.4))
     story.append(Spacer(1, 6))
 
     # --- Detailed Performance & Accuracy Diagnostics Table ---
@@ -596,37 +617,53 @@ def generate_pdf_report(
 
         # --- Page 3: Granular Breakdowns ---
         story.append(PageBreak())
-        story.append(Paragraph("5. Granular Breakdowns (Year, Exit Reason, Time Window, RVOL & Symbol)", section_style))
+        story.append(Paragraph("5. Granular Breakdowns (Exit Reason, Time Window, RVOL & Symbol)", section_style))
 
-        if metrics.get("by_year"):
-            story.append(Paragraph("<b>By Calendar Year (Multi-Year Performance)</b>", body_style))
-            story.append(Spacer(1, 3))
-            story.append(_breakdown_table(metrics["by_year"], "Year"))
-            story.append(Spacer(1, 8))
+        if len(metrics.get("by_year", [])) > 1:
+            story.append(KeepTogether([
+                Paragraph("<b>By Calendar Year (Multi-Year Performance)</b>", body_style),
+                Spacer(1, 2),
+                _breakdown_table(metrics["by_year"], "Year"),
+                Spacer(1, 7),
+            ]))
 
         if metrics["by_exit_reason"]:
-            story.append(Paragraph("<b>By Exit Reason</b>", body_style))
-            story.append(Spacer(1, 3))
-            story.append(_breakdown_table(metrics["by_exit_reason"], "Exit Reason"))
-            story.append(Spacer(1, 8))
+            story.append(KeepTogether([
+                Paragraph("<b>By Exit Reason</b>", body_style),
+                Spacer(1, 2),
+                _breakdown_table(metrics["by_exit_reason"], "Exit Reason"),
+                Spacer(1, 7),
+            ]))
 
         if metrics["by_session_window"] and not is_multiday_tf:
-            story.append(Paragraph("<b>By Session Time Window (IST)</b>", body_style))
-            story.append(Spacer(1, 3))
-            story.append(_breakdown_table(metrics["by_session_window"], "Time Window"))
-            story.append(Spacer(1, 8))
+            story.append(KeepTogether([
+                Paragraph("<b>By Session Time Window (IST)</b>", body_style),
+                Spacer(1, 2),
+                _breakdown_table(metrics["by_session_window"], "Time Window"),
+                Spacer(1, 7),
+            ]))
 
         if metrics["by_rvol_bucket"]:
-            story.append(Paragraph("<b>By Relative Volume (RVOL) Tier</b>", body_style))
-            story.append(Spacer(1, 3))
-            story.append(_breakdown_table(metrics["by_rvol_bucket"], "RVOL Bucket"))
-            story.append(Spacer(1, 8))
+            story.append(KeepTogether([
+                Paragraph("<b>By Relative Volume (RVOL) Tier</b>", body_style),
+                Spacer(1, 2),
+                _breakdown_table(metrics["by_rvol_bucket"], "RVOL Bucket"),
+                Spacer(1, 7),
+            ]))
 
         if metrics["by_symbol"]:
-            story.append(Paragraph("<b>By Symbol (Top 15 by Net Return)</b>", body_style))
-            story.append(Spacer(1, 3))
-            story.append(_breakdown_table(metrics["by_symbol"][:15], "Symbol"))
-            story.append(Spacer(1, 8))
+            top_syms = metrics["by_symbol"][:15]
+            sym_title = (
+                f"<b>By Symbol (Top {len(top_syms)} of {len(metrics['by_symbol'])} by Net Return)</b>"
+                if len(metrics["by_symbol"]) > 15
+                else "<b>By Symbol</b>"
+            )
+            story.append(KeepTogether([
+                Paragraph(sym_title, body_style),
+                Spacer(1, 2),
+                _breakdown_table(top_syms, "Symbol"),
+                Spacer(1, 7),
+            ]))
 
         # Optional Optimization Leaderboard
         if optimization_df is not None and len(optimization_df) > 0:
@@ -663,24 +700,37 @@ def generate_pdf_report(
         # --- Detailed Trade Log ---
         story.append(PageBreak())
         sec_num = 7 if (optimization_df is not None and len(optimization_df) > 0) else 6
-        story.append(Paragraph(f"{sec_num}. Detailed Trade Log (showing up to 100 trades; full log in trades.csv)", section_style))
+        total_tr = len(trades_df)
+        log_note = (
+            f"latest 100 of {total_tr} trades; full log in trades.csv"
+            if total_tr > 100
+            else f"all {total_tr} trade{'s' if total_tr != 1 else ''}"
+        )
+        story.append(Paragraph(f"{sec_num}. Detailed Trade Log ({log_note})", section_style))
 
+        col3_hdr = "Exit Date" if is_multiday_tf else "Time (IST)"
         t_hdr = [
             Paragraph(h, cell_hdr_style)
             for h in [
-                "Symbol", "Entry (IST)", "Exit (IST)", "Entry", "SL", "TP1", "Exit",
-                "TP1?", "Reason", "RVOL", "Net %", "Net R", "MFE/MAE", "Bars"
+                "Symbol", "Entry Date", col3_hdr, "Entry", "SL", "TP1", "Exit",
+                "TP1", "Reason", "RVOL", "Net %", "Net R", "MFE/MAE", "Bars"
             ]
         ]
         t_rows = [t_hdr]
-        date_fmt = "%Y-%m-%d" if is_multiday_tf else "%m-%d %H:%M"
-        for _, tr in trades_df.sort_values("entry_time").head(100).iterrows():
-            et = pd.to_datetime(tr["entry_time"]).strftime(date_fmt)
-            xt = pd.to_datetime(tr["exit_time"]).strftime(date_fmt)
+        recent_trades = trades_df.sort_values("entry_time", ascending=False).head(100)
+        for _, tr in recent_trades.iterrows():
+            entry_dt = pd.to_datetime(tr["entry_time"])
+            exit_dt = pd.to_datetime(tr["exit_time"])
+            date_str = entry_dt.strftime("%Y-%m-%d")
+            time_or_exit = (
+                exit_dt.strftime("%Y-%m-%d")
+                if is_multiday_tf
+                else f"{entry_dt.strftime('%H:%M')}-{exit_dt.strftime('%H:%M')}"
+            )
             t_rows.append([
-                Paragraph(str(tr["symbol"]), cell_txt_style),
-                Paragraph(et, cell_txt_style),
-                Paragraph(xt, cell_txt_style),
+                Paragraph(str(tr["symbol"])[:12], cell_txt_style),
+                Paragraph(date_str, cell_txt_style),
+                Paragraph(time_or_exit, cell_txt_style),
                 Paragraph(f"{tr['entry_price']:.2f}", cell_txt_style),
                 Paragraph(f"{tr['stop_price']:.2f}", cell_txt_style),
                 Paragraph(f"{tr['tp1_price']:.2f}", cell_txt_style),
@@ -693,10 +743,10 @@ def generate_pdf_report(
                 Paragraph(f"{tr['mfe_r']:+.1f}/{tr['mae_r']:+.1f}", cell_txt_style),
                 Paragraph(str(int(tr["holding_bars"])), cell_txt_style),
             ])
-        raw_w = [43, 46, 46, 33, 33, 33, 33, 30, 45, 36, 38, 34, 44, 29]
+        raw_w = [52, 46, 46, 37, 37, 37, 37, 22, 42, 34, 36, 32, 41, 24]
         scale = CONTENT_WIDTH / sum(raw_w)
         t_widths = [w * scale for w in raw_w]
-        story.append(_styled_table(t_rows, t_widths, font_size=6.6))
+        story.append(_styled_table(t_rows, t_widths, font_size=6.2))
     else:
         story.append(Spacer(1, 10))
         story.append(Paragraph("3. Diagnostics", section_style))

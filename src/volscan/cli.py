@@ -29,8 +29,17 @@ def config_from_args(args) -> StrategyConfig:
         breakout_lookback=args.lookback,
         baseline_bars=args.baseline_bars,
         min_close=args.min_price,
+        min_volume=args.min_volume,
+        min_turnover=args.min_turnover,
         breakout_buffer_pct=args.breakout_buffer / 100.0,
+        min_body_pct=args.min_body / 100.0,
+        min_close_pos=args.min_close_pos,
+        min_risk_pct=args.min_risk / 100.0,
+        max_risk_pct=args.max_risk / 100.0,
         require_above_vwap=not args.no_vwap,
+        require_ema_trend=not args.no_ema_trend,
+        entry_start_time=args.entry_start or None,
+        entry_end_time=args.entry_end or None,
         atr_period=args.atr_period,
         sl_buffer_pct=args.sl_buffer / 100.0,
         tp1_rr=args.tp1_rr,
@@ -44,12 +53,21 @@ def config_from_args(args) -> StrategyConfig:
 
 
 def add_strategy_args(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--rvol", type=float, default=3.0, help="Minimum relative volume; default 3x")
+    parser.add_argument("--rvol", type=float, default=10.0, help="Minimum relative volume; default 10x (SIGACHI-style)")
     parser.add_argument("--lookback", type=int, default=12, help="Prior bars required for range breakout")
     parser.add_argument("--baseline-bars", type=int, default=20, help="Lookback for volume baseline")
-    parser.add_argument("--min-price", type=float, default=5.0, help="Ignore prices below this value")
-    parser.add_argument("--breakout-buffer", type=float, default=0.1, help="Breakout margin in percent")
+    parser.add_argument("--min-price", type=float, default=10.0, help="Ignore prices below this value (default ₹10)")
+    parser.add_argument("--min-volume", type=float, default=25000.0, help="Min candle share volume (default 25,000)")
+    parser.add_argument("--min-turnover", type=float, default=2500000.0, help="Min candle rupee turnover (default ₹25L)")
+    parser.add_argument("--breakout-buffer", type=float, default=0.25, help="Breakout margin in percent (default 0.25%%)")
+    parser.add_argument("--min-body", type=float, default=0.5, help="Min bullish green candle body %% (default 0.5%%)")
+    parser.add_argument("--min-close-pos", type=float, default=0.60, help="Min (close-low)/(high-low) ratio (default 0.60)")
+    parser.add_argument("--min-risk", type=float, default=0.4, help="Min SL distance in %% to reject flat bars (default 0.4%%)")
+    parser.add_argument("--max-risk", type=float, default=5.0, help="Max SL distance in %% to avoid chasing (default 5.0%%)")
     parser.add_argument("--no-vwap", action="store_true", help="Do not require close above session VWAP")
+    parser.add_argument("--no-ema-trend", action="store_true", help="Do not require close > EMA9 >= EMA20")
+    parser.add_argument("--entry-start", default="09:30", help="Earliest intraday entry HH:MM IST (default 09:30; empty to disable)")
+    parser.add_argument("--entry-end", default="14:45", help="Latest intraday entry HH:MM IST (default 14:45; empty to disable)")
     parser.add_argument("--atr-period", type=int, default=14)
     parser.add_argument(
         "--sl-buffer",

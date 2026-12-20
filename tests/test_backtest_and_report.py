@@ -25,6 +25,7 @@ def _build_session(post_breakout_bars: list[tuple[float, float, float, float, in
             "volume": 1000,
         })
     # Breakout candle: low=100.0, close=102.0 -> risk ~= 2.02 (with 0.02% SL buffer -> SL=99.98, TP1=106.04)
+    # Volume=30,000 (30x RVOL, turnover ₹30.6L, body +1.8%, close_pos 0.91) — passes all SIGACHI filters!
     rows.append({
         "timestamp": start + timedelta(minutes=5 * 15),
         "symbol": "TEST",
@@ -33,7 +34,7 @@ def _build_session(post_breakout_bars: list[tuple[float, float, float, float, in
         "high": 102.2,
         "low": 100.0,
         "close": 102.0,
-        "volume": 25000,
+        "volume": 30000,
     })
     for idx, (o, h, l, c, v) in enumerate(post_breakout_bars, start=16):
         rows.append({
@@ -230,7 +231,7 @@ def test_multiday_5yr_backtest_and_by_year_pdf(tmp_path):
                     "volume": 25000,
                 })
     df = pd.DataFrame(rows)
-    cfg = StrategyConfig(rvol_threshold=3.0, breakout_lookback=10, baseline_bars=15)
+    cfg = StrategyConfig(rvol_threshold=3.0, breakout_lookback=10, baseline_bars=15, require_ema_trend=False)
     trades, metrics = run_backtest(df, cfg)
     assert len(trades) >= 26
     assert len(metrics["by_year"]) >= 2
@@ -247,4 +248,44 @@ def test_multiday_5yr_backtest_and_by_year_pdf(tmp_path):
     )
     assert pdf_path.exists()
     assert pdf_path.read_bytes().startswith(b"%PDF-")
+
+
+def test_sigachi_filters_reject_flat_doji_low_turnover_and_upper_wick():
+    """Ensure flat bars (0-range SL bug), illiquid micro-caps, and upper-wick dumps are filtered out."""
+    start = datetime(2026, 12, 18, 12, 0)
+    base_rows = [
+        {
+            "timestamp": start + timedelta(minutes=5 * i),
+            "symbol": "FLAT",
+            "timeframe": "5m",
+            "open": 100.0,
+            "high": 100.2,
+            "low": 99.8,
+            "close": 100.0,
+            "volume": 1000,
+        }
+        for i in range(15)
+    ]
+    # 1) Flat 0-range bar (ALBERTDAVD/3IINFOLTD bug): high==low==close==101.0 -> risk=0.02% -> MUST reject
+    flat_df = pd.DataFrame(base_rows + [
+        {"timestamp": start + timedelta(minutes=75), "symbol": "FLAT", "timeframe": "5m", "open": 101.0, "high": 101.0, "low": 101.0, "close": 101.0, "volume": 50000},
+        {"timestamp": start + timedelta(minutes=80), "symbol": "FLAT", "timeframe": "5m", "open": 101.0, "high": 102.0, "low": 100.5, "close": 101.5, "volume": 5000},
+    ])
+    trades_flat, _ = run_backtest(flat_df, StrategyConfig())
+    assert len(trades_flat) == 0
+
+    # 2) Upper-wick fakeout: rallied to 104.0 then dumped to close at 101.0 (close_pos = 0.25 < 0.60) -> MUST reject
+    wick_df = pd.DataFrame(base_rows + [
+        {"timestamp": start + timedelta(minutes=75), "symbol": "FLAT", "timeframe": "5m", "open": 100.2, "high": 104.0, "low": 100.0, "close": 101.0, "volume": 50000},
+        {"timestamp": start + timedelta(minutes=80), "symbol": "FLAT", "timeframe": "5m", "open": 101.0, "high": 102.0, "low": 100.5, "close": 101.5, "volume": 5000},
+    ])
+    trades_wick, _ = run_backtest(wick_df, StrategyConfig())
+    assert len(trades_wick) == 0
+
+    # 3) Real SIGACHI sample MUST still pass every default filter cleanly!
+    sigachi = pd.read_csv("data/sigachi_sample_5m.csv")
+    s_trades, s_metrics = run_backtest(sigachi, StrategyConfig())
+    assert len(s_trades) == 1
+    assert s_metrics["tp1_hit_rate"] == pytest.approx(1.0)
+
 
