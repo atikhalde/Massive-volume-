@@ -158,15 +158,16 @@ def add_features(bars: pd.DataFrame, config) -> pd.DataFrame:
 
     # No-lookahead First-Cross & Tight-Coil compression features
     prev_above_all3 = by_symbol["above_all3"].shift(1).fillna(False).astype(bool)
+    prev2_above_all3 = by_symbol["above_all3"].shift(2).fillna(False).astype(bool)
     min_below = max(1, int(getattr(config, "first_cross_min_below_bars", 1)))
     if min_below == 1:
         df["first_cross_all3"] = df["above_all3"] & (~prev_above_all3)
     else:
-        not_above_int = (~df["above_all3"]).astype(int)
         consec_below = by_symbol["above_all3"].transform(
             lambda s: (~s).shift(1).rolling(min_below, min_periods=min_below).sum()
         )
         df["first_cross_all3"] = df["above_all3"] & (consec_below >= min_below)
+    df["first2_cross_all3"] = df["above_all3"] & ((~prev_above_all3) | (~prev2_above_all3))
     prev_ema9 = by_symbol["ema9"].shift(1)
     prev_ema15 = by_symbol["ema15"].shift(1)
     prev_vwap = by_symbol["vwap"].shift(1)
@@ -193,7 +194,11 @@ def qualify_signals(features: pd.DataFrame, config) -> pd.Series:
         brk_line = features["prior_range_high"] * (1.0 + config.breakout_buffer_pct)
         valid &= brk_line.notna() & features["close"].gt(brk_line)
     if getattr(config, "require_first_cross_all3", False):
-        valid &= features["first_cross_all3"]
+        max_fc_bars = int(getattr(config, "first_cross_max_bars", 1))
+        if max_fc_bars >= 2 and "first2_cross_all3" in features.columns:
+            valid &= features["first2_cross_all3"]
+        else:
+            valid &= features["first_cross_all3"]
     max_coil = getattr(config, "max_coil_spread_pct", None)
     if max_coil is not None and max_coil > 0:
         valid &= features["coil_spread_pct"].notna() & features["coil_spread_pct"].le(max_coil)
@@ -235,7 +240,9 @@ def qualify_signals(features: pd.DataFrame, config) -> pd.Series:
     # Apply intraday-only filters (Day High breakout & entry time window) only on intraday timeframes.
     is_intraday = ~features["timeframe"].astype(str).str.lower().isin(MULTIDAY_TIMEFRAMES)
     if getattr(config, "require_session_high_break", False):
-        sess_brk = features["prior_session_high"] * (1.0 + config.breakout_buffer_pct)
+        sh_buf = getattr(config, "session_high_buffer_pct", None)
+        eff_sh_buf = config.breakout_buffer_pct if sh_buf is None else float(sh_buf)
+        sess_brk = features["prior_session_high"] * (1.0 + eff_sh_buf)
         valid &= (~is_intraday) | (sess_brk.notna() & features["close"].gt(sess_brk))
     if config.entry_start_time:
         valid &= (~is_intraday) | (features["clock_slot"] >= config.entry_start_time)
