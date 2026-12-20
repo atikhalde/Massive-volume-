@@ -59,20 +59,37 @@ volscan replay --csv data/sigachi_sample_5m.csv --timeframe 5m --delay 0.05
 
 See `reports/backtest_report.md` (with `reports/sigachi_sample_5m/trades.csv` and `metrics.json`) for the committed sample backtest report.
 
-Backtest
+Backtest & PDF Report
 
 ```bash
 volscan backtest --csv data/nse_5m.csv --timeframe 5m --out runs/5m --rvol 3
 ```
 
-The engine checks a signal only after its candle closes, enters at the next bar open, uses an ATR stop/target (defaults 1.5×/3× ATR), allows one open trade per symbol/timeframe, and charges configurable round-trip costs (default 20 bps). If a candle touches stop and target both, it assumes the stop happened first. Results are written to trades.csv and metrics.json.
+Backtest execution rules (all configurable via CLI flags):
 
-Example parameter sweep command:
+- **Entry**: At the **close** of the completed 5-minute massive-volume breakout candle.
+- **Stop Loss (SL)**: Entry candle low minus `0.02%` buffer (`--sl-buffer 0.02`).
+- **TP1 Target**: `1:2` risk-to-reward (`--tp1-rr 2.0`), booking `50%` partial by default (`--tp1-partial 0.5`; use `0.0` to trail 100% or `1.0` to exit 100% at TP1).
+- **Trailing Target**: Hold the runner until any subsequent 5-minute candle **closes below EMA9** (`--trail-ema 9`). Use `--trail-before-tp1` to test EMA9 exit before TP1, or `--be-after-tp1` to move SL to breakeven once TP1 is hit.
+- **EOD Exit**: Exit any remaining position at session end (or `--eod-time HH:MM`) if neither SL nor EMA9 trail is triggered.
+- **Risk & Costs**: One open trade per symbol/timeframe, conservative stop-first rule if SL and TP1 are both touched in the same bar, and configurable round-trip costs (`--cost-bps 20`).
+
+Every backtest writes `trades.csv`, `metrics.json`, and a multi-page **`backtest_report.pdf`** containing KPI cards, win rates, TP1 accuracy, directional accuracy, profit factor, expectancy, MFE/MAE excursion charts, SL shakeout diagnostics, exit/session/RVOL/symbol breakdowns, and the trade log (pass `--no-pdf` to skip PDF generation).
+
+Strategy Optimization (`volscan optimize`)
+
+Grid-search parameters directly and generate a ranked `optimization_results.csv` plus `optimization_report.pdf`:
 
 ```bash
-for rvol in 2 3 4 5; do
-  volscan backtest --csv data/nse_5m.csv --timeframe 5m --rvol "$rvol" --out "runs/rvol-$rvol"
-done
+volscan optimize --csv data/nse_5m.csv --timeframe 5m \
+  --rvol-grid 2,3,4,5 \
+  --lookback-grid 6,12,20 \
+  --sl-buffer-grid 0.02,0.05,0.10 \
+  --tp1-rr-grid 1.5,2.0,3.0 \
+  --tp1-partial-grid 0.0,0.5,1.0 \
+  --trail-ema-grid 9,15,20 \
+  --rank-by expectancy_r \
+  --out runs/opt-5m
 ```
 
 Use multiple years/sessions where possible; reserve later dates as a true out-of-sample period. Do not pick settings using the test period. Ensure data has realistic timestamps, zero-volume bars where appropriate, splits/corporate-action adjustments, and brokerage/tax/slippage costs.

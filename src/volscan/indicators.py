@@ -31,7 +31,7 @@ def prepare_bars(bars: pd.DataFrame, timeframe: str | None = None) -> pd.DataFra
 
 
 def add_features(bars: pd.DataFrame, config) -> pd.DataFrame:
-    """Add no-lookahead relative volume, rolling range, VWAP, ATR and breakout columns.
+    """Add no-lookahead relative volume, rolling range, VWAP, ATR, EMAs and breakout columns.
 
     Relative-volume baseline first uses the median of prior sessions at the same clock slot.
     If fewer than min_baseline_observations exist, it falls back to the median of the prior
@@ -80,6 +80,15 @@ def add_features(bars: pd.DataFrame, config) -> pd.DataFrame:
     )
     df["ema9"] = by_symbol["close"].transform(lambda s: s.ewm(span=9, adjust=False).mean())
     df["ema20"] = by_symbol["close"].transform(lambda s: s.ewm(span=20, adjust=False).mean())
+    trail_span = max(2, int(getattr(config, "trail_ema_period", 9)))
+    if trail_span == 9:
+        df["trail_ema"] = df["ema9"]
+    elif trail_span == 20:
+        df["trail_ema"] = df["ema20"]
+    else:
+        df["trail_ema"] = by_symbol["close"].transform(
+            lambda s: s.ewm(span=trail_span, adjust=False).mean()
+        )
     df["breakout_line"] = df["prior_range_high"] * (1 + config.breakout_buffer_pct)
     df["is_breakout"] = df["close"] > df["breakout_line"]
     df["above_vwap"] = df["close"] > df["vwap"]
