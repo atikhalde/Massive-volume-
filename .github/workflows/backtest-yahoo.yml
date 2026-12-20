@@ -6,23 +6,24 @@ on:
       tickers:
         description: "Comma-separated NSE symbols (e.g. SIGACHI,RELIANCE,TCS,SBIN)"
         required: true
-        default: "SIGACHI,RELIANCE,TCS,SBIN,INFY"
+        default: "SIGACHI,RELIANCE,TCS,SBIN,INFY,HDFCBANK,ICICIBANK,LT,ITC,AXISBANK"
         type: string
-      days_back:
-        description: "Lookback days from today (max ~55 for 5m, ~7 for 1m on Yahoo)"
+      years_back:
+        description: "Lookback years from today (5 for 1d; Yahoo auto-clamps 5m/15m to ~58d, 1h to ~720d, 1m to ~7d)"
         required: true
-        default: "30"
+        default: "5"
         type: string
       interval:
-        description: "Candle interval"
+        description: "Candle interval (1d supports 5+ years; 5m/15m max ~60d on Yahoo)"
         required: true
-        default: "5m"
+        default: "1d"
         type: choice
         options:
+          - "1d"
           - "5m"
           - "15m"
+          - "1h"
           - "1m"
-          - "1d"
       mode:
         description: "Run single backtest or parameter grid optimization"
         required: true
@@ -90,7 +91,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       INPUT_TICKERS: ${{ inputs.tickers }}
-      INPUT_DAYS_BACK: ${{ inputs.days_back }}
+      INPUT_YEARS_BACK: ${{ inputs.years_back }}
       INPUT_INTERVAL: ${{ inputs.interval }}
       INPUT_MODE: ${{ inputs.mode }}
       INPUT_RVOL: ${{ inputs.rvol }}
@@ -117,40 +118,13 @@ jobs:
       - name: Install package with Yahoo Finance support
         run: pip install -e ".[yahoo]"
 
-      - name: Compute date window & download Yahoo Finance OHLCV
+      - name: Download Yahoo Finance OHLCV
         run: |
-          python - << 'PY'
-          import os, subprocess
-          from datetime import date, timedelta
-
-          days = max(1, int(float(os.environ["INPUT_DAYS_BACK"])))
-          interval = os.environ["INPUT_INTERVAL"]
-          if interval == "1m" and days > 7:
-              days = 7
-          elif interval in ("5m", "15m") and days > 55:
-              days = 55
-
-          end = date.today() + timedelta(days=1)
-          start = date.today() - timedelta(days=days)
-          print(f"Downloading {os.environ['INPUT_TICKERS']} ({interval}) from {start} to {end}")
-          subprocess.run(
-              [
-                  "volscan",
-                  "download-yahoo",
-                  "--tickers",
-                  os.environ["INPUT_TICKERS"],
-                  "--start",
-                  start.isoformat(),
-                  "--end",
-                  end.isoformat(),
-                  "--interval",
-                  interval,
-                  "--out",
-                  "runs/yahoo/nse_ohlcv.csv",
-              ],
-              check=True,
-          )
-          PY
+          volscan download-yahoo \
+            --tickers "$INPUT_TICKERS" \
+            --years "$INPUT_YEARS_BACK" \
+            --interval "$INPUT_INTERVAL" \
+            --out runs/yahoo/nse_ohlcv.csv
 
       - name: Run backtest or optimization & generate PDF report
         run: |
@@ -184,9 +158,10 @@ jobs:
 
           m = json.loads(Path("runs/yahoo/metrics.json").read_text())
           pf = "Inf" if m["profit_factor"] is None else f"{m['profit_factor']:.2f}"
+          span = f"{m.get('start_date') or 'N/A'} to {m.get('end_date') or 'N/A'}"
           lines = [
-              f"## Yahoo Backtest Report ({os.environ['INPUT_MODE']} | {os.environ['INPUT_INTERVAL']})",
-              f"Tickers: `{os.environ['INPUT_TICKERS']}`",
+              f"## Yahoo Backtest Report ({os.environ['INPUT_MODE']} | {os.environ['INPUT_INTERVAL']} | {os.environ['INPUT_YEARS_BACK']}y)",
+              f"Tickers: `{os.environ['INPUT_TICKERS']}` | Trade Span: `{span}`",
               "",
               "| Metric | Value |",
               "| --- | --- |",
@@ -195,14 +170,29 @@ jobs:
               f"| TP1 Accuracy | `{m['tp1_hit_rate'] * 100:.2f}%` ({m['tp1_hits']} trades) |",
               f"| Directional Accuracy (>=0.5R) | `{m['directional_accuracy'] * 100:.2f}%` |",
               f"| Profit Factor | `{pf}` |",
-              f"| Total Net Return | `{m['total_net_return'] * 100:+.2f}%` |",
+              f"| Total Net Return | `{m['total_net_return'] * 100:+.2f}%` (Compounded `{m['compounded_net_return'] * 100:+.2f}%`) |",
               f"| Expectancy / Trade | `{m['expectancy_r']:+.2f}R` (`{m['avg_net_return'] * 100:+.2f}%`) |",
               f"| Max Drawdown | `{m['max_drawdown'] * 100:.2f}%` |",
               f"| Capture Efficiency | `{m['capture_efficiency'] * 100:.2f}%` |",
-              f"| SL / EMA Trail / EOD Exits | `{m['stop_exits']}` / `{m['ema9_trail_exits']}` / `{m['eod_exits']}` |",
+              f"| SL / EMA Trail / EOD Exits | `{m['stop_exits']}` / `{m['ema9_trail_exits']}` / `{m['eod_exits'] + m.get('end_of_data_exits', 0)}` |",
               "",
-              "Download the full **PDF Report**, `trades.csv`, `metrics.json`, and downloaded CSV from the **Artifacts** section below.",
           ]
+          if m.get("by_year"):
+              lines.extend([
+                  "### Year-by-Year Breakdown",
+                  "| Year | Trades | Win Rate | TP1 Accuracy | Avg Net % | Total Net % | Avg Net R |",
+                  "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+              ])
+              for y in m["by_year"]:
+                  lines.append(
+                      f"| {y['bucket']} | {y['trades']} | {y['win_rate'] * 100:.1f}% | "
+                      f"{y['tp1_hit_rate'] * 100:.1f}% | {y['avg_net_return'] * 100:+.2f}% | "
+                      f"{y['total_net_return'] * 100:+.2f}% | {y['avg_net_r']:+.2f}R |"
+                  )
+              lines.append("")
+          lines.append(
+              "Download the full **PDF Report**, `trades.csv`, `metrics.json`, and downloaded CSV from the **Artifacts** section below."
+          )
           Path(os.environ["GITHUB_STEP_SUMMARY"]).write_text("\n".join(lines) + "\n")
           PY
 

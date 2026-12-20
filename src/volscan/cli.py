@@ -229,20 +229,62 @@ def cmd_replay(args) -> int:
 
 
 def cmd_download_yahoo(args) -> int:
+    from datetime import date, timedelta
+
     from .yahoo_data import download_yahoo_history
 
-    tickers = [t.strip().upper() for t in args.tickers.split(",") if t.strip()]
+    tickers: list[str] = []
+    if args.tickers:
+        tickers.extend(t.strip().upper() for t in args.tickers.split(",") if t.strip())
+    if args.symbols_file:
+        tickers.extend(
+            s.strip().upper()
+            for s in Path(args.symbols_file).read_text().splitlines()
+            if s.strip() and not s.startswith("#")
+        )
+    # Preserve order while deduplicating.
+    tickers = list(dict.fromkeys(tickers))
     if not tickers:
-        print("No tickers supplied", file=sys.stderr)
+        print("No tickers supplied (pass --tickers or --symbols-file)", file=sys.stderr)
         return 2
+
+    if args.years is not None:
+        days = max(1, int(round(args.years * 365.25)))
+        if args.interval in ("5m", "15m", "30m") and days > 58:
+            print(
+                f"Warning: Yahoo Finance caps {args.interval} history at ~60 days; clamping lookback to 58 days. "
+                "Use --interval 1d for full 5-year Yahoo history, or supply a broker 5m CSV for 5-year intraday backtests.",
+                file=sys.stderr,
+            )
+            days = 58
+        elif args.interval == "1m" and days > 7:
+            print(
+                "Warning: Yahoo Finance caps 1m requests at ~7 days; clamping lookback to 7 days.",
+                file=sys.stderr,
+            )
+            days = 7
+        elif args.interval in ("60m", "1h") and days > 720:
+            print(
+                "Warning: Yahoo Finance caps 1h history at ~730 days; clamping lookback to 720 days.",
+                file=sys.stderr,
+            )
+            days = 720
+        end_str = (date.today() + timedelta(days=1)).isoformat()
+        start_str = (date.today() - timedelta(days=days)).isoformat()
+    else:
+        if not args.start or not args.end:
+            print("Supply either --years N or both --start and --end", file=sys.stderr)
+            return 2
+        start_str, end_str = args.start, args.end
+
     try:
         frame = download_yahoo_history(
-            tickers=tickers, start=args.start, end=args.end, interval=args.interval, out_path=args.out
+            tickers=tickers, start=start_str, end=end_str, interval=args.interval, out_path=args.out
         )
     except RuntimeError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
-    print(f"Saved {len(frame)} bars for {', '.join(tickers)} to {args.out}")
+    print(f"Saved {len(frame)} bars ({start_str} to {end_str}, {args.interval}) for {frame['symbol'].nunique()} symbols to {args.out}")
     print(frame.head(10).to_string(index=False))
     return 0
 
@@ -347,9 +389,11 @@ def build_parser() -> argparse.ArgumentParser:
     replay.set_defaults(func=cmd_replay)
 
     download = sub.add_parser("download-yahoo", help="Download Yahoo Finance history to CSV (backtest research only)")
-    download.add_argument("--tickers", required=True, help="Comma-separated NSE symbols, e.g. SIGACHI,RELIANCE")
-    download.add_argument("--start", required=True, help="Start date YYYY-MM-DD")
-    download.add_argument("--end", required=True, help="End date YYYY-MM-DD (exclusive)")
+    download.add_argument("--tickers", default="", help="Comma-separated NSE symbols, e.g. SIGACHI,RELIANCE")
+    download.add_argument("--symbols-file", default=None, help="Optional file with one NSE symbol per line")
+    download.add_argument("--years", type=float, default=None, help="Lookback years from today (e.g. 5 for 5-year 1d history)")
+    download.add_argument("--start", default=None, help="Start date YYYY-MM-DD (required unless --years is set)")
+    download.add_argument("--end", default=None, help="End date YYYY-MM-DD exclusive (required unless --years is set)")
     download.add_argument("--interval", default="5m", help="Yahoo interval: 1m, 5m, 15m, 30m, 60m, 1h, 1d")
     download.add_argument("--out", required=True, help="Output CSV path")
     download.set_defaults(func=cmd_download_yahoo)

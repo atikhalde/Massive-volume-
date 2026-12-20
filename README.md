@@ -42,6 +42,14 @@ Yahoo download (backtest research only)
 Yahoo Finance is a starting source for historical testing, not for live breakout alerts. Its NSE quotes are reported as delayed (often ~15 minutes), the public interface is unofficial, and intraday history is limited (roughly 30 days for 1m, 60 days for 5m). Save downloaded data locally if you want to build a longer history.
 
 ```bash
+# Last 5 years of NSE daily (1d) history
+volscan download-yahoo \
+  --tickers SIGACHI,RELIANCE,TCS,SBIN,INFY \
+  --years 5 \
+  --interval 1d \
+  --out data/nse_5yr_1d.csv
+
+# Recent 5-minute intraday history (Yahoo caps 5m at ~60 days)
 volscan download-yahoo \
   --tickers SIGACHI,RELIANCE \
   --start 2026-12-01 \
@@ -137,8 +145,9 @@ Dockerfile and compose.yml are deployment scaffolding. They need a selected prov
 
 GitHub Actions workflows
 
+- **5-Year NSE Backtest Report** (`.github/workflows/backtest-5yr.yml`): runs automatically on push, weekly, or via manual **Run workflow**. Downloads the last **5 years** of NSE `1d` history from Yahoo Finance (or uses a custom `csv_path` if you supply a 5-year `5m` broker CSV), runs the backtester, publishes overall + **Year-by-Year** metrics in the Job Summary, and uploads `backtest_report_5yr.pdf`, `trades.csv`, `metrics.json`, and `nse_5yr.csv` as the `backtest-5yr-report` artifact.
 - **CI Tests & Sample Backtest** (`.github/workflows/ci.yml`): runs automatically on every push and PR, executes `pytest`, generates the SIGACHI 5m sample PDF report, prints summary metrics in the job summary, and uploads `backtest_report.pdf`, `trades.csv`, and `metrics.json` as workflow artifacts.
-- **Yahoo Backtest & Strategy Optimizer** (`.github/workflows/backtest-yahoo.yml`): manual **Run workflow** trigger in the GitHub **Actions** tab. Downloads NSE history from Yahoo Finance, runs either `backtest` or `optimize` with your chosen tickers/parameters, prints summary metrics, and uploads the generated PDF report and CSV/JSON outputs as downloadable artifacts.
+- **Yahoo Backtest & Strategy Optimizer** (`.github/workflows/backtest-yahoo.yml`): manual **Run workflow** trigger in the GitHub **Actions** tab (defaults to 5 years on `1d`, or supports `5m`/`15m`/`1h`/`1m` within Yahoo's history limits). Runs either `backtest` or `optimize` with your chosen tickers/parameters and uploads the generated PDF report and CSV/JSON outputs as downloadable artifacts.
 
 Tests
 
