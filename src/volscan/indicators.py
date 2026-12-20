@@ -203,5 +203,11 @@ def qualify_signals(features: pd.DataFrame, config) -> pd.Series:
         valid &= (~is_intraday) | (features["clock_slot"] >= config.entry_start_time)
     if config.entry_end_time:
         valid &= (~is_intraday) | (features["clock_slot"] <= config.entry_end_time)
+    if getattr(config, "skip_lunch_window", False):
+        valid &= (~is_intraday) | ~((features["clock_slot"] >= "12:30") & (features["clock_slot"] < "13:30"))
+    max_vwap_ext = getattr(config, "max_vwap_ext_pct", None)
+    if max_vwap_ext is not None and max_vwap_ext > 0:
+        vwap_ext = (features["close"] - features["vwap"]) / features["vwap"].replace(0, np.nan)
+        valid &= vwap_ext.notna() & vwap_ext.le(max_vwap_ext)
 
     return valid

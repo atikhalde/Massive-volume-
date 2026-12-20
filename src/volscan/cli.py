@@ -47,12 +47,18 @@ def config_from_args(args) -> StrategyConfig:
         require_ema_trend=not args.no_ema_trend,
         entry_start_time=args.entry_start or None,
         entry_end_time=args.entry_end or None,
+        skip_lunch_window=not args.include_lunch,
+        max_vwap_ext_pct=(args.max_vwap_ext / 100.0) if (args.max_vwap_ext and args.max_vwap_ext > 0) else None,
         atr_period=args.atr_period,
+        entry_mode=args.entry_mode,
+        sl_mode=args.sl_mode,
         sl_buffer_pct=args.sl_buffer / 100.0,
         tp1_rr=args.tp1_rr,
         tp1_partial_pct=args.tp1_partial,
         trail_ema_period=args.trail_ema,
         trail_after_tp1_only=not args.trail_before_tp1,
+        trail_trigger_r=args.trail_trigger_r,
+        be_trigger_r=(args.be_trigger_r if (args.be_trigger_r is not None and args.be_trigger_r > 0) else None),
         move_sl_to_breakeven_after_tp1=args.be_after_tp1,
         eod_time=args.eod_time,
         round_trip_cost_bps=args.cost_bps,
@@ -92,7 +98,21 @@ def add_strategy_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--no-ema-trend", action="store_true", help="Do not require EMA9 >= EMA20 trend alignment")
     parser.add_argument("--entry-start", default="10:00", help="Earliest intraday entry HH:MM IST (default 10:00; empty to disable)")
     parser.add_argument("--entry-end", default="14:30", help="Latest intraday entry HH:MM IST (default 14:30; empty to disable)")
+    parser.add_argument("--include-lunch", action="store_true", help="Include 12:30-13:30 IST lunchtime window (skipped by default)")
+    parser.add_argument("--max-vwap-ext", type=float, default=3.5, help="Max (close - vwap)/vwap %% (default 3.5%%; 0 to disable)")
     parser.add_argument("--atr-period", type=int, default=14)
+    parser.add_argument(
+        "--entry-mode",
+        choices=["confirm_high", "close", "pullback_mid"],
+        default="confirm_high",
+        help="Entry fill rule: confirm_high (next-bar high break, default), close, or pullback_mid",
+    )
+    parser.add_argument(
+        "--sl-mode",
+        choices=["candle_low", "candle_mid", "ema9"],
+        default="candle_low",
+        help="Initial SL placement: candle_low (default), candle_mid, or ema9",
+    )
     parser.add_argument(
         "--sl-buffer",
         type=float,
@@ -108,8 +128,8 @@ def add_strategy_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--tp1-partial",
         type=float,
-        default=0.5,
-        help="Fraction booked at TP1 (0.5 = 50%% at TP1 + 50%% trailed; 0.0 = trail 100%%; 1.0 = exit 100%% at TP1)",
+        default=0.0,
+        help="Fraction booked at TP1 (default 0.0 = trail 100%% on EMA9 after TP1; 0.5 = book 50%%; 1.0 = exit 100%%)",
     )
     parser.add_argument(
         "--trail-ema",
@@ -121,6 +141,18 @@ def add_strategy_args(parser: argparse.ArgumentParser) -> None:
         "--trail-before-tp1",
         action="store_true",
         help="Allow 5m close below EMA trail exit even before TP1 is hit",
+    )
+    parser.add_argument(
+        "--trail-trigger-r",
+        type=float,
+        default=None,
+        help="Optional R-multiple to arm EMA trailing (e.g. 0.0 = bar 1, 1.0 = after +1R)",
+    )
+    parser.add_argument(
+        "--be-trigger-r",
+        type=float,
+        default=1.0,
+        help="R-multiple to move SL to net breakeven (default 1.0R; 0 to disable)",
     )
     parser.add_argument(
         "--be-after-tp1",
@@ -242,6 +274,20 @@ def cmd_optimize(args) -> int:
     print(f"\nOptimization Grid: {opt_csv}\nBest Trades: {trades_path}\nBest Metrics: {metrics_path}")
     if pdf_path:
         print(f"PDF Report: {pdf_path}")
+    return 0
+
+
+def cmd_research_sweep(args) -> int:
+    from .research import run_research_sweep
+
+    bars = pd.read_csv(args.csv)
+    if args.timeframe:
+        if "timeframe" in bars.columns:
+            bars = bars[bars["timeframe"].astype(str) == args.timeframe]
+        else:
+            bars["timeframe"] = args.timeframe
+    res = run_research_sweep(bars, args.out)
+    print(f"Research sweep saved to {args.out} ({res['candidate_symbols']} candidate symbols)")
     return 0
 
 
@@ -437,6 +483,12 @@ def build_parser() -> argparse.ArgumentParser:
     optimize.add_argument("--no-pdf", action="store_true", help="Skip PDF report generation")
     add_strategy_args(optimize)
     optimize.set_defaults(func=cmd_optimize)
+
+    research = sub.add_parser("research-sweep", help="Benchmark Entry, SL, Breakeven & Trailing variants on OHLCV CSV")
+    research.add_argument("--csv", required=True)
+    research.add_argument("--timeframe", default="5m")
+    research.add_argument("--out", required=True, help="Output JSON path")
+    research.set_defaults(func=cmd_research_sweep)
 
     replay = sub.add_parser("replay", help="Replay historical bars and optionally send Telegram alerts")
     replay.add_argument("--csv", required=True)

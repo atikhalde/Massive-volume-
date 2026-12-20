@@ -101,9 +101,23 @@ on:
         default: "2.0"
         type: string
       tp1_partial:
-        description: "Fraction booked at TP1 (0.0=trail 100%, 0.5=50%, 1.0=100%)"
+        description: "Fraction booked at TP1 (default 0.0 = trail 100% on EMA9 after TP1; 0.5=50%; 1.0=100%)"
         required: false
-        default: "0.5"
+        default: "0.0"
+        type: string
+      entry_mode:
+        description: "Entry rule: confirm_high (next-bar high break, default), close, or pullback_mid"
+        required: false
+        default: "confirm_high"
+        type: choice
+        options:
+          - confirm_high
+          - close
+          - pullback_mid
+      be_trigger_r:
+        description: "Move SL to net breakeven at +R multiple (default 1.0; 0 to disable)"
+        required: false
+        default: "1.0"
         type: string
       trail_ema:
         description: "Trailing EMA period (default 9)"
@@ -159,7 +173,9 @@ jobs:
       INPUT_MIN_ATR_MULT: ${{ inputs.min_atr_mult || '3.0' }}
       INPUT_SL_BUFFER: ${{ inputs.sl_buffer || '0.02' }}
       INPUT_TP1_RR: ${{ inputs.tp1_rr || '2.0' }}
-      INPUT_TP1_PARTIAL: ${{ inputs.tp1_partial || '0.5' }}
+      INPUT_TP1_PARTIAL: ${{ inputs.tp1_partial || '0.0' }}
+      INPUT_ENTRY_MODE: ${{ inputs.entry_mode || 'confirm_high' }}
+      INPUT_BE_TRIGGER_R: ${{ inputs.be_trigger_r || '1.0' }}
       INPUT_TRAIL_EMA: ${{ inputs.trail_ema || '9' }}
       INPUT_RVOL_GRID: ${{ inputs.rvol_grid || '8,10,15,20' }}
       INPUT_SL_BUFFER_GRID: ${{ inputs.sl_buffer_grid || '0.02,0.05,0.10' }}
@@ -227,6 +243,8 @@ jobs:
             volscan backtest \
               --csv runs/engine/ohlcv.csv \
               --timeframe "$INPUT_INTERVAL" \
+              --entry-mode "$INPUT_ENTRY_MODE" \
+              --be-trigger-r "$INPUT_BE_TRIGGER_R" \
               --rvol "$INPUT_RVOL" \
               --baseline-mode "$INPUT_BASELINE_MODE" \
               --baseline-bars "$INPUT_BASELINE_BARS" \

@@ -43,6 +43,7 @@ def test_backtest_enters_on_signal_close_with_low_buffer_sl_and_eod_exit():
     config = StrategyConfig(
         rvol_threshold=10, breakout_lookback=5, baseline_bars=10,
         min_baseline_observations=3, atr_period=4,
+        entry_mode="close", be_trigger_r=None,
         sl_buffer_pct=0.0002, tp1_rr=2.0, tp1_partial_pct=0.5,
         trail_ema_period=9, round_trip_cost_bps=10,
     )

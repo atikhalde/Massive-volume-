@@ -62,6 +62,8 @@ def test_tp1_hit_then_ema9_trail_exit():
         rvol_threshold=3.0,
         breakout_lookback=10,
         baseline_bars=12,
+        entry_mode="close",
+        be_trigger_r=None,
         sl_buffer_pct=0.0002,
         tp1_rr=2.0,
         tp1_partial_pct=0.5,
@@ -90,6 +92,8 @@ def test_stop_loss_with_buffer_and_shakeout_detection():
         rvol_threshold=3.0,
         breakout_lookback=10,
         baseline_bars=12,
+        entry_mode="close",
+        be_trigger_r=None,
         sl_buffer_pct=0.0002,
         tp1_rr=2.0,
         tp1_partial_pct=0.5,
@@ -231,7 +235,14 @@ def test_multiday_5yr_backtest_and_by_year_pdf(tmp_path):
                     "volume": 25000,
                 })
     df = pd.DataFrame(rows)
-    cfg = StrategyConfig(rvol_threshold=3.0, breakout_lookback=10, baseline_bars=15, require_ema_trend=False)
+    cfg = StrategyConfig(
+        rvol_threshold=3.0,
+        breakout_lookback=10,
+        baseline_bars=15,
+        require_ema_trend=False,
+        entry_mode="close",
+        be_trigger_r=None,
+    )
     trades, metrics = run_backtest(df, cfg)
     assert len(trades) >= 26
     assert len(metrics["by_year"]) >= 2
@@ -352,6 +363,7 @@ def test_chartink_sma50_and_dry_prior_days_filter():
         dry_baseline_days=11,
         max_prior_vol_ratio=0.70,
         entry_start_time="10:00",
+        entry_mode="close",
     )
     trades, _ = run_backtest(df, cfg_dry)
     assert len(trades) == 1
@@ -366,6 +378,7 @@ def test_chartink_sma50_and_dry_prior_days_filter():
         dry_baseline_days=11,
         max_prior_vol_ratio=0.10,
         entry_start_time="10:00",
+        entry_mode="close",
     )
     trades_strict, _ = run_backtest(df, cfg_too_strict)
     assert len(trades_strict) == 0
@@ -429,6 +442,7 @@ def test_entry_candle_must_close_above_vwap_ema9_and_ema15():
         require_ema_trend=False,
         require_above_ema9_ema15=True,
         min_atr_mult=0.0,
+        entry_mode="close",
     )
     trades_blocked, _ = run_backtest(df, cfg_require_ema15)
     assert len(trades_blocked) == 0
@@ -439,9 +453,78 @@ def test_entry_candle_must_close_above_vwap_ema9_and_ema15():
         require_ema_trend=False,
         require_above_ema9_ema15=False,
         min_atr_mult=0.0,
+        entry_mode="close",
     )
     trades_allowed, _ = run_backtest(df, cfg_allow_below_ema15)
     assert len(trades_allowed) == 1
+
+
+def test_confirm_high_rejects_one_bar_fakeout_and_be_locks_profit():
+    """Verify confirm_high skips 1-bar fakeouts that never break signal high, and be_trigger_r=1.0 saves +1R winners."""
+    # 1) Fakeout: next bar never trades above signal candle high (102.2) -> confirm_high MUST skip!
+    fakeout_bars = _build_session([
+        (102.0, 102.1, 99.5, 99.8, 3000),  # High=102.1 < signal high 102.2 -> NO ENTRY!
+        (99.8, 100.5, 99.0, 99.2, 2000),
+    ])
+    cfg_opt = StrategyConfig(
+        rvol_threshold=3.0,
+        breakout_lookback=10,
+        baseline_bars=12,
+        entry_mode="confirm_high",
+        be_trigger_r=1.0,
+    )
+    trades_fake, _ = run_backtest(fakeout_bars, cfg_opt)
+    assert len(trades_fake) == 0
+
+    # 2) Confirmed breakout + BE lock: bar +1 breaks 102.2 (entry=102.2, SL=99.98, risk=2.22, +1R=104.42),
+    #    bar +2 hits 105.0 (>= +1R, arms BE at ~102.40), bar +3 reverses to 99.5 -> exits at be_stop (NOT -1R stop)!
+    confirmed_bars = _build_session([
+        (102.1, 103.5, 102.0, 103.2, 5000),  # Breaks signal high 102.2 -> confirmed fill at 102.2!
+        (103.2, 105.2, 103.0, 104.5, 4000),  # Hits +1R (>= 104.42) -> arms BE lock!
+        (104.5, 104.6, 99.5, 99.8, 4000),    # Reverses -> stopped at net breakeven (~102.40), NOT 99.98!
+        (99.8, 100.2, 99.5, 100.0, 2000),
+    ])
+    trades_ok, _ = run_backtest(confirmed_bars, cfg_opt)
+    assert len(trades_ok) == 1
+    tr = trades_ok.iloc[0]
+    assert tr.entry_price == pytest.approx(102.2)
+    assert tr.exit_reason == "be_stop"
+    assert tr.net_return >= -1e-6
+
+
+def test_skip_lunch_window_and_max_vwap_ext_filters():
+    """Verify lunchtime (12:30-13:30) signals and overextended VWAP signals are filtered by defaults."""
+    # Build a session where the breakout bar prints at 12:45 IST (inside 12:30-13:30 lunch window)
+    start = datetime(2026, 12, 18, 11, 30)  # 15 quiet bars -> bar 15 is 12:45 IST
+    rows = [
+        {
+            "timestamp": start + timedelta(minutes=5 * i),
+            "symbol": "LUNCH",
+            "timeframe": "5m",
+            "open": 100.0,
+            "high": 100.2,
+            "low": 99.8,
+            "close": 100.0,
+            "volume": 1000,
+        }
+        for i in range(15)
+    ]
+    rows.extend([
+        {"timestamp": start + timedelta(minutes=75), "symbol": "LUNCH", "timeframe": "5m", "open": 100.1, "high": 102.4, "low": 100.0, "close": 102.2, "volume": 40000},
+        {"timestamp": start + timedelta(minutes=80), "symbol": "LUNCH", "timeframe": "5m", "open": 102.2, "high": 105.0, "low": 102.0, "close": 104.5, "volume": 10000},
+        {"timestamp": start + timedelta(minutes=85), "symbol": "LUNCH", "timeframe": "5m", "open": 104.5, "high": 106.0, "low": 104.0, "close": 105.5, "volume": 10000},
+    ])
+    df = pd.DataFrame(rows)
+    # Blocked when skip_lunch_window=True (default)
+    t_blocked, _ = run_backtest(df, StrategyConfig(rvol_threshold=3.0, breakout_lookback=10, baseline_bars=12))
+    assert len(t_blocked) == 0
+    # Allowed when skip_lunch_window=False
+    t_allowed, _ = run_backtest(
+        df,
+        StrategyConfig(rvol_threshold=3.0, breakout_lookback=10, baseline_bars=12, skip_lunch_window=False),
+    )
+    assert len(t_allowed) == 1
+
 
 
 

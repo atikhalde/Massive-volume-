@@ -445,10 +445,12 @@ def run_backtest(
                     end_idx = int(sgrp.index[-1])
                 session_end_map[sess] = end_idx
 
+        opens = g["open"].to_numpy(dtype=float)
         highs = g["high"].to_numpy(dtype=float)
         lows = g["low"].to_numpy(dtype=float)
         closes = g["close"].to_numpy(dtype=float)
         emas = g["trail_ema"].to_numpy(dtype=float)
+        ema9s = g["ema9"].to_numpy(dtype=float)
         atrs = g["atr"].to_numpy(dtype=float)
         rvols = g["rvol"].to_numpy(dtype=float)
         dry_ratios = g["prior_vol_dry_ratio"].to_numpy(dtype=float)
@@ -456,6 +458,11 @@ def run_backtest(
         vwaps = g["vwap"].to_numpy(dtype=float)
         timestamps = g["timestamp"].to_numpy()
         sessions = g["session"].to_numpy()
+
+        entry_mode = str(getattr(config, "entry_mode", "close")).lower().strip()
+        sl_mode = str(getattr(config, "sl_mode", "candle_low")).lower().strip()
+        trail_trigger_r = getattr(config, "trail_trigger_r", None)
+        be_trigger_r = getattr(config, "be_trigger_r", None)
 
         next_available_idx = 0
         for i in np.flatnonzero(is_sig):
@@ -465,20 +472,67 @@ def run_backtest(
 
             sess = sessions[i]
             horizon_end_idx = (n - 1) if is_multiday else session_end_map[sess]
-            # Need at least one subsequent bar after entry close.
+            # Need at least one subsequent bar after entry bar.
             if i >= horizon_end_idx:
                 continue
 
-            entry_price = float(closes[i])
-            entry_low = float(lows[i])
-            stop_price = entry_low * (1.0 - config.sl_buffer_pct)
+            sig_high = float(highs[i])
+            sig_low = float(lows[i])
+            sig_close = float(closes[i])
+
+            # Determine actual entry bar & fill price based on entry_mode (strictly no lookahead).
+            entry_idx = i
+            if entry_mode == "confirm_high":
+                # Enter only if next bar breaks above signal candle high (confirms continuation).
+                if i + 1 >= horizon_end_idx:
+                    continue
+                nxt_hi = float(highs[i + 1])
+                nxt_op = float(opens[i + 1])
+                if nxt_hi <= sig_high or nxt_op > sig_high * 1.02:
+                    continue
+                entry_idx = i + 1
+                entry_price = max(nxt_op, sig_high)
+            elif entry_mode == "pullback_mid":
+                # Enter on a retest of signal candle midpoint within next 2 bars without breaking low.
+                mid_px = 0.5 * (sig_high + sig_low)
+                filled_idx = None
+                for k in range(i + 1, min(i + 3, horizon_end_idx)):
+                    if float(lows[k]) <= sig_low:
+                        break  # Structure broken before clean pullback
+                    if float(lows[k]) <= mid_px <= float(highs[k]):
+                        filled_idx = k
+                        break
+                if filled_idx is None:
+                    continue
+                entry_idx = filled_idx
+                entry_price = min(float(opens[filled_idx]), mid_px) if float(opens[filled_idx]) <= mid_px else mid_px
+            else:
+                entry_price = sig_close
+
+            if entry_idx >= horizon_end_idx:
+                continue
+
+            # Determine initial SL reference based on sl_mode.
+            if sl_mode == "candle_mid":
+                sl_ref = 0.5 * (sig_high + sig_low)
+            elif sl_mode == "ema9" and not math.isnan(ema9s[i]) and float(ema9s[i]) < entry_price:
+                sl_ref = max(sig_low, float(ema9s[i]))
+            else:
+                sl_ref = sig_low
+            entry_low = sig_low
+            stop_price = sl_ref * (1.0 - config.sl_buffer_pct)
             risk = entry_price - stop_price
             if entry_price <= 0 or risk <= 0:
                 continue
 
             tp1_price = entry_price + config.tp1_rr * risk
+            be_price = (entry_price + float(be_trigger_r) * risk) if be_trigger_r is not None else None
+            be_stop_level = entry_price * (1.0 + cost_frac)
+            trail_arm_price = (entry_price + float(trail_trigger_r) * risk) if trail_trigger_r is not None else None
             active_stop = stop_price
             tp1_hit = False
+            be_armed = False
+            trail_armed = (trail_trigger_r == 0.0) if trail_trigger_r is not None else (not config.trail_after_tp1_only)
             tp1_time = pd.NaT
             tp1_bars = None
             realized_frac = 0.0
@@ -490,7 +544,7 @@ def run_backtest(
             max_high = entry_price
             min_low = entry_price
 
-            for j in range(i + 1, horizon_end_idx + 1):
+            for j in range(entry_idx + 1, horizon_end_idx + 1):
                 hi = float(highs[j])
                 lo = float(lows[j])
                 cl = float(closes[j])
@@ -503,7 +557,7 @@ def run_backtest(
                 if lo <= active_stop:
                     exit_idx = j
                     runner_exit_price = active_stop
-                    if tp1_hit and config.move_sl_to_breakeven_after_tp1:
+                    if be_armed or (tp1_hit and config.move_sl_to_breakeven_after_tp1):
                         exit_reason = "be_stop"
                     elif tp1_hit:
                         exit_reason = "stop_after_tp1"
@@ -511,11 +565,11 @@ def run_backtest(
                         exit_reason = "stop"
                     break
 
-                # 2) TP1 (1:2 R:R) check.
+                # 2) TP1 (R:R target) check.
                 if not tp1_hit and hi >= tp1_price:
                     tp1_hit = True
                     tp1_time = pd.Timestamp(timestamps[j])
-                    tp1_bars = int(j - i)
+                    tp1_bars = int(j - entry_idx)
                     if config.tp1_partial_pct >= 1.0:
                         exit_idx = j
                         runner_exit_price = tp1_price
@@ -525,10 +579,23 @@ def run_backtest(
                         realized_frac = config.tp1_partial_pct
                     if config.move_sl_to_breakeven_after_tp1:
                         active_stop = max(active_stop, entry_price)
+                        be_armed = True
 
-                # 3) EMA9 trailing target exit: any candle close below EMA9.
-                can_trail = tp1_hit or (not config.trail_after_tp1_only)
-                if can_trail and not math.isnan(ema_val) and cl < ema_val:
+                # Arm breakeven SL for subsequent bars once be_trigger_r is reached.
+                if be_price is not None and not be_armed and hi >= be_price:
+                    active_stop = max(active_stop, be_stop_level)
+                    be_armed = True
+
+                # Arm EMA trailing once trail_trigger_r (or TP1) is reached.
+                if not trail_armed:
+                    if trail_arm_price is not None:
+                        if hi >= trail_arm_price:
+                            trail_armed = True
+                    elif tp1_hit:
+                        trail_armed = True
+
+                # 3) EMA trailing target exit: any candle close below trailing EMA.
+                if trail_armed and not math.isnan(ema_val) and cl < ema_val:
                     exit_idx = j
                     runner_exit_price = cl
                     exit_reason = "ema9_trail"
@@ -563,14 +630,15 @@ def run_backtest(
             mfe_r = (max_high - entry_price) / risk
             mae_r = (min_low - entry_price) / risk
 
-            entry_ts = pd.Timestamp(timestamps[i])
+            sig_ts = pd.Timestamp(timestamps[i])
+            entry_ts = pd.Timestamp(timestamps[entry_idx])
             exit_ts = pd.Timestamp(timestamps[exit_idx])
             trades.append(
                 {
                     "symbol": symbol,
                     "timeframe": timeframe,
                     "session": str(sess),
-                    "signal_time": entry_ts,
+                    "signal_time": sig_ts,
                     "entry_time": entry_ts,
                     "exit_time": exit_ts,
                     "entry_price": entry_price,
@@ -602,7 +670,7 @@ def run_backtest(
                     "mfe_r": mfe_r,
                     "mae_r": mae_r,
                     "stopped_then_tp1": bool(stopped_then_tp1),
-                    "holding_bars": int(exit_idx - i),
+                    "holding_bars": int(exit_idx - entry_idx),
                 }
             )
             next_available_idx = exit_idx + 1

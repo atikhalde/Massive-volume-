@@ -583,14 +583,36 @@ def generate_pdf_report(
             else ""
         )
     )
+    entry_mode_lbl = {
+        "confirm_high": f"Next {timeframe} bar breaks signal high",
+        "pullback_mid": f"Pullback to signal mid ({timeframe})",
+        "close": f"Completed {timeframe} breakout close",
+    }.get(str(getattr(config, "entry_mode", "close")), f"Completed {timeframe} breakout close")
+    be_lbl = (
+        f"Net breakeven @ +{config.be_trigger_r:g}R"
+        if getattr(config, "be_trigger_r", None)
+        else ("At TP1" if config.move_sl_to_breakeven_after_tp1 else "No (keep initial SL)")
+    )
+    lunch_note = " (no 12:30-13:30)" if (not is_multiday_tf and getattr(config, "skip_lunch_window", False)) else ""
+    vwap_cap_note = f", VWAP<={config.max_vwap_ext_pct * 100:.1f}%" if getattr(config, "max_vwap_ext_pct", None) else ""
+    window_label = (
+        "All day (multi-day)"
+        if is_multiday_tf
+        else f"{config.entry_start_time or '09:15'}-{config.entry_end_time or '15:30'}{lunch_note}"
+    )
+    tp1_lbl = (
+        f"1:{config.tp1_rr:g} arms 100% EMA{config.trail_ema_period} trail"
+        if config.tp1_partial_pct == 0.0
+        else f"1:{config.tp1_rr:g} R:R (book {config.tp1_partial_pct * 100:.0f}% partial)"
+    )
     cfg_rows = [
         ["Rule / Parameter", "Setting", "Rule / Parameter", "Setting"],
-        ["Entry Rule", f"Completed {timeframe} breakout candle close", "Volume / Dryness", rvol_label],
-        ["Stop Loss (SL)", f"Entry candle low - {config.sl_buffer_pct * 100:.2f}% buffer", "Min Turnover / Vol", turnover_label],
-        ["TP1 Target", f"1:{config.tp1_rr:g} R:R (book {config.tp1_partial_pct * 100:.0f}% partial)", "Breakout Range", f"{config.breakout_lookback} bars (+{config.breakout_buffer_pct * 100:.2f}%)"],
+        ["Entry Rule", entry_mode_lbl, "Volume / Dryness", rvol_label],
+        ["Stop Loss (SL)", f"Signal {getattr(config, 'sl_mode', 'candle_low')} - {config.sl_buffer_pct * 100:.2f}%", "Min Turnover / Vol", turnover_label],
+        ["TP1 & Runner", tp1_lbl, "Breakout Range", f"{config.breakout_lookback} bars (+{config.breakout_buffer_pct * 100:.2f}%{vwap_cap_note})"],
         ["Trailing Target", trail_mode, "Candle Quality", candle_label],
-        ["EOD / Final Exit", eod_label, "Trend & Entry Window", f"{trend_label} | {window_label}"],
-        ["SL to BE @ TP1", "Yes" if config.move_sl_to_breakeven_after_tp1 else "No (keep initial SL)", "Round-Trip Cost", f"{config.round_trip_cost_bps:g} bps ({config.round_trip_cost_bps / 100:.2f}%)"],
+        ["EOD / Final Exit", eod_label, "Trend & Window", f"{trend_label} | {window_label}"],
+        ["Breakeven Lock", be_lbl, "Round-Trip Cost", f"{config.round_trip_cost_bps:g} bps ({config.round_trip_cost_bps / 100:.2f}%)"],
     ]
     story.append(_styled_table(cfg_rows, [86, 162, 96, 179], font_size=7.3))
     story.append(Spacer(1, 6))
