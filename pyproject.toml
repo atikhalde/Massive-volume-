@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nse-volume-breakout-scanner"
+version = "0.1.0"
+description = "Configurable NSE volume-breakout scanner, replay/backtester and Telegram alerts"
+requires-python = ">=3.11"
+dependencies = ["pandas>=2.1", "numpy>=1.26"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "ruff>=0.6"]
+yahoo = ["yfinance>=0.2.40"]
+
+[project.scripts]
+volscan = "volscan.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
