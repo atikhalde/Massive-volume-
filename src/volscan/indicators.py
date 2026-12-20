@@ -159,18 +159,37 @@ def add_features(bars: pd.DataFrame, config) -> pd.DataFrame:
     # No-lookahead First-Cross & Tight-Coil compression features
     prev_above_all3 = by_symbol["above_all3"].shift(1).fillna(False).astype(bool)
     prev2_above_all3 = by_symbol["above_all3"].shift(2).fillna(False).astype(bool)
-    min_below = max(1, int(getattr(config, "first_cross_min_below_bars", 1)))
-    if min_below == 1:
-        df["first_cross_all3"] = df["above_all3"] & (~prev_above_all3)
-    else:
-        consec_below = by_symbol["above_all3"].transform(
-            lambda s: (~s).shift(1).rolling(min_below, min_periods=min_below).sum()
-        )
-        df["first_cross_all3"] = df["above_all3"] & (consec_below >= min_below)
+    df["first_cross_all3"] = df["above_all3"] & (~prev_above_all3)
     df["first2_cross_all3"] = df["above_all3"] & ((~prev_above_all3) | (~prev2_above_all3))
+
+    # Count consecutive prior bars NOT above all 3 (EMA9, EMA15, VWAP) right before current bar (no lookahead).
+    not_above = (~df["above_all3"]).to_numpy(dtype=bool)
+    sym_ids = df["symbol"].to_numpy()
+    tf_ids = df["timeframe"].to_numpy()
+    bars_below = np.zeros(len(df), dtype=int)
+    run = 0
+    for idx in range(len(df)):
+        if idx > 0 and (sym_ids[idx] != sym_ids[idx - 1] or tf_ids[idx] != tf_ids[idx - 1]):
+            run = 0
+        bars_below[idx] = run
+        run = (run + 1) if not_above[idx] else 0
+    df["bars_below_all3"] = bars_below
+
+    # Track whether this is the VERY FIRST triple-cross of the session (starting from 09:45+ so open noise is ignored).
+    after_open_fc = (df["first_cross_all3"] & (df["clock_slot"] >= "09:45")).astype(int)
+    fc_cum = after_open_fc.groupby([df["symbol"], df["timeframe"], df["session"]], sort=False).cumsum()
+    df["is_first_cross_of_day"] = (after_open_fc == 1) & (fc_cum == 1)
+
+    # Prior-bar session open change & VWAP slope (identifies flat sideways bases vs already-pumped spikes or falling knives)
+    sess_open = df.groupby(session_keys, sort=False)["open"].transform("first")
+    df["prior_day_chg_pct"] = (prev_close - sess_open) / sess_open.replace(0, np.nan)
+    prev_vwap = by_symbol["vwap"].shift(1)
+    vwap_6ago = by_symbol["vwap"].shift(7)
+    df["vwap_slope_pct"] = (prev_vwap - vwap_6ago) / vwap_6ago.replace(0, np.nan)
+    df["swing_low_3"] = by_symbol["low"].transform(lambda s: s.rolling(3, min_periods=1).min())
+
     prev_ema9 = by_symbol["ema9"].shift(1)
     prev_ema15 = by_symbol["ema15"].shift(1)
-    prev_vwap = by_symbol["vwap"].shift(1)
     coil_hi = np.maximum(np.maximum(prev_ema9, prev_ema15), prev_vwap)
     coil_lo = np.minimum(np.minimum(prev_ema9, prev_ema15), prev_vwap)
     df["coil_spread_pct"] = (coil_hi - coil_lo) / prev_close.replace(0, np.nan)
@@ -195,10 +214,22 @@ def qualify_signals(features: pd.DataFrame, config) -> pd.Series:
         valid &= brk_line.notna() & features["close"].gt(brk_line)
     if getattr(config, "require_first_cross_all3", False):
         max_fc_bars = int(getattr(config, "first_cross_max_bars", 1))
+        min_below = max(1, int(getattr(config, "first_cross_min_below_bars", 1)))
         if max_fc_bars >= 2 and "first2_cross_all3" in features.columns:
             valid &= features["first2_cross_all3"]
+            if min_below > 1 and "bars_below_all3" in features.columns:
+                prev_bb = features.groupby(["symbol", "timeframe"], sort=False)["bars_below_all3"].shift(1).fillna(0)
+                valid &= (features["bars_below_all3"] >= min_below) | (prev_bb >= min_below)
         else:
             valid &= features["first_cross_all3"]
+            if min_below > 1 and "bars_below_all3" in features.columns:
+                valid &= features["bars_below_all3"] >= min_below
+    if getattr(config, "only_first_cross_of_day", False) and "is_first_cross_of_day" in features.columns:
+        valid &= features["is_first_cross_of_day"]
+    if getattr(config, "require_flat_base_open", False) and "prior_day_chg_pct" in features.columns:
+        valid &= features["prior_day_chg_pct"].notna() & features["prior_day_chg_pct"].between(-0.015, 0.020)
+    if getattr(config, "require_vwap_non_falling", False) and "vwap_slope_pct" in features.columns:
+        valid &= features["vwap_slope_pct"].notna() & features["vwap_slope_pct"].ge(-0.001)
     max_coil = getattr(config, "max_coil_spread_pct", None)
     if max_coil is not None and max_coil > 0:
         is_intraday_coil = ~features["timeframe"].astype(str).str.lower().isin(MULTIDAY_TIMEFRAMES)

@@ -28,8 +28,11 @@ class StrategyConfig:
     require_above_ema9_ema15: bool = True  # Entry candle must close above both EMA9 and EMA15
     require_ema_trend: bool = True         # Close > EMA9 >= EMA20 upward momentum alignment
     require_first_cross_all3: bool = False # Entry ONLY on first candle crossing above EMA9, EMA15 & VWAP
-    first_cross_min_below_bars: int = 1    # Minimum prior bars not above all 3 before first cross
+    first_cross_min_below_bars: int = 1    # Minimum prior consecutive bars not above all 3 before first cross
     first_cross_max_bars: int = 1          # 1 = strict first cross candle; 2 = first 2 candles after cross
+    only_first_cross_of_day: bool = False  # Restrict to the very first triple-cross of the session (after entry_start)
+    require_flat_base_open: bool = False   # Require prior close within [-1.5%, +2.0%] of session open (no gap/already-pumped chase)
+    require_vwap_non_falling: bool = False # Require session VWAP flat/rising vs 6 bars ago (avoid falling knives)
     require_breakout: bool = True          # Require close > prior_range_high * (1 + breakout_buffer_pct)
     session_high_buffer_pct: float | None = None  # Optional separate buffer for Day High check (e.g. -0.005 = within 0.5% of Day High)
     max_coil_spread_pct: float | None = 0.008  # Anti-late-chase guard: prior-bar (EMA9, EMA15, VWAP) spread <= 0.8%
