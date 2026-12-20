@@ -4,10 +4,15 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nse-volume-breakout-scanner"
-version = "0.1.0"
-description = "Configurable NSE volume-breakout scanner, replay/backtester and Telegram alerts"
+version = "0.2.0"
+description = "Configurable NSE volume-breakout scanner, replay/backtester, optimizer, PDF reporter and Telegram alerts"
 requires-python = ">=3.11"
-dependencies = ["pandas>=2.1", "numpy>=1.26"]
+dependencies = [
+    "pandas>=2.1",
+    "numpy>=1.26",
+    "reportlab>=4.0",
+    "matplotlib>=3.8",
+]
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0", "ruff>=0.6"]

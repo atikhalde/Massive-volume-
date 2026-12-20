@@ -22,7 +22,7 @@ def sample_bars() -> pd.DataFrame:
             "timestamp": start + timedelta(minutes=5 * i), "symbol": "TEST", "timeframe": "5m",
             "open": o, "high": h, "low": l, "close": c, "volume": v,
         })
-    # Add a following bar so the backtest can enter at its open.
+    # Add a following bar so the backtest manages the trade after entry at signal candle close.
     rows.append({
         "timestamp": start + timedelta(minutes=5 * 32), "symbol": "TEST", "timeframe": "5m",
         "open": 11.0, "high": 11.5, "low": 10.9, "close": 11.3, "volume": 2000,
@@ -39,16 +39,21 @@ def test_scanner_detects_volume_breakout():
     assert any(s.symbol == "TEST" and s.relative_volume >= 3 for s in signals)
 
 
-def test_backtest_enters_after_signal_and_emits_metrics():
+def test_backtest_enters_on_signal_close_with_low_buffer_sl_and_eod_exit():
     config = StrategyConfig(
         rvol_threshold=3, breakout_lookback=5, baseline_bars=10,
-        min_baseline_observations=3, atr_period=4, stop_atr=1, target_atr=2,
-        max_holding_bars=4, round_trip_cost_bps=10,
+        min_baseline_observations=3, atr_period=4,
+        sl_buffer_pct=0.0002, tp1_rr=2.0, tp1_partial_pct=0.5,
+        trail_ema_period=9, round_trip_cost_bps=10,
     )
     trades, metrics = run_backtest(sample_bars(), config)
-    assert len(trades) >= 1
-    assert trades.iloc[0].entry_time > trades.iloc[0].signal_time
-    assert metrics["trades"] == len(trades)
+    assert len(trades) == 1
+    tr = trades.iloc[0]
+    assert tr.entry_time == tr.signal_time
+    assert tr.entry_price == 11.0
+    assert abs(tr.stop_price - (9.98 * (1 - 0.0002))) < 1e-9
+    assert tr.exit_reason == "eod"
+    assert metrics["trades"] == 1
 
 
 def test_no_signal_without_volume_and_range_break():

@@ -1,0 +1,175 @@
+from datetime import datetime, timedelta
+
+import pandas as pd
+import pytest
+
+from volscan.backtest import run_backtest
+from volscan.config import StrategyConfig
+from volscan.optimize import run_optimization
+from volscan.report import generate_pdf_report
+
+
+def _build_session(post_breakout_bars: list[tuple[float, float, float, float, int]]) -> pd.DataFrame:
+    """Build 15 flat baseline bars, 1 massive-volume breakout candle, then custom bars."""
+    start = datetime(2026, 12, 18, 13, 0)
+    rows = []
+    for i in range(15):
+        rows.append({
+            "timestamp": start + timedelta(minutes=5 * i),
+            "symbol": "TEST",
+            "timeframe": "5m",
+            "open": 100.0,
+            "high": 100.5,
+            "low": 99.5,
+            "close": 100.0,
+            "volume": 1000,
+        })
+    # Breakout candle: low=100.0, close=102.0 -> risk ~= 2.02 (with 0.02% SL buffer -> SL=99.98, TP1=106.04)
+    rows.append({
+        "timestamp": start + timedelta(minutes=5 * 15),
+        "symbol": "TEST",
+        "timeframe": "5m",
+        "open": 100.2,
+        "high": 102.2,
+        "low": 100.0,
+        "close": 102.0,
+        "volume": 25000,
+    })
+    for idx, (o, h, l, c, v) in enumerate(post_breakout_bars, start=16):
+        rows.append({
+            "timestamp": start + timedelta(minutes=5 * idx),
+            "symbol": "TEST",
+            "timeframe": "5m",
+            "open": o,
+            "high": h,
+            "low": l,
+            "close": c,
+            "volume": v,
+        })
+    return pd.DataFrame(rows)
+
+
+def test_tp1_hit_then_ema9_trail_exit():
+    # Entry=102.0, SL=99.98 (100 * 0.9998), risk=2.02, TP1=106.04
+    bars = _build_session([
+        (102.0, 106.5, 101.8, 106.2, 5000),  # Hits TP1 (106.04), stays above EMA9
+        (106.2, 108.0, 105.5, 107.5, 4000),  # Continues up above EMA9
+        (107.5, 107.6, 101.0, 101.2, 4000),  # Closes below EMA9 -> EMA9 trail exit!
+        (101.2, 102.0, 100.5, 101.5, 2000),  # EOD bar (already exited)
+    ])
+    cfg = StrategyConfig(
+        rvol_threshold=3.0,
+        breakout_lookback=10,
+        baseline_bars=12,
+        sl_buffer_pct=0.0002,
+        tp1_rr=2.0,
+        tp1_partial_pct=0.5,
+        trail_ema_period=9,
+        round_trip_cost_bps=20.0,
+    )
+    trades, metrics = run_backtest(bars, cfg)
+    assert len(trades) == 1
+    tr = trades.iloc[0]
+    assert bool(tr.tp1_hit) is True
+    assert tr.exit_reason == "ema9_trail"
+    assert tr.runner_exit_price == pytest.approx(101.2)
+    expected_blended = 0.5 * tr.tp1_price + 0.5 * 101.2
+    assert tr.exit_price == pytest.approx(expected_blended)
+    assert metrics["tp1_hit_rate"] == pytest.approx(1.0)
+    assert metrics["ema9_trail_exits"] == 1
+
+
+def test_stop_loss_with_buffer_and_shakeout_detection():
+    # Entry=102.0, SL=99.98. Bar 1 dips to 99.95 (hits SL), then Bar 2 rallies past TP1 (106.04).
+    bars = _build_session([
+        (101.8, 102.0, 99.95, 100.5, 3000),  # Triggers SL (<= 99.98)
+        (100.5, 107.0, 100.5, 106.5, 8000),  # Later hits TP1 -> shakeout detected
+    ])
+    cfg = StrategyConfig(
+        rvol_threshold=3.0,
+        breakout_lookback=10,
+        baseline_bars=12,
+        sl_buffer_pct=0.0002,
+        tp1_rr=2.0,
+        tp1_partial_pct=0.5,
+        trail_ema_period=9,
+    )
+    trades, metrics = run_backtest(bars, cfg)
+    assert len(trades) == 1
+    tr = trades.iloc[0]
+    assert tr.exit_reason == "stop"
+    assert bool(tr.tp1_hit) is False
+    assert bool(tr.stopped_then_tp1) is True
+    assert tr.exit_price == pytest.approx(99.98)
+    assert metrics["stop_exits"] == 1
+    assert metrics["stopped_then_tp1_count"] == 1
+    assert metrics["stopped_then_tp1_rate"] == pytest.approx(1.0)
+
+
+def test_tp1_hit_then_eod_exit_when_ema9_never_broken():
+    bars = _build_session([
+        (102.0, 106.5, 101.8, 106.2, 5000),  # Hits TP1
+        (106.2, 109.0, 106.0, 108.5, 5000),  # Above EMA9
+        (108.5, 110.0, 108.0, 109.5, 5000),  # EOD close above EMA9 -> EOD exit
+    ])
+    cfg = StrategyConfig(
+        rvol_threshold=3.0,
+        breakout_lookback=10,
+        baseline_bars=12,
+        sl_buffer_pct=0.0002,
+        tp1_rr=2.0,
+        tp1_partial_pct=0.0,  # 100% trailed
+        trail_ema_period=9,
+    )
+    trades, metrics = run_backtest(bars, cfg)
+    assert len(trades) == 1
+    tr = trades.iloc[0]
+    assert bool(tr.tp1_hit) is True
+    assert tr.exit_reason == "eod"
+    assert tr.exit_price == pytest.approx(109.5)
+    assert metrics["eod_exits"] == 1
+    assert metrics["win_rate"] == pytest.approx(1.0)
+
+
+def test_optimization_and_pdf_report_generation(tmp_path):
+    bars = pd.read_csv("data/sigachi_sample_5m.csv")
+    base = StrategyConfig()
+    opt_df, best_cfg, best_trades, best_metrics = run_optimization(
+        bars,
+        base,
+        param_grid={
+            "tp1_rr": [1.5, 2.0],
+            "tp1_partial_pct": [0.0, 0.5],
+            "sl_buffer_pct": [0.0002, 0.0005],
+        },
+        rank_by="expectancy_r",
+    )
+    assert len(opt_df) == 8
+    assert opt_df.iloc[0]["rank"] == 1
+    assert best_metrics["trades"] >= 1
+
+    pdf_path = generate_pdf_report(
+        trades_df=best_trades,
+        metrics=best_metrics,
+        config=best_cfg,
+        out_path=tmp_path / "report.pdf",
+        dataset_label="sigachi_sample_5m.csv",
+        timeframe="5m",
+        optimization_df=opt_df,
+    )
+    assert pdf_path.exists()
+    raw = pdf_path.read_bytes()
+    assert raw.startswith(b"%PDF-")
+    assert len(raw) > 5000
+
+    # Also ensure 0-trade PDF report works cleanly without crashing.
+    empty_trades, empty_metrics = run_backtest(bars.iloc[:10], base)
+    empty_pdf = generate_pdf_report(
+        trades_df=empty_trades,
+        metrics=empty_metrics,
+        config=base,
+        out_path=tmp_path / "empty.pdf",
+        dataset_label="empty.csv",
+    )
+    assert empty_pdf.exists()
+    assert empty_pdf.read_bytes().startswith(b"%PDF-")

@@ -15,6 +15,8 @@ from .backtest import run_backtest
 from .config import StrategyConfig
 from .feeds import CsvReplayProvider
 from .notifier import TelegramNotifier
+from .optimize import VALID_RANK_METRICS, run_optimization
+from .report import generate_pdf_report
 from .scanner import AlertDeduplicator, format_alert, scan_bars
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(message)s")
@@ -30,9 +32,13 @@ def config_from_args(args) -> StrategyConfig:
         breakout_buffer_pct=args.breakout_buffer / 100.0,
         require_above_vwap=not args.no_vwap,
         atr_period=args.atr_period,
-        stop_atr=args.stop_atr,
-        target_atr=args.target_atr,
-        max_holding_bars=args.max_holding_bars,
+        sl_buffer_pct=args.sl_buffer / 100.0,
+        tp1_rr=args.tp1_rr,
+        tp1_partial_pct=args.tp1_partial,
+        trail_ema_period=args.trail_ema,
+        trail_after_tp1_only=not args.trail_before_tp1,
+        move_sl_to_breakeven_after_tp1=args.be_after_tp1,
+        eod_time=args.eod_time,
         round_trip_cost_bps=args.cost_bps,
     )
 
@@ -45,10 +51,58 @@ def add_strategy_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--breakout-buffer", type=float, default=0.1, help="Breakout margin in percent")
     parser.add_argument("--no-vwap", action="store_true", help="Do not require close above session VWAP")
     parser.add_argument("--atr-period", type=int, default=14)
-    parser.add_argument("--stop-atr", type=float, default=1.5)
-    parser.add_argument("--target-atr", type=float, default=3.0)
-    parser.add_argument("--max-holding-bars", type=int, default=12)
+    parser.add_argument(
+        "--sl-buffer",
+        type=float,
+        default=0.02,
+        help="Stop-loss buffer below entry candle low in percent (default 0.02%%)",
+    )
+    parser.add_argument(
+        "--tp1-rr",
+        type=float,
+        default=2.0,
+        help="TP1 risk-to-reward multiple (default 2.0 for 1:2)",
+    )
+    parser.add_argument(
+        "--tp1-partial",
+        type=float,
+        default=0.5,
+        help="Fraction booked at TP1 (0.5 = 50%% at TP1 + 50%% trailed; 0.0 = trail 100%%; 1.0 = exit 100%% at TP1)",
+    )
+    parser.add_argument(
+        "--trail-ema",
+        type=int,
+        default=9,
+        help="EMA period for 5m close-below trailing target exit (default 9)",
+    )
+    parser.add_argument(
+        "--trail-before-tp1",
+        action="store_true",
+        help="Allow 5m close below EMA trail exit even before TP1 is hit",
+    )
+    parser.add_argument(
+        "--be-after-tp1",
+        action="store_true",
+        help="Move hard stop-loss to entry price (breakeven) once TP1 is hit",
+    )
+    parser.add_argument(
+        "--eod-time",
+        default=None,
+        help="Optional HH:MM EOD exit cutoff (defaults to last bar of each session)",
+    )
     parser.add_argument("--cost-bps", type=float, default=20.0, help="Round-trip costs in basis points")
+
+
+def _parse_float_list(spec: str | None) -> list[float]:
+    if not spec:
+        return []
+    return [float(x.strip()) for x in spec.split(",") if x.strip()]
+
+
+def _parse_int_list(spec: str | None) -> list[int]:
+    if not spec:
+        return []
+    return [int(x.strip()) for x in spec.split(",") if x.strip()]
 
 
 def read_csv(path: str) -> pd.DataFrame:
@@ -62,15 +116,90 @@ def cmd_backtest(args) -> int:
     data = read_csv(args.csv)
     if args.timeframe:
         data = data[data.timeframe.astype(str) == args.timeframe]
-    trades, metrics = run_backtest(data, config_from_args(args))
+    config = config_from_args(args)
+    trades, metrics = run_backtest(data, config)
     outdir = Path(args.out)
     outdir.mkdir(parents=True, exist_ok=True)
     trades_path = outdir / "trades.csv"
     metrics_path = outdir / "metrics.json"
     trades.to_csv(trades_path, index=False)
     metrics_path.write_text(json.dumps(metrics, indent=2, allow_nan=True))
+
+    pdf_path = None
+    if not args.no_pdf:
+        pdf_target = Path(args.pdf_out) if args.pdf_out else (outdir / "backtest_report.pdf")
+        tf_label = args.timeframe or (str(data["timeframe"].iloc[0]) if len(data) else "5m")
+        pdf_path = generate_pdf_report(
+            trades_df=trades,
+            metrics=metrics,
+            config=config,
+            out_path=pdf_target,
+            dataset_label=Path(args.csv).name,
+            timeframe=tf_label,
+        )
+
     print(json.dumps(metrics, indent=2, allow_nan=True))
     print(f"Trades: {trades_path}\nMetrics: {metrics_path}")
+    if pdf_path:
+        print(f"PDF Report: {pdf_path}")
+    return 0
+
+
+def cmd_optimize(args) -> int:
+    data = read_csv(args.csv)
+    if args.timeframe:
+        data = data[data.timeframe.astype(str) == args.timeframe]
+    base_config = config_from_args(args)
+
+    param_grid: dict[str, list] = {}
+    if args.rvol_grid:
+        param_grid["rvol_threshold"] = _parse_float_list(args.rvol_grid)
+    if args.lookback_grid:
+        param_grid["breakout_lookback"] = _parse_int_list(args.lookback_grid)
+    if args.sl_buffer_grid:
+        param_grid["sl_buffer_pct"] = [v / 100.0 for v in _parse_float_list(args.sl_buffer_grid)]
+    if args.tp1_rr_grid:
+        param_grid["tp1_rr"] = _parse_float_list(args.tp1_rr_grid)
+    if args.tp1_partial_grid:
+        param_grid["tp1_partial_pct"] = _parse_float_list(args.tp1_partial_grid)
+    if args.trail_ema_grid:
+        param_grid["trail_ema_period"] = _parse_int_list(args.trail_ema_grid)
+
+    results_df, best_config, best_trades, best_metrics = run_optimization(
+        bars=data,
+        base_config=base_config,
+        param_grid=param_grid,
+        rank_by=args.rank_by,
+        min_trades=args.min_trades,
+    )
+
+    outdir = Path(args.out)
+    outdir.mkdir(parents=True, exist_ok=True)
+    opt_csv = outdir / "optimization_results.csv"
+    trades_path = outdir / "trades.csv"
+    metrics_path = outdir / "metrics.json"
+    results_df.to_csv(opt_csv, index=False)
+    best_trades.to_csv(trades_path, index=False)
+    metrics_path.write_text(json.dumps(best_metrics, indent=2, allow_nan=True))
+
+    pdf_path = None
+    if not args.no_pdf:
+        pdf_target = Path(args.pdf_out) if args.pdf_out else (outdir / "optimization_report.pdf")
+        tf_label = args.timeframe or (str(data["timeframe"].iloc[0]) if len(data) else "5m")
+        pdf_path = generate_pdf_report(
+            trades_df=best_trades,
+            metrics=best_metrics,
+            config=best_config,
+            out_path=pdf_target,
+            dataset_label=f"{Path(args.csv).name} (Optimized, {len(results_df)} combos)",
+            timeframe=tf_label,
+            optimization_df=results_df,
+        )
+
+    print(results_df.head(10).to_string(index=False))
+    print(f"\nOptimization Grid: {opt_csv}\nBest Trades: {trades_path}\nBest Metrics: {metrics_path}")
+    if pdf_path:
+        print(f"PDF Report: {pdf_path}")
     return 0
 
 
@@ -175,15 +304,39 @@ def cmd_live(args) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="volscan", description="Volume-breakout scanner and backtest CLI")
+    parser = argparse.ArgumentParser(prog="volscan", description="Volume-breakout scanner, backtest & optimizer CLI")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    backtest = sub.add_parser("backtest", help="Backtest completed-bar signals from OHLCV CSV")
+    backtest = sub.add_parser("backtest", help="Backtest completed-bar signals from OHLCV CSV and generate PDF report")
     backtest.add_argument("--csv", required=True)
     backtest.add_argument("--out", default="runs/backtest")
     backtest.add_argument("--timeframe", default=None)
+    backtest.add_argument("--pdf-out", default=None, help="Custom PDF output path (default: <out>/backtest_report.pdf)")
+    backtest.add_argument("--no-pdf", action="store_true", help="Skip PDF report generation")
     add_strategy_args(backtest)
     backtest.set_defaults(func=cmd_backtest)
+
+    optimize = sub.add_parser("optimize", help="Grid-search strategy parameters and generate PDF optimization report")
+    optimize.add_argument("--csv", required=True)
+    optimize.add_argument("--out", default="runs/optimize")
+    optimize.add_argument("--timeframe", default=None)
+    optimize.add_argument("--rvol-grid", default=None, help="Comma-separated RVOL thresholds, e.g. 2,3,4,5")
+    optimize.add_argument("--lookback-grid", default=None, help="Comma-separated breakout lookbacks, e.g. 6,12,20")
+    optimize.add_argument("--sl-buffer-grid", default=None, help="Comma-separated SL buffers in %%, e.g. 0.02,0.05,0.1")
+    optimize.add_argument("--tp1-rr-grid", default=None, help="Comma-separated TP1 R:R values, e.g. 1.5,2.0,2.5")
+    optimize.add_argument("--tp1-partial-grid", default=None, help="Comma-separated TP1 partial fractions, e.g. 0.0,0.5,1.0")
+    optimize.add_argument("--trail-ema-grid", default=None, help="Comma-separated trailing EMA periods, e.g. 9,15,20")
+    optimize.add_argument(
+        "--rank-by",
+        default="expectancy_r",
+        choices=sorted(VALID_RANK_METRICS),
+        help="Metric used to rank parameter combinations (default: expectancy_r)",
+    )
+    optimize.add_argument("--min-trades", type=int, default=1, help="Minimum trades preferred when ranking")
+    optimize.add_argument("--pdf-out", default=None, help="Custom PDF output path (default: <out>/optimization_report.pdf)")
+    optimize.add_argument("--no-pdf", action="store_true", help="Skip PDF report generation")
+    add_strategy_args(optimize)
+    optimize.set_defaults(func=cmd_optimize)
 
     replay = sub.add_parser("replay", help="Replay historical bars and optionally send Telegram alerts")
     replay.add_argument("--csv", required=True)
