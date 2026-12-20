@@ -188,7 +188,12 @@ def qualify_signals(features: pd.DataFrame, config) -> pd.Series:
         valid &= features["ema_trend_ok"]
     max_dry = getattr(config, "max_prior_vol_ratio", None)
     if max_dry is not None and max_dry > 0:
-        valid &= features["prior_vol_dry_ratio"].notna() & features["prior_vol_dry_ratio"].le(max_dry)
+        # Enforce strictly whenever multi-day history (>= 6 sessions) is present; skip gracefully on 1-day samples.
+        session_count = features.groupby(["symbol", "timeframe"], sort=False)["session"].transform("nunique")
+        has_multiday_hist = session_count >= 6
+        valid &= (~has_multiday_hist) | (
+            features["prior_vol_dry_ratio"].notna() & features["prior_vol_dry_ratio"].le(max_dry)
+        )
 
     # Apply intraday-only filters (Day High breakout & entry time window) only on intraday timeframes.
     is_intraday = ~features["timeframe"].astype(str).str.lower().isin(MULTIDAY_TIMEFRAMES)

@@ -52,31 +52,31 @@ on:
         default: true
         type: boolean
       rvol:
-        description: "Minimum RVOL threshold (default 12.0x; use 5.0 with baseline_mode=sma_inclusive & baseline_bars=50)"
+        description: "Minimum RVOL threshold (default 15.0x SMA(50) for SIGACHI-only massive breakouts)"
         required: false
-        default: "12.0"
+        default: "15.0"
         type: string
       baseline_mode:
-        description: "Volume baseline mode: median (same-slot), sma (prior N bars), or sma_inclusive (Chartink)"
+        description: "Volume baseline mode: sma (prior N bars, default), sma_inclusive (Chartink), or median"
         required: false
-        default: "median"
+        default: "sma"
         type: choice
         options:
-          - median
           - sma
           - sma_inclusive
+          - median
       baseline_bars:
-        description: "Volume baseline lookback bars (default 20; use 50 for Chartink SMA(50))"
+        description: "Volume baseline lookback bars (default 50 for SMA(50))"
         required: false
-        default: "20"
+        default: "50"
         type: string
       max_prior_vol_ratio:
-        description: "Optional dry-volume filter: max prior 5d/20d daily vol ratio (e.g. 0.80; leave empty to disable)"
+        description: "Dry prior-days volume filter: max prior 5d/20d daily vol ratio (default 0.65; set 0 to disable)"
         required: false
-        default: ""
+        default: "0.65"
         type: string
       min_turnover:
-        description: "Min 5m candle rupee turnover (default 2500000 = ₹25 Lakh; kills illiquid noise)"
+        description: "Min 5m candle rupee turnover (default 2500000 = ₹25 Lakh; kills thin micro-cap noise)"
         required: false
         default: "2500000"
         type: string
@@ -150,10 +150,10 @@ jobs:
       INPUT_MODE: ${{ inputs.mode || 'backtest' }}
       INPUT_CSV_PATH: ${{ inputs.csv_path || '' }}
       INPUT_COMMIT_REPORT: ${{ github.event_name == 'pull_request' && 'false' || (inputs.commit_report != '' && inputs.commit_report || 'true') }}
-      INPUT_RVOL: ${{ inputs.rvol || '12.0' }}
-      INPUT_BASELINE_MODE: ${{ inputs.baseline_mode || 'median' }}
-      INPUT_BASELINE_BARS: ${{ inputs.baseline_bars || '20' }}
-      INPUT_MAX_PRIOR_VOL_RATIO: ${{ inputs.max_prior_vol_ratio || '' }}
+      INPUT_RVOL: ${{ inputs.rvol || '15.0' }}
+      INPUT_BASELINE_MODE: ${{ inputs.baseline_mode || 'sma' }}
+      INPUT_BASELINE_BARS: ${{ inputs.baseline_bars || '50' }}
+      INPUT_MAX_PRIOR_VOL_RATIO: ${{ inputs.max_prior_vol_ratio || '0.65' }}
       INPUT_MIN_TURNOVER: ${{ inputs.min_turnover || '2500000' }}
       INPUT_MIN_BODY: ${{ inputs.min_body || '1.5' }}
       INPUT_MIN_ATR_MULT: ${{ inputs.min_atr_mult || '3.0' }}

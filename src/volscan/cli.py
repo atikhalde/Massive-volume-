@@ -60,27 +60,27 @@ def config_from_args(args) -> StrategyConfig:
 
 
 def add_strategy_args(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--rvol", type=float, default=12.0, help="Minimum relative volume; default 12x (SIGACHI-style)")
+    parser.add_argument("--rvol", type=float, default=15.0, help="Minimum relative volume; default 15x SMA(50) (SIGACHI-only)")
     parser.add_argument("--lookback", type=int, default=12, help="Prior bars required for range breakout")
-    parser.add_argument("--baseline-bars", type=int, default=20, help="Lookback for volume baseline (e.g. 50 for SMA50)")
+    parser.add_argument("--baseline-bars", type=int, default=50, help="Lookback for volume baseline (default 50 for SMA50)")
     parser.add_argument(
         "--baseline-mode",
         choices=["median", "sma", "sma_inclusive"],
-        default="median",
-        help="Volume baseline mode: median (same-slot), sma (prior N bars), or sma_inclusive (Chartink)",
+        default="sma",
+        help="Volume baseline mode: sma (prior N bars, default), sma_inclusive (Chartink), or median (same-slot)",
     )
     parser.add_argument("--dry-days", type=int, default=5, help="Recent completed trading days to measure dry volume (default 5)")
     parser.add_argument("--dry-baseline-days", type=int, default=20, help="Reference daily volume window for dryness check (default 20)")
     parser.add_argument(
         "--max-prior-vol-ratio",
         type=float,
-        default=None,
-        help="Require prior dry-days avg daily vol <= ratio * 20d avg (e.g. 0.80 = 20%% drier; default disabled)",
+        default=0.65,
+        help="Require prior dry-days avg daily vol <= ratio * 20d avg (default 0.65 = 35%% drier; 0 to disable)",
     )
     parser.add_argument("--min-price", type=float, default=10.0, help="Ignore prices below this value (default ₹10)")
     parser.add_argument("--min-volume", type=float, default=25000.0, help="Min candle share volume (default 25,000)")
     parser.add_argument("--min-turnover", type=float, default=2500000.0, help="Min candle rupee turnover (default ₹25L)")
-    parser.add_argument("--breakout-buffer", type=float, default=0.75, help="Breakout margin in percent (default 0.75%%)")
+    parser.add_argument("--breakout-buffer", type=float, default=1.5, help="Breakout margin in percent (default 1.5%%)")
     parser.add_argument("--min-body", type=float, default=1.5, help="Min explosive green candle body %% (default 1.5%%)")
     parser.add_argument("--min-close-pos", type=float, default=0.70, help="Min (close-low)/(high-low) ratio (default 0.70)")
     parser.add_argument("--min-risk", type=float, default=1.0, help="Min SL distance in %% (default 1.0%%)")
