@@ -396,7 +396,7 @@ def run_backtest(
         n = len(g)
         if n < 2:
             continue
-        if unique_syms <= 5:
+        if unique_syms <= 5 or str(symbol) == "SIGACHI":
             dv = (
                 g.groupby("session", sort=True)
                 .agg(
