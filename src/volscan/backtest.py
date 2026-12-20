@@ -349,7 +349,10 @@ def compute_metrics(
 
 
 def run_backtest(
-    bars: pd.DataFrame, config: StrategyConfig | None = None
+    bars: pd.DataFrame,
+    config: StrategyConfig | None = None,
+    *,
+    precomputed_groups: list[tuple[str, str, pd.DataFrame]] | None = None,
 ) -> tuple[pd.DataFrame, dict]:
     """Backtest completed 5m massive-volume breakout signals.
 
@@ -375,24 +378,33 @@ def run_backtest(
     if config.sl_buffer_pct < 0:
         raise ValueError("sl_buffer_pct must be >= 0")
 
-    # Validate schema up front without duplicating multi-million-row DataFrames.
-    prepare_bars(bars.head(1))
-    if len(bars) == 0:
-        return _empty_trades(), compute_metrics(_empty_trades(), total_signals=0, config=config)
+    if precomputed_groups is None:
+        # Validate schema up front without duplicating multi-million-row DataFrames.
+        prepare_bars(bars.head(1))
+        if len(bars) == 0:
+            return _empty_trades(), compute_metrics(_empty_trades(), total_signals=0, config=config)
 
     cost_frac = config.round_trip_cost_bps / 10000.0
     total_signals = 0
     trades: list[dict] = []
     daily_volume_tail: dict[str, list[dict]] = {}
 
-    tf_series = bars["timeframe"].astype(str) if "timeframe" in bars.columns else pd.Series("5m", index=bars.index)
-    sym_series = bars["symbol"].astype(str).str.upper().str.strip()
-    unique_syms = int(sym_series.nunique())
+    if precomputed_groups is not None:
+        unique_syms = len(precomputed_groups)
+        group_iter = ((sym, tf, grp, True) for sym, tf, grp in precomputed_groups)
+    else:
+        tf_series = bars["timeframe"].astype(str) if "timeframe" in bars.columns else pd.Series("5m", index=bars.index)
+        sym_series = bars["symbol"].astype(str).str.upper().str.strip()
+        unique_syms = int(sym_series.nunique())
+        group_iter = (
+            (sym, tf, raw_group, False)
+            for (sym, tf), raw_group in bars.groupby([sym_series, tf_series], sort=False)
+        )
 
-    for (symbol, timeframe), raw_group in bars.groupby([sym_series, tf_series], sort=False):
+    for symbol, timeframe, raw_group, is_precomputed in group_iter:
         if len(raw_group) < 2:
             continue
-        g = add_features(raw_group, config)
+        g = raw_group if is_precomputed else add_features(raw_group, config)
         n = len(g)
         if n < 2:
             continue
