@@ -260,7 +260,6 @@ jobs:
               --pdf-out runs/engine/backtest_report.pdf
           fi
           ls -lh runs/engine/backtest_report.pdf runs/engine/metrics.json runs/engine/trades.csv
-          volscan first-cross-study --csv runs/engine/ohlcv.csv --timeframe "$INPUT_INTERVAL" --out runs/engine/first_cross_study.json || true
 
       - name: Save PDF report into repo (reports/latest/backtest_report.pdf)
         if: env.INPUT_COMMIT_REPORT == 'true'
@@ -268,9 +267,6 @@ jobs:
           mkdir -p reports/latest
           cp runs/engine/backtest_report.pdf reports/latest/backtest_report.pdf
           cp runs/engine/metrics.json reports/latest/metrics.json
-          if [ -f runs/engine/first_cross_study.json ]; then
-            cp runs/engine/first_cross_study.json reports/latest/first_cross_study.json
-          fi
           if [ -f runs/engine/optimization_results.csv ]; then
             cp runs/engine/optimization_results.csv reports/latest/optimization_results.csv
           fi

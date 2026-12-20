@@ -453,6 +453,7 @@ def test_entry_candle_must_close_above_vwap_ema9_and_ema15():
         require_ema_trend=False,
         require_above_ema9_ema15=False,
         min_atr_mult=0.0,
+        max_coil_spread_pct=None,
         entry_mode="close",
     )
     trades_allowed, _ = run_backtest(df, cfg_allow_below_ema15)
@@ -524,6 +525,60 @@ def test_skip_lunch_window_and_max_vwap_ext_filters():
         StrategyConfig(rvol_threshold=3.0, breakout_lookback=10, baseline_bars=12, skip_lunch_window=False),
     )
     assert len(t_allowed) == 1
+
+
+def test_coil_spread_blocks_late_extended_chase_and_high_price_stock_passes_turnover():
+    """Verify max_coil_spread_pct blocks late fanned-out chases and min_volume=0 allows ₹460+ stocks with ₹25L+ turnover."""
+    start = datetime(2026, 12, 17, 10, 0)
+    # 1) High-priced stock (₹460, like CENTENKA): 6,500 shares = ₹30L turnover -> MUST pass default min_volume=0!
+    rows = [
+        {
+            "timestamp": start + timedelta(minutes=5 * i),
+            "symbol": "HIGHPX",
+            "timeframe": "5m",
+            "open": 456.0,
+            "high": 456.5,
+            "low": 455.5,
+            "close": 456.0,
+            "volume": 200,
+        }
+        for i in range(15)
+    ]
+    rows.extend([
+        {"timestamp": start + timedelta(minutes=75), "symbol": "HIGHPX", "timeframe": "5m", "open": 456.5, "high": 468.0, "low": 456.0, "close": 467.0, "volume": 6500},
+        {"timestamp": start + timedelta(minutes=80), "symbol": "HIGHPX", "timeframe": "5m", "open": 467.5, "high": 480.0, "low": 467.0, "close": 478.0, "volume": 4000},
+        {"timestamp": start + timedelta(minutes=85), "symbol": "HIGHPX", "timeframe": "5m", "open": 478.0, "high": 485.0, "low": 477.0, "close": 482.0, "volume": 3000},
+    ])
+    df_hi = pd.DataFrame(rows)
+    trades_hi, _ = run_backtest(df_hi, StrategyConfig())
+    assert len(trades_hi) == 1
+
+    # 2) Late extended rally where EMA9/EMA15/VWAP have already fanned out > 1.5% before the spike -> blocked by default max_coil_spread_pct=0.008!
+    late_rows = []
+    px = 100.0
+    for i in range(15):
+        px = 100.0 + i * 0.6  # Persistent trend spreads EMA9, EMA15, and VWAP well beyond 0.8%
+        late_rows.append({
+            "timestamp": start + timedelta(minutes=5 * i),
+            "symbol": "LATECHASE",
+            "timeframe": "5m",
+            "open": px - 0.1,
+            "high": px + 0.15,
+            "low": px - 0.15,
+            "close": px,
+            "volume": 1000,
+        })
+    late_rows.extend([
+        {"timestamp": start + timedelta(minutes=75), "symbol": "LATECHASE", "timeframe": "5m", "open": px, "high": px + 3.0, "low": px - 0.1, "close": px + 2.8, "volume": 40000},
+        {"timestamp": start + timedelta(minutes=80), "symbol": "LATECHASE", "timeframe": "5m", "open": px + 2.8, "high": px + 5.0, "low": px + 2.5, "close": px + 4.5, "volume": 10000},
+        {"timestamp": start + timedelta(minutes=85), "symbol": "LATECHASE", "timeframe": "5m", "open": px + 4.5, "high": px + 6.0, "low": px + 4.0, "close": px + 5.5, "volume": 10000},
+    ])
+    df_late = pd.DataFrame(late_rows)
+    t_coil_blocked, _ = run_backtest(df_late, StrategyConfig(max_coil_spread_pct=0.008))
+    assert len(t_coil_blocked) == 0
+    t_coil_off, _ = run_backtest(df_late, StrategyConfig(max_coil_spread_pct=None, max_vwap_ext_pct=None))
+    assert len(t_coil_off) == 1
+
 
 
 

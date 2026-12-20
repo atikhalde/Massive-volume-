@@ -201,7 +201,8 @@ def qualify_signals(features: pd.DataFrame, config) -> pd.Series:
             valid &= features["first_cross_all3"]
     max_coil = getattr(config, "max_coil_spread_pct", None)
     if max_coil is not None and max_coil > 0:
-        valid &= features["coil_spread_pct"].notna() & features["coil_spread_pct"].le(max_coil)
+        is_intraday_coil = ~features["timeframe"].astype(str).str.lower().isin(MULTIDAY_TIMEFRAMES)
+        valid &= (~is_intraday_coil) | (features["coil_spread_pct"].notna() & features["coil_spread_pct"].le(max_coil))
     max_pr = getattr(config, "max_prior_range_pct", None)
     if max_pr is not None and max_pr > 0:
         valid &= features["prior_range_pct"].notna() & features["prior_range_pct"].le(max_pr)

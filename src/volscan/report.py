@@ -595,6 +595,7 @@ def generate_pdf_report(
     )
     lunch_note = " (no 12:30-13:30)" if (not is_multiday_tf and getattr(config, "skip_lunch_window", False)) else ""
     vwap_cap_note = f", VWAP<={config.max_vwap_ext_pct * 100:.1f}%" if getattr(config, "max_vwap_ext_pct", None) else ""
+    coil_note = f", Coil<={config.max_coil_spread_pct * 100:.1f}%" if getattr(config, "max_coil_spread_pct", None) else ""
     window_label = (
         "All day (multi-day)"
         if is_multiday_tf
@@ -609,7 +610,7 @@ def generate_pdf_report(
         ["Rule / Parameter", "Setting", "Rule / Parameter", "Setting"],
         ["Entry Rule", entry_mode_lbl, "Volume / Dryness", rvol_label],
         ["Stop Loss (SL)", f"Signal {getattr(config, 'sl_mode', 'candle_low')} - {config.sl_buffer_pct * 100:.2f}%", "Min Turnover / Vol", turnover_label],
-        ["TP1 & Runner", tp1_lbl, "Breakout Range", f"{config.breakout_lookback} bars (+{config.breakout_buffer_pct * 100:.2f}%{vwap_cap_note})"],
+        ["TP1 & Runner", tp1_lbl, "Breakout & Coil", f"{config.breakout_lookback}b (+{config.breakout_buffer_pct * 100:.1f}%{coil_note}{vwap_cap_note})"],
         ["Trailing Target", trail_mode, "Candle Quality", candle_label],
         ["EOD / Final Exit", eod_label, "Trend & Window", f"{trend_label} | {window_label}"],
         ["Breakeven Lock", be_lbl, "Round-Trip Cost", f"{config.round_trip_cost_bps:g} bps ({config.round_trip_cost_bps / 100:.2f}%)"],
