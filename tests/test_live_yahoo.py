@@ -572,4 +572,45 @@ def test_deduplicator_never_repeats_same_candle_same_symbol_same_day_or_confirm(
     assert dedupe2.first_time(sig_next_day) is False
 
 
+def test_run_forever_exits_immediately_when_market_closed(tmp_path: Path):
+    from volscan.live_yahoo import is_nse_session_or_premarket
+
+    # Exact timestamp from user issue: 2026-12-22 03:09:22 IST (Tuesday overnight)
+    closed_times = [
+        datetime(2026, 12, 22, 3, 9, 22),   # overnight before 08:45
+        datetime(2026, 12, 22, 15, 40, 0),  # after market close 15:35
+        datetime(2026, 12, 26, 11, 0, 0),   # Saturday
+        datetime(2026, 12, 27, 11, 0, 0),   # Sunday
+    ]
+    for dt in closed_times:
+        assert is_nse_session_or_premarket(dt) is False
+        mock_notifier = MagicMock(spec=TelegramNotifier)
+        fetch_called = MagicMock()
+        scanner = YahooLiveScanner(
+            symbols=["SIGACHI"],
+            notifier=mock_notifier,
+            feed="yfinance",
+            confirm_watch=False,
+            state_path=tmp_path / "closed_s.json",
+            alert_log_path=tmp_path / "closed_a.jsonl",
+            batch_fetcher=fetch_called,
+            clock=lambda d=dt: d,
+        )
+        scanner.run_forever(send_startup_ping=True, exit_when_closed=True)
+        # Must NOT fetch any data, must NOT send startup ping, must NOT loop!
+        assert fetch_called.call_count == 0
+        assert mock_notifier.send_async.call_count == 0
+        assert scanner.session_cycles_run == 0
+
+    # Valid pre-market warmup (08:50 IST) and regular market hours (11:30 IST)
+    assert is_nse_session_or_premarket(datetime(2026, 12, 22, 8, 50, 0)) is True
+    assert is_nse_session_or_premarket(datetime(2026, 12, 22, 11, 30, 0)) is True
+
+    # Verify workflow gate cancels directly when market is closed
+    wf_text = Path(".github/workflows/live_scanner.yml").read_text(encoding="utf-8")
+    assert "gh run cancel" in wf_text
+    assert "steps.gate.outputs.should_run == 'true'" in wf_text
+
+
+
 

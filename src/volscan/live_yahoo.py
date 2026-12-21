@@ -400,6 +400,15 @@ def is_nse_market_hours(dt_ist: datetime) -> bool:
     return "09:15" <= hm <= "15:35"
 
 
+def is_nse_session_or_premarket(dt_ist: datetime) -> bool:
+    """NSE trading day window including 08:45-09:15 IST pre-market warmup (Mon-Fri 08:45-15:35 IST)."""
+
+    if dt_ist.weekday() >= 5:
+        return False
+    hm = dt_ist.strftime("%H:%M")
+    return "08:45" <= hm <= "15:35"
+
+
 def _chunked(items: list[str], size: int) -> list[list[str]]:
     step = max(1, int(size))
     return [items[i : i + step] for i in range(0, len(items), step)]
@@ -845,11 +854,13 @@ class YahooLiveScanner:
         *,
         stop_after_ist: str | None = None,
         max_runtime_minutes: int | None = None,
+        exit_when_closed: bool = True,
     ) -> None:
         """IST market-hours live loop synchronized to every 5m candle close (+1s).
 
-        When stop_after_ist or max_runtime_minutes is supplied (e.g. GitHub Actions shifts),
-        the scanner exits cleanly with code 0 after the shift window completes.
+        When exit_when_closed=True (default), exits immediately whenever NSE is outside
+        Mon-Fri 08:45-15:35 IST (pre-market warmup + regular market hours) instead of
+        looping overnight. Pass exit_when_closed=False (--wait-for-open) for a 24/7 daemon.
         """
 
         started_monotonic = time.monotonic()
@@ -864,15 +875,21 @@ class YahooLiveScanner:
         except ValueError:
             pass  # Not on main thread
 
-        # If shift-bounded on a weekend, exit cleanly immediately.
         cur0 = self.clock()
-        if (stop_after_ist or max_runtime_minutes) and cur0.weekday() >= 5:
-            log.info("Weekend (%s IST); exiting shift cleanly.", cur0.strftime("%Y-%m-%d %A"))
+        if exit_when_closed and not is_nse_session_or_premarket(cur0):
+            log.info(
+                "NSE market is CLOSED (%s IST). Cancelling/exiting immediately (pass --wait-for-open for 24/7 daemon).",
+                cur0.strftime("%Y-%m-%d %H:%M:%S"),
+            )
+            if self.notifier:
+                self.notifier.close()
             return
 
         stop_reason = self._should_stop_session(cur0, started_monotonic, stop_after_ist, max_runtime_minutes)
         if stop_reason:
             log.info("Exiting before warmup: %s.", stop_reason)
+            if self.notifier:
+                self.notifier.close()
             return
 
         self.load_universe()
@@ -911,6 +928,21 @@ class YahooLiveScanner:
                     continue
 
             if not is_nse_market_hours(cur):
+                if exit_when_closed and not is_nse_session_or_premarket(cur):
+                    exit_reason = f"NSE market closed ({cur.strftime('%H:%M IST')})"
+                    log.info("NSE market is CLOSED (%s IST). Exiting immediately.", cur.strftime("%Y-%m-%d %H:%M:%S"))
+                    break
+                # Short pre-market window (08:45-09:15 IST): sleep cleanly once until 09:15 open
+                if cur.weekday() < 5 and "08:45" <= cur.strftime("%H:%M") < "09:15":
+                    open_ist = cur.replace(hour=9, minute=15, second=0, microsecond=0)
+                    wait_open_s = max(1.0, (open_ist - cur).total_seconds())
+                    log.info(
+                        "Pre-market warmup ready (%s IST). Waiting %.0fs for NSE 09:15 IST open...",
+                        cur.strftime("%H:%M:%S"),
+                        wait_open_s,
+                    )
+                    self._stop_event.wait(wait_open_s)
+                    continue
                 log.info("Outside NSE market hours (%s IST). Sleeping 30s...", cur.strftime("%Y-%m-%d %H:%M:%S"))
                 self._stop_event.wait(30.0)
                 continue
