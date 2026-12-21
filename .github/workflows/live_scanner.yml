@@ -135,7 +135,7 @@ jobs:
           STOP_AFTER="${{ github.event.inputs.stop_after_ist || '' }}"
 
           if [ -z "$STOP_AFTER" ]; then
-            if [ "${{ github.event.schedule }}" = "20 3 * * 1-5" ] || [[ "$IST_HM" < "12:45" ]]; then
+            if [ "${{ github.event.schedule }}" = "20 3 * * 1-5" ] || [[ "$IST_HM" < "12:30" ]]; then
               STOP_AFTER="12:35"
             else
               STOP_AFTER="14:40"
@@ -195,7 +195,7 @@ jobs:
             live-yahoo
             --feed "$FEED"
             --tickers "$TICKERS"
-            --batch-size 30
+            --batch-size 50
             --workers 24
             --state-file runs/live_seen_alerts.json
             --alert-log runs/live_alerts.jsonl

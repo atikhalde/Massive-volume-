@@ -8,10 +8,11 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -407,6 +408,22 @@ def is_nse_session_or_premarket(dt_ist: datetime) -> bool:
         return False
     hm = dt_ist.strftime("%H:%M")
     return "08:45" <= hm <= "15:35"
+
+
+NSE_HOLIDAY_BELLWETHERS = ("RELIANCE", "TCS", "INFY", "HDFCBANK", "ICICIBANK")
+
+
+def is_bar_in_active_entry_window(bar_ts: datetime, config: StrategyConfig) -> bool:
+    """Return True iff completed candle start `bar_ts` falls inside configured entry window."""
+
+    hm = bar_ts.strftime("%H:%M")
+    if config.entry_start_time and hm < config.entry_start_time:
+        return False
+    if config.entry_end_time and hm > config.entry_end_time:
+        return False
+    if config.skip_lunch_window and "12:30" <= hm < "13:30":
+        return False
+    return True
 
 
 def _chunked(items: list[str], size: int) -> list[list[str]]:
@@ -833,6 +850,25 @@ class YahooLiveScanner:
         self.session_cycles_run += 1
         return all_fired
 
+    def check_nse_holiday(self, today: date) -> bool:
+        """Probe 5 liquid NSE bellwethers after 09:35 IST; True iff feed responded with 0 bars for today."""
+
+        frames = self._fetch_many(
+            list(NSE_HOLIDAY_BELLWETHERS),
+            interval="5m",
+            period="1d",
+            yf_batch_size=5,
+            timeout=6.0,
+        )
+        if not frames:
+            return False  # Network hiccup — do not falsely treat as holiday
+        for df in frames.values():
+            if len(df) > 0:
+                latest_day = pd.Timestamp(df["timestamp"].iloc[-1]).date()
+                if latest_day == today:
+                    return False
+        return True
+
     def _should_stop_session(
         self,
         cur_ist: datetime,
@@ -910,6 +946,7 @@ class YahooLiveScanner:
             self.notifier.send_async(startup_msg)
 
         exit_reason = "shutdown signal"
+        holiday_checked_date: date | None = None
         while not self._stop_event.is_set():
             cur = self.clock()
             stop_reason = self._should_stop_session(cur, started_monotonic, stop_after_ist, max_runtime_minutes)
@@ -947,12 +984,21 @@ class YahooLiveScanner:
                 self._stop_event.wait(30.0)
                 continue
 
+            # Once after 09:35 IST on any weekday, verify NSE is actually open (catches weekday NSE holidays!)
+            if exit_when_closed and holiday_checked_date != cur.date() and cur.strftime("%H:%M") >= "09:35":
+                holiday_checked_date = cur.date()
+                if self.check_nse_holiday(cur.date()):
+                    exit_reason = f"NSE exchange holiday ({cur.strftime('%Y-%m-%d')} — 0/5 bellwethers trading)"
+                    log.info("NSE exchange holiday detected (%s). Exiting cleanly.", cur.strftime("%Y-%m-%d"))
+                    break
+
             boundary = next_5m_boundary(cur)
             if stop_after_ist and boundary.strftime("%H:%M") > stop_after_ist:
                 exit_reason = f"next boundary {boundary.strftime('%H:%M')} > --stop-after-ist {stop_after_ist} IST"
                 log.info("Session complete (%s).", exit_reason)
                 break
 
+            expected_bar_ts = boundary - timedelta(minutes=5)
             wait_s = (boundary - self.clock()).total_seconds()
             if wait_s > 0.2:
                 log.info(
@@ -964,6 +1010,17 @@ class YahooLiveScanner:
                 self._stop_event.wait(wait_s)
             if self._stop_event.is_set():
                 break
+
+            # Save Yahoo API budget outside configured entry window (e.g. 09:15-09:55 opening noise or 12:30-13:25 lunch)
+            if not is_bar_in_active_entry_window(expected_bar_ts, self.config):
+                log.info(
+                    "Candle %s IST outside active window (%s-%s%s); skipping poll.",
+                    expected_bar_ts.strftime("%H:%M"),
+                    self.config.entry_start_time,
+                    self.config.entry_end_time,
+                    " ex-lunch" if self.config.skip_lunch_window else "",
+                )
+                continue
 
             try:
                 self.run_boundary_cycle(boundary)

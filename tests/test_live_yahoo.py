@@ -237,7 +237,7 @@ def test_live_5d_buffer_with_daily_context_matches_full_22d_backtest_parity():
 
 
 def test_core_confirm_high_entry_risk_cap_enforced_in_scanner():
-    df_5m, df_1d = _build_synthetic_22d_dataset("RISKY")
+    df_5m, _ = _build_synthetic_22d_dataset("RISKY")
     cfg = StrategyConfig()
     # Inflate the signal candle's HIGH so close-risk is <= 3.2% but confirm_high risk > 3.2%
     last_idx = df_5m.index[-1]
@@ -610,6 +610,58 @@ def test_run_forever_exits_immediately_when_market_closed(tmp_path: Path):
     wf_text = Path(".github/workflows/live_scanner.yml").read_text(encoding="utf-8")
     assert "gh run cancel" in wf_text
     assert "steps.gate.outputs.should_run == 'true'" in wf_text
+
+
+def test_active_entry_window_and_nse_holiday_detection(tmp_path: Path):
+    from volscan.live_yahoo import is_bar_in_active_entry_window
+
+    cfg = StrategyConfig()
+    # Active window: 10:00-12:25 and 13:30-14:30 IST (default skip_lunch_window=True)
+    assert is_bar_in_active_entry_window(datetime(2026, 12, 22, 9, 55), cfg) is False
+    assert is_bar_in_active_entry_window(datetime(2026, 12, 22, 10, 0), cfg) is True
+    assert is_bar_in_active_entry_window(datetime(2026, 12, 22, 12, 25), cfg) is True
+    assert is_bar_in_active_entry_window(datetime(2026, 12, 22, 12, 30), cfg) is False
+    assert is_bar_in_active_entry_window(datetime(2026, 12, 22, 13, 25), cfg) is False
+    assert is_bar_in_active_entry_window(datetime(2026, 12, 22, 13, 30), cfg) is True
+    assert is_bar_in_active_entry_window(datetime(2026, 12, 22, 14, 30), cfg) is True
+    assert is_bar_in_active_entry_window(datetime(2026, 12, 22, 14, 35), cfg) is False
+
+    cfg_lunch = StrategyConfig(skip_lunch_window=False)
+    assert is_bar_in_active_entry_window(datetime(2026, 12, 22, 12, 45), cfg_lunch) is True
+
+    # NSE holiday check: bellwethers only have yesterday's bar -> holiday=True
+    yesterday_bar = pd.DataFrame(
+        [{"timestamp": datetime(2026, 12, 21, 15, 25), "symbol": "RELIANCE", "timeframe": "5m", "open": 100, "high": 101, "low": 99, "close": 100.5, "volume": 1000}]
+    )
+    today_bar = pd.DataFrame(
+        [{"timestamp": datetime(2026, 12, 22, 9, 30), "symbol": "RELIANCE", "timeframe": "5m", "open": 100, "high": 101, "low": 99, "close": 100.5, "volume": 1000}]
+    )
+
+    s_hol = YahooLiveScanner(
+        symbols=["RELIANCE"],
+        feed="yfinance",
+        state_path=tmp_path / "h1.json",
+        batch_fetcher=lambda syms, **kw: {s: yesterday_bar for s in syms},
+    )
+    assert s_hol.check_nse_holiday(date(2026, 12, 22)) is True
+
+    s_open = YahooLiveScanner(
+        symbols=["RELIANCE"],
+        feed="yfinance",
+        state_path=tmp_path / "h2.json",
+        batch_fetcher=lambda syms, **kw: {s: today_bar for s in syms},
+    )
+    assert s_open.check_nse_holiday(date(2026, 12, 22)) is False
+
+    # Network hiccup (empty response) must NOT falsely report a holiday
+    s_net = YahooLiveScanner(
+        symbols=["RELIANCE"],
+        feed="yfinance",
+        state_path=tmp_path / "h3.json",
+        batch_fetcher=lambda syms, **kw: {},
+    )
+    assert s_net.check_nse_holiday(date(2026, 12, 22)) is False
+
 
 
 
