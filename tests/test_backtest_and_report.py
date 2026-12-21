@@ -243,6 +243,8 @@ def test_multiday_5yr_backtest_and_by_year_pdf(tmp_path):
         baseline_bars=15,
         min_atr_mult=3.0,
         require_ema_trend=False,
+        min_prev_day_range_pct=None,
+        enable_early_escalation_track=False,
         entry_mode="close",
         be_trigger_r=None,
     )
@@ -369,6 +371,8 @@ def test_chartink_sma50_and_dry_prior_days_filter():
         dry_days=4,
         dry_baseline_days=11,
         max_prior_vol_ratio=0.70,
+        min_prev_day_range_pct=None,
+        enable_early_escalation_track=False,
         entry_start_time="10:00",
         entry_mode="close",
     )
@@ -384,6 +388,8 @@ def test_chartink_sma50_and_dry_prior_days_filter():
         dry_days=4,
         dry_baseline_days=11,
         max_prior_vol_ratio=0.10,
+        min_prev_day_range_pct=None,
+        enable_early_escalation_track=False,
         entry_start_time="10:00",
         entry_mode="close",
     )
@@ -684,6 +690,110 @@ def test_sigachi_fast_move_timeout_daily_cap_and_uncapped_rvol():
 
     cli_cfg = config_from_args(build_parser().parse_args(["backtest", "--csv", "data/sigachi_sample_5m.csv"]))
     assert cli_cfg == StrategyConfig()
+
+
+def test_prev_day_range_and_dual_track_two_bar_escalation():
+    """Verify prior-day range elasticity rejects sluggish <2% stocks and Track A fires 1 bar earlier at T0+1 CLOSE."""
+    base_day = datetime(2026, 12, 1, 9, 15)
+
+    def _build_multiday(symbol: str, prev_day_high: float, prev_day_low: float, two_bar_only: bool) -> pd.DataFrame:
+        rows = []
+        # 10 prior sessions: first 5 higher vol (200k/day), next 5 dry (60k/day -> dry_ratio = 0.46 <= 0.65)
+        for d in range(10):
+            day_start = base_day + timedelta(days=d)
+            bvol = 10000 if d < 5 else 3000
+            for b in range(20):
+                hi = prev_day_high if (d == 9 and b == 10) else 100.2
+                lo = prev_day_low if (d == 9 and b == 11) else 99.8
+                rows.append({
+                    "timestamp": day_start + timedelta(minutes=5 * b),
+                    "symbol": symbol,
+                    "timeframe": "5m",
+                    "open": 100.0,
+                    "high": hi,
+                    "low": lo,
+                    "close": 100.0,
+                    "volume": bvol,
+                })
+        # Day 11: 16 quiet coil bars (09:15-10:30), then 2-bar Coil -> Ignition -> Volume Escalation!
+        d11 = base_day + timedelta(days=10)
+        for b in range(16):
+            rows.append({
+                "timestamp": d11 + timedelta(minutes=5 * b),
+                "symbol": symbol,
+                "timeframe": "5m",
+                "open": 100.0,
+                "high": 100.15,
+                "low": 99.85,
+                "close": 100.0,
+                "volume": 1500,
+            })
+        # Bar T-1 (10:35): Coiled ignition (vol=18k -> RVOL~7x, turnover=₹18L < ₹1Cr so Core won't fire!)
+        rows.append({
+            "timestamp": d11 + timedelta(minutes=80),
+            "symbol": symbol,
+            "timeframe": "5m",
+            "open": 100.0,
+            "high": 101.2,
+            "low": 99.95,
+            "close": 101.0,
+            "volume": 18000,
+        })
+        # Bar T (10:40): Volume-Escalation (vol=55k -> 3.0x prev bar, ~24x RVOL, 91% of 5d daily vol!, turnover=₹56.9L!)
+        # Note: turnover ₹56.9L < ₹1Cr so Core H25 cannot fire, ONLY Track A (Early 2-Bar Close) fires at 10:40 CLOSE!
+        bar_t_vol = 55000 if two_bar_only else 120000
+        rows.append({
+            "timestamp": d11 + timedelta(minutes=85),
+            "symbol": symbol,
+            "timeframe": "5m",
+            "open": 101.0,
+            "high": 103.6,
+            "low": 100.9,
+            "close": 103.4,
+            "volume": bar_t_vol,
+        })
+        # Follow-through bars
+        rows.append({
+            "timestamp": d11 + timedelta(minutes=90),
+            "symbol": symbol,
+            "timeframe": "5m",
+            "open": 103.4,
+            "high": 109.5,
+            "low": 103.2,
+            "close": 109.0,
+            "volume": 30000,
+        })
+        rows.append({
+            "timestamp": d11 + timedelta(minutes=95),
+            "symbol": symbol,
+            "timeframe": "5m",
+            "open": 109.0,
+            "high": 110.0,
+            "low": 108.5,
+            "close": 109.5,
+            "volume": 20000,
+        })
+        return pd.DataFrame(rows)
+
+    # 1) Sluggish prior day (range 1.0% < 2.0%) MUST be rejected by both tracks
+    sluggish_df = _build_multiday("SLUG", prev_day_high=100.5, prev_day_low=99.5, two_bar_only=False)
+    t_slug, _ = run_backtest(sluggish_df, StrategyConfig())
+    assert len(t_slug) == 0
+
+    # 2) Elastic prior day (range 3.0% >= 2.0%) + ₹57L 2-bar escalation:
+    #    - Core-only (enable_early_escalation_track=False) misses it (< ₹1Cr turnover)
+    #    - Dual-track (default StrategyConfig()) catches it AT 10:40 CLOSE via early_2bar_close!
+    elastic_df = _build_multiday("ROCKET", prev_day_high=101.5, prev_day_low=98.5, two_bar_only=True)
+    t_core_only, _ = run_backtest(elastic_df, StrategyConfig(enable_early_escalation_track=False))
+    assert len(t_core_only) == 0
+
+    t_dual, _ = run_backtest(elastic_df, StrategyConfig())
+    assert len(t_dual) == 1
+    assert t_dual.iloc[0]["signal_track"] == "early_2bar_close"
+    # Entry happens immediately at Bar T close (signal_time == entry_time == 10:40, 1 bar earlier than confirm_high!)
+    assert t_dual.iloc[0]["entry_time"] == t_dual.iloc[0]["signal_time"]
+    assert float(t_dual.iloc[0]["net_return"]) > 0.05
+
 
 
 

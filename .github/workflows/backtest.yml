@@ -267,6 +267,9 @@ jobs:
           mkdir -p reports/latest
           cp runs/engine/backtest_report.pdf reports/latest/backtest_report.pdf
           cp runs/engine/metrics.json reports/latest/metrics.json
+          if [ -f runs/engine/early_edge_sweep.json ]; then
+            cp runs/engine/early_edge_sweep.json reports/latest/early_edge_sweep.json
+          fi
           if [ -f runs/engine/optimization_results.csv ]; then
             cp runs/engine/optimization_results.csv reports/latest/optimization_results.csv
           fi
@@ -318,7 +321,7 @@ jobs:
               f"| Expectancy / Trade | `{m['expectancy_r']:+.2f}R` (`{m['avg_net_return'] * 100:+.2f}%`) |",
               f"| Max Drawdown | `{m['max_drawdown'] * 100:.2f}%` |",
               f"| Avg MFE / MAE | `{m['avg_mfe_r']:+.2f}R` / `{m['avg_mae_r']:+.2f}R` (Capture `{m['capture_efficiency'] * 100:.1f}%`) |",
-              f"| SL / BE / Time-Stop / EMA Trail / EOD Exits | `{m['stop_exits']}` / `{m.get('be_exits', 0)}` / `{m.get('time_stop_exits', 0)}` / `{m['ema9_trail_exits']}` / `{m['eod_exits'] + m.get('end_of_data_exits', 0)}` |",
+              f"| SL / BE / Time-Stop / EMA Trail / EOD Exits | `{m['stop_exits']}` / `{m.get('be_stop_exits', 0)}` / `{m.get('time_stop_exits', 0)}` / `{m['ema9_trail_exits']}` / `{m['eod_exits'] + m.get('end_of_data_exits', 0)}` |",
               f"| SL Shakeouts (Hit TP1 Later) | `{m['stopped_then_tp1_count']}` (`{m['stopped_then_tp1_rate'] * 100:.1f}%` of SL exits) |",
               "",
           ]
@@ -373,5 +376,6 @@ jobs:
             runs/engine/trades.csv
             runs/engine/metrics.json
             runs/engine/optimization_results.csv
+            runs/engine/early_edge_sweep.json
           if-no-files-found: ignore
           retention-days: 30

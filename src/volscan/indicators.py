@@ -71,28 +71,66 @@ def add_features(bars: pd.DataFrame, config) -> pd.DataFrame:
     df["rvol"] = df["volume"] / df["volume_baseline"].replace(0, np.nan)
     df["turnover"] = df["close"] * df["volume"]
 
-    # No-lookahead prior-days volume dryness: avg daily volume of last N completed sessions / 20d avg
+    # No-lookahead prior-days volume dryness, daily turnover tier & 5d pullback context
     dry_days = max(1, int(getattr(config, "dry_days", 5)))
     dry_base_days = max(dry_days + 1, int(getattr(config, "dry_baseline_days", 20)))
     daily_vol = (
-        df.groupby(["symbol", "timeframe", "session"], sort=False)["volume"]
-        .sum()
-        .reset_index(name="session_volume")
+        df.groupby(["symbol", "timeframe", "session"], sort=False)
+        .agg(
+            session_volume=("volume", "sum"),
+            session_turnover=("turnover", "sum"),
+            session_high=("high", "max"),
+            session_low=("low", "min"),
+            session_close=("close", "last"),
+        )
+        .reset_index()
     )
-    by_sym_day = daily_vol.groupby(gkeys, sort=False)["session_volume"]
-    daily_vol["recent_daily_vol"] = by_sym_day.transform(
+    by_sym_day = daily_vol.groupby(gkeys, sort=False)
+    daily_vol["session_range_pct"] = (
+        (daily_vol["session_high"] - daily_vol["session_low"]) / daily_vol["session_close"].replace(0, np.nan)
+    )
+    daily_vol["prev_day_range_pct"] = by_sym_day["session_range_pct"].shift(1)
+    daily_vol["recent_daily_vol"] = by_sym_day["session_volume"].transform(
         lambda s: s.shift(1).rolling(dry_days, min_periods=min(2, dry_days)).mean()
     )
-    daily_vol["baseline_daily_vol"] = by_sym_day.transform(
+    daily_vol["recent_3d_daily_vol"] = by_sym_day["session_volume"].transform(
+        lambda s: s.shift(1).rolling(3, min_periods=2).mean()
+    )
+    daily_vol["baseline_daily_vol"] = by_sym_day["session_volume"].transform(
         lambda s: s.shift(1).rolling(dry_base_days, min_periods=min(5, dry_base_days)).mean()
     )
     daily_vol["prior_vol_dry_ratio"] = daily_vol["recent_daily_vol"] / daily_vol["baseline_daily_vol"].replace(0, np.nan)
+    daily_vol["prior_vol_dry_ratio_3d"] = daily_vol["recent_3d_daily_vol"] / daily_vol["baseline_daily_vol"].replace(0, np.nan)
+    daily_vol["avg_daily_turnover_cr"] = (
+        by_sym_day["session_turnover"].transform(
+            lambda s: s.shift(1).rolling(dry_base_days, min_periods=min(5, dry_base_days)).mean()
+        )
+        / 1e7
+    )
+    prev_d_close = by_sym_day["session_close"].shift(1)
+    prev_6d_close = by_sym_day["session_close"].shift(6)
+    daily_vol["prior_5d_return_pct"] = (prev_d_close - prev_6d_close) / prev_6d_close.replace(0, np.nan)
     df = df.merge(
-        daily_vol[["symbol", "timeframe", "session", "recent_daily_vol", "baseline_daily_vol", "prior_vol_dry_ratio"]],
+        daily_vol[
+            [
+                "symbol",
+                "timeframe",
+                "session",
+                "recent_daily_vol",
+                "baseline_daily_vol",
+                "prior_vol_dry_ratio",
+                "prior_vol_dry_ratio_3d",
+                "avg_daily_turnover_cr",
+                "prior_5d_return_pct",
+                "prev_day_range_pct",
+            ]
+        ],
         on=["symbol", "timeframe", "session"],
         how="left",
     )
     by_symbol = df.groupby(gkeys, sort=False, group_keys=False)
+    df["bar_vol_pct_of_daily"] = df["volume"] / df["baseline_daily_vol"].replace(0, np.nan)
+    df["bar_vol_pct_of_recent_daily"] = df["volume"] / df["recent_daily_vol"].replace(0, np.nan)
 
     # Candle expansion & quality metrics (prevents flat dojis and upper-wick fakeouts)
     candle_range = (df["high"] - df["low"]).replace(0, np.nan)
@@ -129,11 +167,22 @@ def add_features(bars: pd.DataFrame, config) -> pd.DataFrame:
     df["prior_atr"] = by_symbol["atr"].shift(1)
     df["atr_mult"] = (df["high"] - df["low"]) / df["prior_atr"].replace(0, np.nan)
 
-    # No-lookahead intraday session high before the current candle
+    # No-lookahead intraday session highs before the current candle:
+    # always compute both full session high AND ex-open (09:30+) session high so dual-track runs in 1 pass.
+    ex_open_until = str(getattr(config, "session_high_exclude_open_until", None) or "09:30")
     df["prior_session_high"] = df.groupby(session_keys, sort=False)["high"].transform(
         lambda s: s.shift(1).expanding().max()
     )
-    df["is_session_high_break"] = df["close"] > (df["prior_session_high"] * (1 + config.breakout_buffer_pct))
+    sess_hi_ex_src = df["high"].where(df["clock_slot"] >= ex_open_until, np.nan)
+    df["prior_session_high_ex_open"] = sess_hi_ex_src.groupby(
+        [df["symbol"], df["timeframe"], df["session"]], sort=False
+    ).transform(lambda s: s.shift(1).expanding().max())
+    active_sess_hi = (
+        df["prior_session_high_ex_open"]
+        if getattr(config, "session_high_exclude_open_until", None)
+        else df["prior_session_high"]
+    )
+    df["is_session_high_break"] = df["close"] > (active_sess_hi * (1 + config.breakout_buffer_pct))
 
     df["ema9"] = by_symbol["close"].transform(lambda s: s.ewm(span=9, adjust=False).mean())
     df["ema15"] = by_symbol["close"].transform(lambda s: s.ewm(span=15, adjust=False).mean())
@@ -207,6 +256,7 @@ def add_features(bars: pd.DataFrame, config) -> pd.DataFrame:
     prev_vwap = by_symbol["vwap"].shift(1)
     vwap_6ago = by_symbol["vwap"].shift(7)
     df["vwap_slope_pct"] = (prev_vwap - vwap_6ago) / vwap_6ago.replace(0, np.nan)
+    df["open_vs_prev_vwap_pct"] = (df["open"] - prev_vwap) / prev_vwap.replace(0, np.nan)
     df["swing_low_3"] = by_symbol["low"].transform(lambda s: s.rolling(3, min_periods=1).min())
 
     prev_ema9 = by_symbol["ema9"].shift(1)
@@ -214,6 +264,12 @@ def add_features(bars: pd.DataFrame, config) -> pd.DataFrame:
     coil_hi = np.maximum(np.maximum(prev_ema9, prev_ema15), prev_vwap)
     coil_lo = np.minimum(np.minimum(prev_ema9, prev_ema15), prev_vwap)
     df["coil_spread_pct"] = (coil_hi - coil_lo) / prev_close.replace(0, np.nan)
+    df["prev_coil_spread_pct"] = by_symbol["coil_spread_pct"].shift(1)
+    df["prev_bar_rvol"] = by_symbol["rvol"].shift(1)
+    df["prev_bar_high"] = by_symbol["high"].shift(1)
+    df["prev_bar_vol"] = by_symbol["volume"].shift(1)
+    df["vol_accel_ratio"] = df["volume"] / df["prev_bar_vol"].replace(0, np.nan)
+    df["same_session_prev"] = df["session"] == by_symbol["session"].shift(1)
     df["prior_range_pct"] = (df["prior_range_high"] - df["prior_range_low"]) / prev_close.replace(0, np.nan)
     local_vol_base = by_symbol["volume"].transform(
         lambda s: s.shift(1).rolling(config.breakout_lookback, min_periods=3).mean()
@@ -273,9 +329,21 @@ def qualify_signals(features: pd.DataFrame, config) -> pd.Series:
     if getattr(config, "require_vwap_non_falling", False) and "vwap_slope_pct" in features.columns:
         valid &= features["vwap_slope_pct"].notna() & features["vwap_slope_pct"].ge(-0.001)
     max_coil = getattr(config, "max_coil_spread_pct", None)
+    two_bar = bool(getattr(config, "require_two_bar_escalation", False))
+    if two_bar and "vol_accel_ratio" in features.columns:
+        valid &= (
+            features["same_session_prev"].fillna(False)
+            & features["prev_bar_rvol"].notna()
+            & features["prev_bar_rvol"].ge(float(getattr(config, "prev_bar_min_rvol", 3.0)))
+            & features["vol_accel_ratio"].notna()
+            & features["vol_accel_ratio"].ge(float(getattr(config, "min_vol_accel_ratio", 1.5)))
+            & features["prev_bar_high"].notna()
+            & features["close"].gt(features["prev_bar_high"])
+        )
     if max_coil is not None and max_coil > 0:
         is_intraday_coil = ~features["timeframe"].astype(str).str.lower().isin(MULTIDAY_TIMEFRAMES)
-        valid &= (~is_intraday_coil) | (features["coil_spread_pct"].notna() & features["coil_spread_pct"].le(max_coil))
+        coil_col = "prev_coil_spread_pct" if (two_bar and "prev_coil_spread_pct" in features.columns) else "coil_spread_pct"
+        valid &= (~is_intraday_coil) | (features[coil_col].notna() & features[coil_col].le(max_coil))
     max_pr = getattr(config, "max_prior_range_pct", None)
     if max_pr is not None and max_pr > 0:
         valid &= features["prior_range_pct"].notna() & features["prior_range_pct"].le(max_pr)
@@ -302,13 +370,47 @@ def qualify_signals(features: pd.DataFrame, config) -> pd.Series:
         valid &= features["above_ema9_ema15"]
     if getattr(config, "require_ema_trend", False):
         valid &= features["ema_trend_ok"]
+    session_count = features.groupby(["symbol", "timeframe"], sort=False)["session"].transform("nunique")
+    has_multiday_hist = session_count >= 6
     max_dry = getattr(config, "max_prior_vol_ratio", None)
     if max_dry is not None and max_dry > 0:
         # Enforce strictly whenever multi-day history (>= 6 sessions) is present; skip gracefully on 1-day samples.
-        session_count = features.groupby(["symbol", "timeframe"], sort=False)["session"].transform("nunique")
-        has_multiday_hist = session_count >= 6
+        dry_mode = str(getattr(config, "dry_ratio_mode", "5d")).lower().strip()
+        if dry_mode == "min_3d_5d" and "prior_vol_dry_ratio_3d" in features.columns:
+            eff_dry = np.fmin(features["prior_vol_dry_ratio"], features["prior_vol_dry_ratio_3d"])
+        else:
+            eff_dry = features["prior_vol_dry_ratio"]
+        valid &= (~has_multiday_hist) | (eff_dry.notna() & eff_dry.le(max_dry))
+    min_bvd = getattr(config, "min_bar_vol_pct_of_daily", None)
+    if min_bvd is not None and min_bvd > 0 and "bar_vol_pct_of_daily" in features.columns:
         valid &= (~has_multiday_hist) | (
-            features["prior_vol_dry_ratio"].notna() & features["prior_vol_dry_ratio"].le(max_dry)
+            features["bar_vol_pct_of_daily"].notna() & features["bar_vol_pct_of_daily"].ge(min_bvd)
+        )
+    min_bvrd = getattr(config, "min_bar_vol_pct_of_recent_daily", None)
+    if min_bvrd is not None and min_bvrd > 0 and "bar_vol_pct_of_recent_daily" in features.columns:
+        valid &= (~has_multiday_hist) | (
+            features["bar_vol_pct_of_recent_daily"].notna() & features["bar_vol_pct_of_recent_daily"].ge(min_bvrd)
+        )
+    max_adt = getattr(config, "max_avg_daily_turnover_cr", None)
+    if max_adt is not None and max_adt > 0 and "avg_daily_turnover_cr" in features.columns:
+        valid &= (~has_multiday_hist) | (
+            features["avg_daily_turnover_cr"].notna() & features["avg_daily_turnover_cr"].le(max_adt)
+        )
+    max_p5r = getattr(config, "max_prior_5d_return_pct", None)
+    if max_p5r is not None and "prior_5d_return_pct" in features.columns:
+        valid &= (~has_multiday_hist) | (
+            features["prior_5d_return_pct"].notna() & features["prior_5d_return_pct"].le(max_p5r)
+        )
+    min_pdr = getattr(config, "min_prev_day_range_pct", None)
+    if min_pdr is not None and min_pdr > 0 and "prev_day_range_pct" in features.columns:
+        valid &= (~has_multiday_hist) | (
+            features["prev_day_range_pct"].notna() & features["prev_day_range_pct"].ge(min_pdr)
+        )
+    max_ovw = getattr(config, "max_open_vs_vwap_pct", None)
+    if max_ovw is not None and "open_vs_prev_vwap_pct" in features.columns:
+        is_intraday_ov = ~features["timeframe"].astype(str).str.lower().isin(MULTIDAY_TIMEFRAMES)
+        valid &= (~is_intraday_ov) | (
+            features["open_vs_prev_vwap_pct"].notna() & features["open_vs_prev_vwap_pct"].le(max_ovw)
         )
 
     # Apply intraday-only filters (Day High breakout & entry time window) only on intraday timeframes.
@@ -316,7 +418,13 @@ def qualify_signals(features: pd.DataFrame, config) -> pd.Series:
     if getattr(config, "require_session_high_break", False):
         sh_buf = getattr(config, "session_high_buffer_pct", None)
         eff_sh_buf = config.breakout_buffer_pct if sh_buf is None else float(sh_buf)
-        sess_brk = features["prior_session_high"] * (1.0 + eff_sh_buf)
+        use_ex_open = bool(getattr(config, "session_high_exclude_open_until", None))
+        sh_col = (
+            "prior_session_high_ex_open"
+            if (use_ex_open and "prior_session_high_ex_open" in features.columns)
+            else "prior_session_high"
+        )
+        sess_brk = features[sh_col] * (1.0 + eff_sh_buf)
         valid &= (~is_intraday) | (sess_brk.notna() & features["close"].gt(sess_brk))
     if config.entry_start_time:
         valid &= (~is_intraday) | (features["clock_slot"] >= config.entry_start_time)
