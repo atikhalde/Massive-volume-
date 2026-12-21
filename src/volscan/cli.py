@@ -677,6 +677,7 @@ def cmd_live_yahoo(args) -> int:
         send_startup_ping=not args.no_startup_ping,
         stop_after_ist=(args.stop_after_ist or None),
         max_runtime_minutes=(args.max_runtime_minutes if args.max_runtime_minutes > 0 else None),
+        exit_when_closed=not args.wait_for_open,
     )
     return 0
 
@@ -807,6 +808,7 @@ def build_parser() -> argparse.ArgumentParser:
     ly.add_argument("--once", action="store_true", help="Run one immediate warmup + scan cycle and exit")
     ly.add_argument("--stop-after-ist", default="", help="Optional HH:MM IST cutoff to exit cleanly (e.g. 12:35 or 14:40 for GitHub Actions shifts)")
     ly.add_argument("--max-runtime-minutes", type=int, default=0, help="Optional max runtime in minutes before clean exit (0 = run indefinitely)")
+    ly.add_argument("--wait-for-open", action="store_true", help="Keep sleeping overnight when NSE market is closed (for 24/7 Docker daemons; default exits immediately when closed)")
     ly.add_argument("--workers", type=int, default=24, help="Concurrent HTTP polling workers for yahoo_v8 mode (default 24)")
     ly.add_argument("--no-prefilter", action="store_true", help="Disable Stage-1 lossless daily pre-filter (scan all symbols every bar)")
     ly.add_argument("--no-confirm-watch", action="store_true", help="Disable 2s live-price watcher for Track B confirm-high breakouts")
