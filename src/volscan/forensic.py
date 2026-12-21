@@ -834,141 +834,144 @@ def _eval_early_variant(
 
 
 def run_early_edge_sweep(bars: pd.DataFrame, out_json: str | Path) -> dict:
-    """Round 3 Early-Ignition Background-Edge Sweep (I00-I35) on full NSE 5m universe."""
+    """Round 6 NRAIL + Early-Ignition Verification Sweep (L00-L23) on full NSE 5m universe."""
+    from .config import build_early_escalation_config
+
     total_symbols = int(bars["symbol"].astype(str).str.upper().str.strip().nunique())
     h25 = StrategyConfig(min_prev_day_range_pct=None, enable_early_escalation_track=False)
+    dual_cur = StrategyConfig()
+    esc_cur = build_early_escalation_config(dual_cur)
 
-    # Base Early-Ignition Bar-#1 template (derived directly from 2,458-stock forensic findings)
-    ebase = replace(
+    # Single-pass feature precomputation (computes BOTH prior_session_high and prior_session_high_ex_open!)
+    tf_series = bars["timeframe"].astype(str) if "timeframe" in bars.columns else pd.Series("5m", index=bars.index)
+    sym_series = bars["symbol"].astype(str).str.upper().str.strip()
+    precomp: list[tuple[str, str, pd.DataFrame]] = []
+    cand_syms: set[str] = set()
+    nrail_audit: list[dict] = []
+
+    for (sym, tf), raw_grp in bars.groupby([sym_series, tf_series], sort=False):
+        if len(raw_grp) < 2:
+            continue
+        g = add_features(raw_grp, dual_cur)
+        if len(g) < 2:
+            continue
+        if str(sym) == "NRAIL":
+            sub_nr = g[(g["session"].astype(str) == "2026-12-17") & (g["clock_slot"].isin(["14:10", "14:15", "14:20", "14:25", "14:30", "14:35"]))]
+            esc_mask = qualify_signals(g, esc_cur)
+            core_mask = qualify_signals(g, dual_cur)
+            for idx, r in sub_nr.iterrows():
+                vwap_ext = float((r["close"] - r["vwap"]) / r["vwap"]) if r["vwap"] else None
+                sh_ex = float((r["close"] - r["prior_session_high_ex_open"]) / r["prior_session_high_ex_open"]) if pd.notna(r["prior_session_high_ex_open"]) and r["prior_session_high_ex_open"] else None
+                brk12 = float((r["close"] - r["prior_range_high"]) / r["prior_range_high"]) if pd.notna(r["prior_range_high"]) and r["prior_range_high"] else None
+                nrail_audit.append({
+                    "slot": str(r["clock_slot"]),
+                    "open": round(float(r["open"]), 2),
+                    "high": round(float(r["high"]), 2),
+                    "low": round(float(r["low"]), 2),
+                    "close": round(float(r["close"]), 2),
+                    "vol": int(r["volume"]),
+                    "turn_L": round(float(r["turnover"]) / 1e5, 2),
+                    "rvol": round(float(r["rvol"]), 2) if pd.notna(r["rvol"]) else None,
+                    "prev_rvol": round(float(r["prev_bar_rvol"]), 2) if pd.notna(r["prev_bar_rvol"]) else None,
+                    "vol_accel": round(float(r["vol_accel_ratio"]), 2) if pd.notna(r["vol_accel_ratio"]) else None,
+                    "atr_mult": round(float(r["atr_mult"]), 3) if pd.notna(r["atr_mult"]) else None,
+                    "body_pct": round(float(r["body_pct"]) * 100, 2),
+                    "close_pos": round(float(r["close_pos"]), 3) if pd.notna(r["close_pos"]) else None,
+                    "risk_pct": round(float(r["candle_risk_pct"]) * 100, 2),
+                    "vwap_ext_pct": round(vwap_ext * 100, 2) if vwap_ext is not None else None,
+                    "open_vs_vwap_pct": round(float(r["open_vs_prev_vwap_pct"]) * 100, 2) if pd.notna(r["open_vs_prev_vwap_pct"]) else None,
+                    "coil_pct": round(float(r["coil_spread_pct"]) * 100, 3) if pd.notna(r["coil_spread_pct"]) else None,
+                    "prev_coil_pct": round(float(r["prev_coil_spread_pct"]) * 100, 3) if pd.notna(r["prev_coil_spread_pct"]) else None,
+                    "abv3": int(r["bars_above_all3"]),
+                    "ema_trend": bool(r["ema_trend_ok"]),
+                    "above_all3": bool(r["above_all3"]),
+                    "sh_ex_pct": round(sh_ex * 100, 2) if sh_ex is not None else None,
+                    "brk12_pct": round(brk12 * 100, 2) if brk12 is not None else None,
+                    "dry_5d": round(float(r["prior_vol_dry_ratio"]), 3) if pd.notna(r["prior_vol_dry_ratio"]) else None,
+                    "dry_3d": round(float(r["prior_vol_dry_ratio_3d"]), 3) if pd.notna(r["prior_vol_dry_ratio_3d"]) else None,
+                    "bv5d_pct": round(float(r["bar_vol_pct_of_recent_daily"]) * 100, 1) if pd.notna(r["bar_vol_pct_of_recent_daily"]) else None,
+                    "bv20d_pct": round(float(r["bar_vol_pct_of_daily"]) * 100, 1) if pd.notna(r["bar_vol_pct_of_daily"]) else None,
+                    "pdr_pct": round(float(r["prev_day_range_pct"]) * 100, 2) if pd.notna(r["prev_day_range_pct"]) else None,
+                    "adt_cr": round(float(r["avg_daily_turnover_cr"]), 2) if pd.notna(r["avg_daily_turnover_cr"]) else None,
+                    "close_gt_prev_hi": bool(pd.notna(r["prev_bar_high"]) and r["close"] > r["prev_bar_high"]),
+                    "pass_esc_cur": bool(esc_mask.loc[idx]),
+                    "pass_core_cur": bool(core_mask.loc[idx]),
+                })
+
+        has_cand = bool(
+            (
+                (g["rvol"] >= 14.5)
+                & (g["turnover"] >= 1_800_000.0)
+                & (g["atr_mult"] >= 3.0)
+                & g["above_all3"]
+            ).any()
+        )
+        if not has_cand and str(sym) not in EXPLOSIVE_GOLD:
+            continue
+        cand_syms.add(str(sym))
+        precomp.append((sym, tf, g))
+    sub = bars.head(1)  # unused when precomputed_groups is passed
+
+    # Strict Bar-#1 High-Conviction Coil-Ignition base (with newly discovered background filters!)
+    b1 = replace(
         h25,
-        rvol_threshold=15.0,
+        rvol_threshold=20.0,
         dry_ratio_mode="min_3d_5d",
         max_prior_vol_ratio=0.65,
-        min_turnover=2_000_000.0,          # ₹20L floor (relative daily-vol shock does the real institutional sizing!)
-        min_bar_vol_pct_of_recent_daily=0.15,  # >= 15% of 5d avg FULL-DAY volume in ONE 5m candle!
+        min_turnover=2_000_000.0,
+        min_bar_vol_pct_of_recent_daily=0.40,
+        min_prev_day_range_pct=0.020,
+        max_avg_daily_turnover_cr=25.0,
         min_body_pct=0.010,
         min_close_pos=0.65,
         min_atr_mult=5.0,
         breakout_buffer_pct=0.005,
         require_session_high_break=True,
         session_high_exclude_open_until="09:30",
-        session_high_buffer_pct=0.000,
-        require_ema_trend=False,           # Don't block flat/pulled-back coils where EMA9 < EMA20 on bar #1!
+        session_high_buffer_pct=0.005,
+        require_ema_trend=True,
         require_first_cross_all3=True,
         first_cross_max_bars=1,
         max_coil_spread_pct=0.007,
         max_risk_pct=0.036,
         enforce_entry_risk_cap=True,
+        max_vwap_ext_pct=0.050,
         entry_mode="confirm_high",
         momentum_timeout_bars=12,
         momentum_min_r=1.0,
         max_trades_per_day=3,
     )
 
-    # Single-pass feature precomputation across all NSE symbols (100x faster than 36 full runs!)
-    tf_series = bars["timeframe"].astype(str) if "timeframe" in bars.columns else pd.Series("5m", index=bars.index)
-    sym_series = bars["symbol"].astype(str).str.upper().str.strip()
-    precomp_exop: list[tuple[str, str, pd.DataFrame]] = []
-    precomp_full: list[tuple[str, str, pd.DataFrame]] = []
-    cand_syms: set[str] = set()
-    for (sym, tf), raw_grp in bars.groupby([sym_series, tf_series], sort=False):
-        if len(raw_grp) < 2:
-            continue
-        g_ex = add_features(raw_grp, ebase)
-        if len(g_ex) < 2:
-            continue
-        has_cand = bool(
-            (
-                (g_ex["rvol"] >= 14.5)
-                & (g_ex["turnover"] >= 4_500_000.0)
-                & (g_ex["atr_mult"] >= 3.2)
-                & g_ex["above_all3"]
-            ).any()
-        )
-        if not has_cand and str(sym) not in EXPLOSIVE_GOLD:
-            continue
-        cand_syms.add(str(sym))
-        precomp_exop.append((sym, tf, g_ex))
-        g_fu = g_ex.copy()
-        g_fu["prior_session_high"] = g_fu.groupby("session", sort=False)["high"].transform(
-            lambda s: s.shift(1).expanding().max()
-        )
-        precomp_full.append((sym, tf, g_fu))
-    sub = bars.head(1)  # unused when precomputed_groups is passed
-
-    # Precision 2-Bar Escalation base (J20 winner + fixed 0.5% breakout buffer so ARROWGREEN 12:20's +0.973% passes!)
-    esc = replace(
-        h25,
-        require_two_bar_escalation=True,
-        prev_bar_min_rvol=3.0,
-        min_vol_accel_ratio=1.5,
-        rvol_threshold=15.0,
-        dry_ratio_mode="min_3d_5d",
-        max_prior_vol_ratio=0.65,
-        min_turnover=5_000_000.0,              # ₹50L+ institutional escalation
-        min_bar_vol_pct_of_recent_daily=0.40,  # 40%+ of 5-day avg daily volume in ONE 5m bar!
-        min_prev_day_range_pct=0.020,          # Prior day range >= 2.0% (elastic stock!)
-        min_body_pct=0.015,
-        min_close_pos=0.65,
-        min_atr_mult=3.5,
-        breakout_buffer_pct=0.005,             # 0.5% above prior 12-bar high (prevents clipping ARROWGREEN 12:20 +0.97%!)
-        require_session_high_break=True,
-        session_high_exclude_open_until="09:30",
-        session_high_buffer_pct=0.005,
-        require_ema_trend=True,
-        require_first_cross_all3=True,
-        first_cross_max_bars=4,
-        max_coil_spread_pct=0.007,             # Bar T-1's coil spread <= 0.7%
-        max_risk_pct=0.045,                    # Admits NRAIL 14:20 (4.37%), SPMLINFRA (3.21%), ARROWGREEN (2.35%), SIGACHI (2.04%), CENTENKA (2.27%)!
-        enforce_entry_risk_cap=True,
-        entry_mode="close",                    # Enter at T0+1 CLOSE — 1 FULL BAR EARLIER than H25!
-        momentum_timeout_bars=12,
-        momentum_min_r=1.0,
-        max_trades_per_day=3,
-    )
-
     variants: list[tuple[str, StrategyConfig]] = [
-        # Control & J01 benchmark
-        ("K00_H25_control", h25),
-        ("K01_H25_pdr20", replace(h25, min_prev_day_range_pct=0.020)),
+        # Controls
+        ("L00_DUAL_current", dual_cur),
+        ("L01_ESC_current", esc_cur),
 
-        # Block A: Precision 2-Bar Escalation CLOSE (T0+1 close — 1 BAR EARLIER than H25!)
-        ("K02_ESC_bv40_r45_brk05", esc),
-        ("K03_ESC_bv40_r45_brk05_cap5", replace(esc, max_trades_per_day=5)),
-        ("K04_ESC_bv40_r40_brk05", replace(esc, max_risk_pct=0.040)),
-        ("K05_ESC_bv40_r48_brk05_cap5", replace(esc, max_risk_pct=0.048, max_trades_per_day=5)),
-        ("K06_ESC_bv40_r45_brk00_cap5", replace(esc, breakout_buffer_pct=0.000, max_trades_per_day=5)),
-        ("K07_ESC_bv35_r45_brk05_cap5", replace(esc, min_bar_vol_pct_of_recent_daily=0.35, max_trades_per_day=5)),
-        ("K08_ESC_bv50_r45_brk05_cap5", replace(esc, min_bar_vol_pct_of_recent_daily=0.50, max_trades_per_day=5)),
-        ("K09_ESC_bv40_r45_adt25_cap5", replace(esc, max_avg_daily_turnover_cr=25.0, max_trades_per_day=5)),
-        ("K10_ESC_bv40_r45_atr40_cap5", replace(esc, min_atr_mult=4.0, max_trades_per_day=5)),
-        ("K11_ESC_bv40_r45_cpos70_cap5", replace(esc, min_close_pos=0.70, max_trades_per_day=5)),
-        ("K12_ESC_bv40_r45_abv3_cap5", replace(esc, first_cross_max_bars=3, max_trades_per_day=5)),
-        ("K13_ESC_bv40_r45_acc18_cap5", replace(esc, min_vol_accel_ratio=1.8, max_trades_per_day=5)),
-        ("K14_ESC_bv40_r45_pr5_cap5", replace(esc, prev_bar_min_rvol=5.0, max_trades_per_day=5)),
-        ("K15_ESC_bv40_r45_t60L_cap5", replace(esc, min_turnover=6_000_000.0, max_trades_per_day=5)),
-        ("K16_ESC_bv40_r45_fullDH05_cap5", replace(esc, session_high_exclude_open_until=None, session_high_buffer_pct=0.005, max_trades_per_day=5)),
-        ("K17_ESC_bv40_r45_fullDH10_cap5", replace(esc, session_high_exclude_open_until=None, session_high_buffer_pct=0.010, max_trades_per_day=5)),
-        ("K18_ESC_bv35_r45_fullDH05_adt25_cap5", replace(esc, min_bar_vol_pct_of_recent_daily=0.35, session_high_exclude_open_until=None, session_high_buffer_pct=0.005, max_avg_daily_turnover_cr=25.0, max_trades_per_day=5)),
-        ("K19_ESC_bv40_r45_atr40_cpos70_adt25", replace(esc, min_atr_mult=4.0, min_close_pos=0.70, max_avg_daily_turnover_cr=25.0, max_trades_per_day=5)),
-        ("K20_ESC_bv40_r45_be075_cap5", replace(esc, be_trigger_r=0.75, max_trades_per_day=5)),
-        ("K21_ESC_bv40_r45_tp1_15_cap5", replace(esc, tp1_rr=1.5, max_trades_per_day=5)),
-        ("K22_ESC_bv40_r45_bv20d10_cap5", replace(esc, min_bar_vol_pct_of_daily=0.10, max_trades_per_day=5)),
-        ("K23_ESC_bv20d15_r45_brk05_cap5", replace(esc, min_bar_vol_pct_of_recent_daily=None, min_bar_vol_pct_of_daily=0.15, max_trades_per_day=5)),
+        # Block A: Fixing Track A (early_2bar_close) VWAP extension & ATR floor (does NRAIL 14:20 fire cleanly?)
+        ("L02_ESC_vwap055", replace(esc_cur, max_vwap_ext_pct=0.055)),
+        ("L03_ESC_vwap065", replace(esc_cur, max_vwap_ext_pct=0.065)),
+        ("L04_ESC_vwapNone", replace(esc_cur, max_vwap_ext_pct=None)),
+        ("L05_ESC_vwap065_atr35", replace(esc_cur, max_vwap_ext_pct=0.065, min_atr_mult=3.5)),
+        ("L06_ESC_vwap065_atr38", replace(esc_cur, max_vwap_ext_pct=0.065, min_atr_mult=3.8)),
+        ("L07_ESC_vwapNone_atr35", replace(esc_cur, max_vwap_ext_pct=None, min_atr_mult=3.5)),
+        ("L08_ESC_vwapNone_atr35_r50", replace(esc_cur, max_vwap_ext_pct=None, min_atr_mult=3.5, max_risk_pct=0.050)),
+        ("L09_ESC_vwap065_atr35_r50_coil08", replace(esc_cur, max_vwap_ext_pct=0.065, min_atr_mult=3.5, max_risk_pct=0.050, max_coil_spread_pct=0.008)),
+        ("L10_ESC_vwap065_atr38_ovw35", replace(esc_cur, max_vwap_ext_pct=0.065, min_atr_mult=3.8, max_open_vs_vwap_pct=0.035)),
+        ("L11_ESC_vwap080_atr38_bv50", replace(esc_cur, max_vwap_ext_pct=0.080, min_atr_mult=3.8, min_bar_vol_pct_of_recent_daily=0.50)),
 
-        # Block B: Surgical Upgrades ON TOP OF H25 (confirm_high, testing min_3d_5d dry + pdr20 + adt25 + bv5d + risk)
-        ("K24_H25_pdr20_min35", replace(h25, min_prev_day_range_pct=0.020, dry_ratio_mode="min_3d_5d")),
-        ("K25_H25_pdr20_min35_brk05_sh05", replace(h25, min_prev_day_range_pct=0.020, dry_ratio_mode="min_3d_5d", breakout_buffer_pct=0.005, session_high_buffer_pct=0.005)),
-        ("K26_H25_pdr20_min35_atr45", replace(h25, min_prev_day_range_pct=0.020, dry_ratio_mode="min_3d_5d", min_atr_mult=4.5)),
-        ("K27_H25_pdr20_min35_atr45_brk08", replace(h25, min_prev_day_range_pct=0.020, dry_ratio_mode="min_3d_5d", min_atr_mult=4.5, breakout_buffer_pct=0.008, session_high_buffer_pct=0.008)),
-        ("K28_H25_pdr20_min35_adt25", replace(h25, min_prev_day_range_pct=0.020, dry_ratio_mode="min_3d_5d", max_avg_daily_turnover_cr=25.0)),
-        ("K29_H25_pdr20_min35_t50L_bv40", replace(h25, min_prev_day_range_pct=0.020, dry_ratio_mode="min_3d_5d", min_turnover=5_000_000.0, min_bar_vol_pct_of_recent_daily=0.40)),
-        ("K30_H25_pdr20_min35_t50L_bv40_atr45_brk08", replace(h25, min_prev_day_range_pct=0.020, dry_ratio_mode="min_3d_5d", min_turnover=5_000_000.0, min_bar_vol_pct_of_recent_daily=0.40, min_atr_mult=4.5, breakout_buffer_pct=0.008, session_high_buffer_pct=0.008)),
-        ("K31_H25_pdr20_min35_t50L_bv40_atr45_r38", replace(h25, min_prev_day_range_pct=0.020, dry_ratio_mode="min_3d_5d", min_turnover=5_000_000.0, min_bar_vol_pct_of_recent_daily=0.40, min_atr_mult=4.5, max_risk_pct=0.038)),
-        ("K32_H25_pdr20_min35_t50L_bv40_adt25_r38", replace(h25, min_prev_day_range_pct=0.020, dry_ratio_mode="min_3d_5d", min_turnover=5_000_000.0, min_bar_vol_pct_of_recent_daily=0.40, max_avg_daily_turnover_cr=25.0, max_risk_pct=0.038)),
-        ("K33_H25_pdr20_abv6", replace(h25, min_prev_day_range_pct=0.020, require_first_cross_all3=True, first_cross_max_bars=6)),
-        ("K34_H25_pdr20_min35_abv5_brk08_atr45", replace(h25, min_prev_day_range_pct=0.020, dry_ratio_mode="min_3d_5d", require_first_cross_all3=True, first_cross_max_bars=5, breakout_buffer_pct=0.008, session_high_buffer_pct=0.008, min_atr_mult=4.5)),
-        ("K35_H25_CLOSE_pdr20_bv40_min35", replace(h25, entry_mode="close", min_prev_day_range_pct=0.020, dry_ratio_mode="min_3d_5d", min_bar_vol_pct_of_recent_daily=0.40)),
+        # Block B: Strict Bar-#1 High-Conviction Coil Ignition WITH new background filters (pdr>=2% + bv5d>=40% + bv20d!)
+        ("L12_B1_CONF_bv5d40_r36", b1),
+        ("L13_B1_CONF_bv5d40_r50", replace(b1, max_risk_pct=0.050)),
+        ("L14_B1_CONF_bv5d40_bv20d20_r50", replace(b1, min_bar_vol_pct_of_daily=0.20, max_risk_pct=0.050)),
+        ("L15_B1_CONF_bv5d40_bv20d25_r50", replace(b1, min_bar_vol_pct_of_daily=0.25, max_risk_pct=0.050)),
+        ("L16_B1_CONF_bv5d40_bv20d20_r50_noEmaT", replace(b1, min_bar_vol_pct_of_daily=0.20, max_risk_pct=0.050, require_ema_trend=False)),
+        ("L17_B1_CLOSE_bv5d40_r36", replace(b1, entry_mode="close")),
+        ("L18_B1_CLOSE_bv5d40_bv20d20_r36", replace(b1, entry_mode="close", min_bar_vol_pct_of_daily=0.20)),
+        ("L19_B1_CLOSE_bv5d40_bv20d25_r36", replace(b1, entry_mode="close", min_bar_vol_pct_of_daily=0.25)),
+        ("L20_B1_CLOSE_bv5d45_bv20d25_r36_rv22", replace(b1, entry_mode="close", min_bar_vol_pct_of_recent_daily=0.45, min_bar_vol_pct_of_daily=0.25, rvol_threshold=22.0)),
+        ("L21_B1_CLOSE_bv5d40_bv20d25_r36_noEmaT", replace(b1, entry_mode="close", min_bar_vol_pct_of_daily=0.25, require_ema_trend=False)),
+        ("L22_B1_CLOSE_bv5d45_bv20d25_r40_body20", replace(b1, entry_mode="close", min_bar_vol_pct_of_recent_daily=0.45, min_bar_vol_pct_of_daily=0.25, max_risk_pct=0.040, min_body_pct=0.020)),
+        ("L23_B1_CONF_bv5d45_bv20d25_r50_body20", replace(b1, min_bar_vol_pct_of_recent_daily=0.45, min_bar_vol_pct_of_daily=0.25, max_risk_pct=0.050, min_body_pct=0.020)),
     ]
 
     results = [
@@ -976,13 +979,14 @@ def run_early_edge_sweep(bars: pd.DataFrame, out_json: str | Path) -> dict:
             sub,
             name,
             c,
-            precomputed_groups=precomp_full if c.session_high_exclude_open_until is None else precomp_exop,
+            precomputed_groups=precomp,
         )
         for name, c in variants
     ]
     out = {
         "total_symbols": total_symbols,
         "candidate_symbols": len(cand_syms),
+        "nrail_audit": nrail_audit,
         "variants": results,
     }
     Path(out_json).parent.mkdir(parents=True, exist_ok=True)
