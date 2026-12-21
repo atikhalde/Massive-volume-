@@ -1,0 +1,426 @@
+from __future__ import annotations
+
+import json
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import pandas as pd
+
+from volscan.config import StrategyConfig
+from volscan.live_yahoo import (
+    YahooLiveScanner,
+    compute_daily_context_from_daily_bars,
+    filter_completed_bars,
+    is_daily_eligible,
+    next_5m_boundary,
+    parse_yahoo_chart_payload,
+)
+from volscan.notifier import TelegramNotifier
+from volscan.scanner import AlertDeduplicator, format_alert, format_confirm_high_trigger, scan_bars
+
+
+def _build_synthetic_22d_dataset(symbol: str = "DEMO") -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Build 22 sessions of 5m bars + matching 1d bars ending with a textbook Core breakout on day 22."""
+
+    start_day = date(2026, 11, 2)
+    trading_days: list[date] = []
+    cur = start_day
+    while len(trading_days) < 22:
+        if cur.weekday() < 5:
+            trading_days.append(cur)
+        cur += timedelta(days=1)
+
+    rows_5m = []
+    rows_1d = []
+    base_px = 100.0
+
+    for d_idx, day in enumerate(trading_days):
+        # Days 0..15: healthy baseline volume (10k/bar -> 750k/day)
+        # Days 16..20 (last 5 prior days): dry-up volume (3k/bar -> 225k/day -> dry ratio ~0.35 <= 0.65!)
+        # Gentle upward drift so prior_10d_return_pct > 0%
+        px = base_px + d_idx * 0.4
+        is_dry_prior = 16 <= d_idx <= 20
+        is_today = d_idx == 21
+        bar_vol = 3000 if (is_dry_prior or is_today) else 10000
+
+        day_open = px
+        day_high = px * 1.035  # 3.5% daily range >= 2.0% prev_day_range_pct!
+        day_low = px * 0.995
+        day_close = px + 0.3
+
+        # Generate 24 bars (09:15 to 11:10 IST)
+        t0 = datetime.combine(day, datetime.min.time()) + timedelta(hours=9, minutes=15)
+        total_v = 0
+        for b in range(24):
+            ts = t0 + timedelta(minutes=5 * b)
+            o = px
+            h = px + 0.35
+            l = px - 0.15
+            c = px + 0.05
+            v = bar_vol
+
+            if b == 1 and not is_today:
+                # Give every prior day >= 3% intraday range
+                h = day_high
+                l = day_low
+            if b == 23 and not is_today:
+                c = day_close
+
+            # On day 22 (today) at bar 23 (11:10 IST): massive-volume textbook Core breakout!
+            if is_today and b == 23:
+                o = px
+                l = px - 0.10
+                c = px + 2.55  # +2.3% body, B/R ~95% >= 50%, ATR ~5.4x >= 5.0x, risk ~2.4% <= 3.2%
+                h = px + 2.60
+                v = 135000  # 45x RVOL, ₹1.49Cr turnover, ~187% of 5d daily vol!
+
+            rows_5m.append(
+                {
+                    "timestamp": ts,
+                    "symbol": symbol,
+                    "timeframe": "5m",
+                    "open": o,
+                    "high": h,
+                    "low": l,
+                    "close": c,
+                    "volume": v,
+                }
+            )
+            total_v += v
+
+        rows_1d.append(
+            {
+                "timestamp": datetime.combine(day, datetime.min.time()) + timedelta(hours=9, minutes=15),
+                "symbol": symbol,
+                "timeframe": "1d",
+                "open": day_open,
+                "high": day_high,
+                "low": day_low,
+                "close": day_close,
+                "volume": total_v,
+            }
+        )
+
+    return pd.DataFrame(rows_5m), pd.DataFrame(rows_1d)
+
+
+def test_parse_yahoo_chart_payload_converts_utc_to_naive_ist():
+    # 2026-12-21 06:50:00 UTC == 2026-12-21 12:20:00 IST
+    ts_utc = int(datetime(2026, 12, 21, 6, 50, 0).timestamp())
+    payload = {
+        "chart": {
+            "result": [
+                {
+                    "meta": {"regularMarketPrice": 84.15},
+                    "timestamp": [ts_utc, ts_utc + 300],
+                    "indicators": {
+                        "quote": [
+                            {
+                                "open": [79.19, 83.89],
+                                "high": [83.94, 84.50],
+                                "low": [79.19, 83.50],
+                                "close": [83.89, 84.15],
+                                "volume": [284511, 52000],
+                            }
+                        ]
+                    },
+                }
+            ]
+        }
+    }
+    df, live_px = parse_yahoo_chart_payload(payload, "WCIL", "5m")
+    assert live_px == 84.15
+    assert len(df) == 2
+    assert df["symbol"].iloc[0] == "WCIL"
+    # Verify naive IST conversion matches exact 5m spacing
+    assert (df["timestamp"].iloc[1] - df["timestamp"].iloc[0]) == pd.Timedelta(minutes=5)
+    assert df["timestamp"].iloc[0].tzinfo is None
+
+
+def test_filter_completed_bars_drops_forming_candle():
+    df = pd.DataFrame(
+        [
+            {"timestamp": datetime(2026, 12, 21, 14, 20), "symbol": "T", "timeframe": "5m", "open": 10, "high": 11, "low": 9, "close": 10.5, "volume": 100},
+            {"timestamp": datetime(2026, 12, 21, 14, 25), "symbol": "T", "timeframe": "5m", "open": 10.5, "high": 11.2, "low": 10.4, "close": 11.0, "volume": 200},
+            {"timestamp": datetime(2026, 12, 21, 14, 30), "symbol": "T", "timeframe": "5m", "open": 11.0, "high": 11.1, "low": 10.9, "close": 11.0, "volume": 50},
+        ]
+    )
+    # At 14:30:01 IST: 14:25 bar closed 1s ago (KEEP), 14:30 bar is forming (DROP)
+    out = filter_completed_bars(df, datetime(2026, 12, 21, 14, 30, 1), interval_minutes=5)
+    assert len(out) == 2
+    assert out["timestamp"].iloc[-1] == pd.Timestamp("2026-12-21 14:25:00")
+
+
+def test_next_5m_boundary():
+    assert next_5m_boundary(datetime(2026, 12, 21, 14, 25, 1)) == datetime(2026, 12, 21, 14, 30, 0)
+    assert next_5m_boundary(datetime(2026, 12, 21, 14, 29, 59)) == datetime(2026, 12, 21, 14, 30, 0)
+    assert next_5m_boundary(datetime(2026, 12, 21, 14, 30, 0)) == datetime(2026, 12, 21, 14, 35, 0)
+
+
+def test_lossless_daily_prefilter_logic():
+    cfg = StrategyConfig()
+
+    # 1. Core-eligible stock (dry5=0.45, pdr=3%, 10dRet=+2%) -> MUST PASS
+    ctx_core = {
+        "last_close": 120.0,
+        "prev_day_range_pct": 0.03,
+        "prior_vol_dry_ratio": 0.45,
+        "prior_vol_dry_ratio_3d": 0.55,
+        "avg_daily_turnover_cr": 25.0,  # >15Cr Early cap, but Core has no ADT cap!
+        "prior_10d_return_pct": 0.02,
+    }
+    assert is_daily_eligible(ctx_core, cfg) is True
+
+    # 2. Early-only eligible stock (dry5=0.72 > 0.65, dry3=0.50 <= 0.65, 10dRet=-5%, adt=5Cr) -> MUST PASS
+    ctx_early_only = {
+        "last_close": 55.0,
+        "prev_day_range_pct": 0.025,
+        "prior_vol_dry_ratio": 0.72,
+        "prior_vol_dry_ratio_3d": 0.50,
+        "avg_daily_turnover_cr": 5.0,
+        "prior_10d_return_pct": -0.05,
+    }
+    assert is_daily_eligible(ctx_early_only, cfg) is True
+
+    # 3. High-volume non-dry stock (dry5=1.1, dry3=0.95) -> REJECTED
+    ctx_wet = {
+        "last_close": 120.0,
+        "prev_day_range_pct": 0.04,
+        "prior_vol_dry_ratio": 1.10,
+        "prior_vol_dry_ratio_3d": 0.95,
+        "avg_daily_turnover_cr": 8.0,
+        "prior_10d_return_pct": 0.05,
+    }
+    assert is_daily_eligible(ctx_wet, cfg) is False
+
+    # 4. Dead range stock (prev_day_range_pct=1.2% < 2.0%) -> REJECTED
+    ctx_dead = {
+        "last_close": 120.0,
+        "prev_day_range_pct": 0.012,
+        "prior_vol_dry_ratio": 0.35,
+        "prior_vol_dry_ratio_3d": 0.30,
+        "avg_daily_turnover_cr": 3.0,
+        "prior_10d_return_pct": 0.05,
+    }
+    assert is_daily_eligible(ctx_dead, cfg) is False
+
+
+def test_live_5d_buffer_with_daily_context_matches_full_22d_backtest_parity():
+    df_5m, df_1d = _build_synthetic_22d_dataset("PARITY")
+    cfg = StrategyConfig()
+
+    # Full 22-day historical scan (backtest mode)
+    full_sigs = scan_bars(df_5m, cfg, last_bar_only=True)
+    assert len(full_sigs) == 1
+    s_full = full_sigs[0]
+
+    # Live mode: ONLY last 2 days of 5m bars + Stage-1 daily context from 1d bars
+    today = df_5m["timestamp"].iloc[-1].date()
+    daily_ctx = compute_daily_context_from_daily_bars(df_1d, today, cfg)
+    assert daily_ctx is not None
+    assert is_daily_eligible(daily_ctx, cfg) is True
+
+    last_2d_5m = df_5m[df_5m["timestamp"].dt.date >= (today - timedelta(days=3))].reset_index(drop=True)
+    live_sigs = scan_bars(last_2d_5m, cfg, daily_context=daily_ctx, last_bar_only=True)
+    assert len(live_sigs) == 1
+    s_live = live_sigs[0]
+
+    assert s_live.symbol == s_full.symbol
+    assert s_live.timestamp == s_full.timestamp
+    assert s_live.track == s_full.track
+    assert abs(s_live.entry_price - s_full.entry_price) < 1e-9
+    assert abs(s_live.stop_price - s_full.stop_price) < 1e-9
+    assert abs(s_live.tp1_price - s_full.tp1_price) < 1e-9
+    assert abs(s_live.risk_pct - s_full.risk_pct) < 1e-9
+    assert abs(s_live.dry_ratio - s_full.dry_ratio) < 1e-6
+
+
+def test_core_confirm_high_entry_risk_cap_enforced_in_scanner():
+    df_5m, df_1d = _build_synthetic_22d_dataset("RISKY")
+    cfg = StrategyConfig()
+    # Inflate the signal candle's HIGH so close-risk is <= 3.2% but confirm_high risk > 3.2%
+    last_idx = df_5m.index[-1]
+    base_low = float(df_5m.loc[last_idx, "low"])
+    df_5m.loc[last_idx, "close"] = base_low * 1.030  # ~2.9% risk at close
+    df_5m.loc[last_idx, "high"] = base_low * 1.045   # ~4.3% risk at confirm_high (> 3.2% cap!)
+    # Still body/range >= 0.50
+    df_5m.loc[last_idx, "open"] = base_low + 0.05
+
+    sigs = scan_bars(df_5m, cfg, last_bar_only=True)
+    assert sigs == []
+
+
+def test_live_scanner_streaming_dispatch_retry_dedupe_and_daily_cap(tmp_path: Path):
+    df_5m, df_1d = _build_synthetic_22d_dataset("FAST")
+    df_5m_b, df_1d_b = _build_synthetic_22d_dataset("SLOW")
+
+    target_bar_ts = df_5m["timestamp"].iloc[-1].to_pydatetime()
+    boundary_ist = target_bar_ts + timedelta(minutes=5)
+    state_file = tmp_path / "seen.json"
+
+    poll_counts = {"FAST": 0, "SLOW": 0}
+
+    def fake_fetcher(sym: str, *, interval: str = "5m", range_str: str = "1d", timeout: float = 5.0):
+        if interval == "1d":
+            return (df_1d if sym == "FAST" else df_1d_b), 110.0
+        if range_str == "5d":
+            # Warmup excludes the final breakout bar (not closed yet)
+            src = df_5m if sym == "FAST" else df_5m_b
+            return src.iloc[:-1].copy(), 110.0
+        # Live 1d/5m poll: FAST arrives immediately on pass #1; SLOW lags until pass #2!
+        poll_counts[sym] += 1
+        src = df_5m if sym == "FAST" else df_5m_b
+        if sym == "SLOW" and poll_counts[sym] == 1:
+            return src.iloc[:-1].copy(), 110.0
+        return src.copy(), 112.0
+
+    mock_notifier = MagicMock(spec=TelegramNotifier)
+    cfg = StrategyConfig(max_trades_per_day=3)
+
+    scanner = YahooLiveScanner(
+        config=cfg,
+        symbols=["FAST", "SLOW"],
+        notifier=mock_notifier,
+        dry_run=False,
+        workers=4,
+        prefilter=True,
+        confirm_watch=False,
+        strict_daily_cap=True,
+        state_path=state_file,
+        fetcher=fake_fetcher,
+        clock=lambda: boundary_ist + timedelta(seconds=1),
+    )
+
+    scanner.prepare_session(session_day=target_bar_ts.date())
+    assert set(scanner.eligible_symbols) == {"FAST", "SLOW"}
+
+    # Pass 1 (+1s): FAST fires immediately; SLOW is pending
+    fired_1, pending_1 = scanner.scan_once(expected_bar_ts=target_bar_ts, boundary_ist=boundary_ist)
+    assert [s.symbol for s in fired_1] == ["FAST"]
+    assert pending_1 == ["SLOW"]
+    assert mock_notifier.send_async.call_count == 1
+
+    # Verify rich alert payload content
+    sent_text = mock_notifier.send_async.call_args_list[0].args[0]
+    assert "FAST" in sent_text
+    assert "Stop Loss:" in sent_text
+    assert "TP1 (1:2):" in sent_text
+    assert "TradingView" in sent_text or "tradingview.com/chart/?symbol=NSE:FAST" in sent_text
+
+    # Pass 2: retry ONLY pending=[SLOW] -> SLOW fires!
+    fired_2, pending_2 = scanner.scan_once(pending_1, expected_bar_ts=target_bar_ts, boundary_ist=boundary_ist)
+    assert [s.symbol for s in fired_2] == ["SLOW"]
+    assert pending_2 == []
+    assert mock_notifier.send_async.call_count == 2
+
+    # Persistent deduplication: restarting scanner with same state file does NOT re-send!
+    scanner2 = YahooLiveScanner(
+        config=cfg,
+        symbols=["FAST", "SLOW"],
+        notifier=mock_notifier,
+        dry_run=False,
+        workers=2,
+        confirm_watch=False,
+        state_path=state_file,
+        fetcher=fake_fetcher,
+        clock=lambda: boundary_ist + timedelta(seconds=2),
+    )
+    scanner2.prepare_session(session_day=target_bar_ts.date())
+    fired_3, _ = scanner2.scan_once(expected_bar_ts=target_bar_ts, boundary_ist=boundary_ist)
+    assert fired_3 == []
+    assert mock_notifier.send_async.call_count == 2
+
+
+def test_telegram_notifier_retries_transient_timeout():
+    notifier = TelegramNotifier(token="123:ABC", chat_id="999", timeout=2.0, max_retries=3)
+
+    ok_resp = MagicMock()
+    ok_resp.read.return_value = json.dumps({"ok": True}).encode("utf-8")
+    ok_resp.__enter__.return_value = ok_resp
+    ok_resp.__exit__.return_value = False
+
+    with patch("urllib.request.urlopen", side_effect=[TimeoutError("slow"), ok_resp]) as mock_open:
+        notifier.send("hello test")
+        assert mock_open.call_count == 2
+    notifier.close()
+
+
+def test_format_confirm_high_trigger():
+    df_5m, _ = _build_synthetic_22d_dataset("TRIG")
+    sig = scan_bars(df_5m, StrategyConfig(), last_bar_only=True)[0]
+    msg = format_confirm_high_trigger(sig, live_price=(sig.entry_price or sig.close) + 0.5)
+    assert "CORE CONFIRM-HIGH TRIGGERED: TRIG" in msg
+    assert "TP1 (1:2):" in msg
+
+
+def test_live_scanner_enforces_strict_daily_cap(tmp_path: Path):
+    df_a, df_1d_a = _build_synthetic_22d_dataset("CAP1")
+    df_b, df_1d_b = _build_synthetic_22d_dataset("CAP2")
+    target_bar_ts = df_a["timestamp"].iloc[-1].to_pydatetime()
+    boundary_ist = target_bar_ts + timedelta(minutes=5)
+
+    def fake_fetcher(sym: str, *, interval: str = "5m", range_str: str = "1d", timeout: float = 5.0):
+        if interval == "1d":
+            return (df_1d_a if sym == "CAP1" else df_1d_b), 110.0
+        src = df_a if sym == "CAP1" else df_b
+        return (src.iloc[:-1].copy() if range_str == "5d" else src.copy()), 112.0
+
+    mock_notifier = MagicMock(spec=TelegramNotifier)
+    scanner = YahooLiveScanner(
+        config=StrategyConfig(max_trades_per_day=1),
+        symbols=["CAP1", "CAP2"],
+        notifier=mock_notifier,
+        dry_run=False,
+        workers=2,
+        confirm_watch=False,
+        strict_daily_cap=True,
+        state_path=tmp_path / "cap.json",
+        fetcher=fake_fetcher,
+        clock=lambda: boundary_ist + timedelta(seconds=1),
+    )
+    scanner.prepare_session(session_day=target_bar_ts.date())
+    fired, _ = scanner.scan_once(expected_bar_ts=target_bar_ts, boundary_ist=boundary_ist)
+    assert len(fired) == 1
+    assert mock_notifier.send_async.call_count == 1
+
+
+def test_live_track_a_early_2bar_close_parity():
+    df_5m, df_1d = _build_synthetic_22d_dataset("EARLYA")
+    # Convert bar 22 into Bar #1 ignition (rvol=6x) and bar 23 into Bar #2 escalation (rvol=25x, vol_accel=4.1x)
+    # Also set negative 10d return so Core rejects it and ONLY Track A fires!
+    df_1d_neg = df_1d.copy()
+    df_1d_neg.loc[df_1d_neg.index[:-1], "close"] = [130.0 - i * 0.5 for i in range(len(df_1d_neg) - 1)]
+    px = float(df_5m["open"].iloc[-1])
+
+    idx_prev = df_5m.index[-2]
+    df_5m.loc[idx_prev, "open"] = px
+    df_5m.loc[idx_prev, "high"] = px + 0.80
+    df_5m.loc[idx_prev, "low"] = px - 0.10
+    df_5m.loc[idx_prev, "close"] = px + 0.70
+    df_5m.loc[idx_prev, "volume"] = 20000  # ~6.6x RVOL >= 5.0x
+
+    idx_last = df_5m.index[-1]
+    df_5m.loc[idx_last, "open"] = px + 0.70
+    df_5m.loc[idx_last, "low"] = px + 0.60
+    df_5m.loc[idx_last, "close"] = px + 3.60  # +2.7% body, B/R ~95%, ATR > 3.5x, risk ~2.7% <= 4.5%
+    df_5m.loc[idx_last, "high"] = px + 3.65
+    df_5m.loc[idx_last, "volume"] = 100000  # ~25x RVOL >= 10x, vol_accel = 5x >= 1.5x, turnover > 1.1Cr
+
+    today = df_5m["timestamp"].iloc[-1].date()
+    cfg = StrategyConfig()
+    ctx = compute_daily_context_from_daily_bars(df_1d_neg, today, cfg)
+    assert ctx is not None and ctx["prior_10d_return_pct"] < 0
+    assert is_daily_eligible(ctx, cfg) is True
+
+    last_2d = df_5m[df_5m["timestamp"].dt.date >= (today - timedelta(days=3))].reset_index(drop=True)
+    sigs = scan_bars(last_2d, cfg, daily_context=ctx, last_bar_only=True)
+    assert len(sigs) == 1
+    sig = sigs[0]
+    assert sig.track == "early_2bar_close"
+    assert sig.entry_price == sig.close
+    alert_text = format_alert(sig, daily_rank=1, max_trades_per_day=3, latency_s=1.2)
+    assert "EARLY 2-BAR CLOSE (ENTER NOW)" in alert_text
+    assert "Entry (Close):" in alert_text
+    assert "Alert delay after candle close: 1.2s" in alert_text
+

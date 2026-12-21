@@ -14,6 +14,7 @@ import pandas as pd
 from .backtest import run_backtest
 from .config import StrategyConfig
 from .feeds import CsvReplayProvider
+from .live_yahoo import YahooLiveScanner, now_ist
 from .notifier import TelegramNotifier
 from .optimize import VALID_RANK_METRICS, run_optimization
 from .report import generate_pdf_report
@@ -618,6 +619,60 @@ def cmd_live(args) -> int:
     return 0
 
 
+def cmd_live_yahoo(args) -> int:
+    config = config_from_args(args)
+    notifier = TelegramNotifier() if (args.telegram or args.test_telegram) else None
+
+    if args.test_telegram:
+        cur = now_ist().strftime("%Y-%m-%d %H:%M:%S IST")
+        ping = (
+            f"✅ volscan Telegram Connection Verified ({cur})\n"
+            f"Dual-Track NSE Live Scanner ready (Track A Early 2-Bar Close + Track B Core Confirm-High).\n"
+            f"Max alerts/day: {config.max_trades_per_day} | Window: {config.entry_start_time}-{config.entry_end_time} IST."
+        )
+        notifier.send(ping)
+        print("Sent Telegram verification message successfully.")
+        if args.once and not args.tickers and not args.symbols_file:
+            return 0
+
+    explicit_symbols: list[str] | None = None
+    if args.tickers and args.tickers.strip().upper() != "ALL":
+        explicit_symbols = [s.strip().upper() for s in args.tickers.split(",") if s.strip()]
+    elif args.symbols_file:
+        explicit_symbols = [
+            s.strip().upper()
+            for s in Path(args.symbols_file).read_text(encoding="utf-8").splitlines()
+            if s.strip() and not s.strip().startswith("#")
+        ]
+
+    scanner = YahooLiveScanner(
+        config=config,
+        symbols=explicit_symbols,
+        notifier=notifier,
+        dry_run=args.dry_run,
+        workers=args.workers,
+        prefilter=not args.no_prefilter,
+        confirm_watch=not args.no_confirm_watch,
+        strict_daily_cap=not args.no_daily_cap,
+        state_path=None if args.no_state else args.state_file,
+    )
+
+    if args.once:
+        scanner.load_universe()
+        scanner.prepare_session()
+        fired, pending = scanner.scan_once()
+        print(
+            f"One-shot scan complete: {len(scanner.eligible_symbols)} eligible / {len(scanner.universe)} total | "
+            f"alerts={len(fired)} | pending={len(pending)}"
+        )
+        if notifier:
+            notifier.close()
+        return 0
+
+    scanner.run_forever(send_startup_ping=not args.no_startup_ping)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="volscan", description="Volume-breakout scanner, backtest & optimizer CLI")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -729,6 +784,26 @@ def build_parser() -> argparse.ArgumentParser:
     live.add_argument("--telegram", action="store_true")
     add_strategy_args(live)
     live.set_defaults(func=cmd_live)
+
+    ly = sub.add_parser(
+        "live-yahoo",
+        help="Run 24/7 next-second NSE Dual-Track live scanner on Yahoo Finance with instant Telegram alerts",
+    )
+    ly.add_argument("--tickers", default="ALL", help="Comma-separated NSE symbols or 'ALL' for full ~2,458 NSE EQ universe")
+    ly.add_argument("--symbols-file", default=None, help="Optional file with one NSE symbol per line (overrides --tickers ALL)")
+    ly.add_argument("--telegram", action="store_true", help="Send instant Telegram alerts via TELEGRAM_BOT_TOKEN & TELEGRAM_CHAT_ID")
+    ly.add_argument("--test-telegram", action="store_true", help="Send an immediate Telegram test ping to verify credentials")
+    ly.add_argument("--dry-run", action="store_true", help="Print formatted alerts to console without sending Telegram messages")
+    ly.add_argument("--once", action="store_true", help="Run one immediate warmup + scan cycle and exit")
+    ly.add_argument("--workers", type=int, default=24, help="Concurrent HTTP polling workers (default 24)")
+    ly.add_argument("--no-prefilter", action="store_true", help="Disable Stage-1 lossless daily pre-filter (scan all symbols every bar)")
+    ly.add_argument("--no-confirm-watch", action="store_true", help="Disable 2s live-price watcher for Track B confirm-high breakouts")
+    ly.add_argument("--no-daily-cap", action="store_true", help="Alert on all signals even after max_trades_per_day (3) is reached")
+    ly.add_argument("--no-startup-ping", action="store_true", help="Do not send the online startup status message to Telegram")
+    ly.add_argument("--state-file", default="runs/live_seen_alerts.json", help="Persistent JSON deduplication state file")
+    ly.add_argument("--no-state", action="store_true", help="Disable persistent deduplication state file")
+    add_strategy_args(ly)
+    ly.set_defaults(func=cmd_live_yahoo)
     return parser
 
 

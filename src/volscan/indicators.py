@@ -400,6 +400,8 @@ def qualify_signals(features: pd.DataFrame, config) -> pd.Series:
     if getattr(config, "require_ema_trend", False):
         valid &= features["ema_trend_ok"]
     session_count = features.groupby(["symbol", "timeframe"], sort=False)["session"].transform("nunique")
+    if "_daily_hist_days" in features.columns:
+        session_count = np.maximum(session_count, features["_daily_hist_days"].fillna(0).astype(int))
     has_multiday_hist = session_count >= 6
     max_dry = getattr(config, "max_prior_vol_ratio", None)
     if max_dry is not None and max_dry > 0:
