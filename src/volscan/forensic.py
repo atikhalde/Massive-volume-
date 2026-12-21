@@ -742,8 +742,13 @@ EXPLOSIVE_GOLD = {
 }
 
 
-def _eval_early_variant(bars: pd.DataFrame, name: str, cfg: StrategyConfig) -> dict:
-    trades, m = run_backtest(bars, cfg)
+def _eval_early_variant(
+    bars: pd.DataFrame,
+    name: str,
+    cfg: StrategyConfig,
+    precomputed_groups: list[tuple[str, str, pd.DataFrame]] | None = None,
+) -> dict:
+    trades, m = run_backtest(bars, cfg, precomputed_groups=precomputed_groups)
     n = int(m["trades"])
     if n > 0:
         max_per_day = int(trades.groupby("session").size().max())
@@ -821,30 +826,6 @@ def run_early_edge_sweep(bars: pd.DataFrame, out_json: str | Path) -> dict:
     total_symbols = int(bars["symbol"].astype(str).str.upper().str.strip().nunique())
     h25 = StrategyConfig()
 
-    # Pre-filter universe once to any symbol with at least one loose early-ignition candle (keeps 36 variants < 30s)
-    loose = replace(
-        h25,
-        rvol_threshold=7.0,
-        min_turnover=1_500_000.0,
-        min_body_pct=0.008,
-        min_close_pos=0.60,
-        min_atr_mult=3.5,
-        breakout_buffer_pct=0.003,
-        require_session_high_break=False,
-        require_ema_trend=False,
-        max_prior_vol_ratio=None,
-        max_coil_spread_pct=0.012,
-        max_risk_pct=0.045,
-        max_vwap_ext_pct=0.050,
-        entry_mode="close",
-        max_trades_per_day=None,
-        enforce_entry_risk_cap=False,
-    )
-    loose_trades, _ = run_backtest(bars, loose)
-    cand_syms = set(loose_trades["symbol"].astype(str).unique().tolist()) | set(EXPLOSIVE_GOLD.keys())
-    sym_col = bars["symbol"].astype(str).str.upper().str.strip()
-    sub = bars.loc[sym_col.isin(cand_syms)].copy()
-
     # Base Early-Ignition Bar-#1 template (derived directly from 2,458-stock forensic findings)
     ebase = replace(
         h25,
@@ -871,6 +852,37 @@ def run_early_edge_sweep(bars: pd.DataFrame, out_json: str | Path) -> dict:
         momentum_min_r=1.0,
         max_trades_per_day=3,
     )
+
+    # Single-pass feature precomputation across all NSE symbols (100x faster than 36 full runs!)
+    tf_series = bars["timeframe"].astype(str) if "timeframe" in bars.columns else pd.Series("5m", index=bars.index)
+    sym_series = bars["symbol"].astype(str).str.upper().str.strip()
+    precomp_exop: list[tuple[str, str, pd.DataFrame]] = []
+    precomp_full: list[tuple[str, str, pd.DataFrame]] = []
+    cand_syms: set[str] = set()
+    for (sym, tf), raw_grp in bars.groupby([sym_series, tf_series], sort=False):
+        if len(raw_grp) < 2:
+            continue
+        g_ex = add_features(raw_grp, ebase)
+        if len(g_ex) < 2:
+            continue
+        has_cand = bool(
+            (
+                (g_ex["rvol"] >= 9.5)
+                & (g_ex["turnover"] >= 1_500_000.0)
+                & (g_ex["atr_mult"] >= 4.0)
+                & g_ex["above_all3"]
+            ).any()
+        )
+        if not has_cand and str(sym) not in EXPLOSIVE_GOLD:
+            continue
+        cand_syms.add(str(sym))
+        precomp_exop.append((sym, tf, g_ex))
+        g_fu = g_ex.copy()
+        g_fu["prior_session_high"] = g_fu.groupby("session", sort=False)["high"].transform(
+            lambda s: s.shift(1).expanding().max()
+        )
+        precomp_full.append((sym, tf, g_fu))
+    sub = bars.head(1)  # unused when precomputed_groups is passed
 
     variants: list[tuple[str, StrategyConfig]] = [
         # Control: current H25
@@ -918,7 +930,15 @@ def run_early_edge_sweep(bars: pd.DataFrame, out_json: str | Path) -> dict:
         ("I35_fc2_rv15_atr5_bv5d15_sh05_ret5d0_adt25", replace(ebase, first_cross_max_bars=2, session_high_buffer_pct=0.005, max_prior_5d_return_pct=0.00, max_avg_daily_turnover_cr=25.0)),
     ]
 
-    results = [_eval_early_variant(sub, name, c) for name, c in variants]
+    results = [
+        _eval_early_variant(
+            sub,
+            name,
+            c,
+            precomputed_groups=precomp_full if c.session_high_exclude_open_until is None else precomp_exop,
+        )
+        for name, c in variants
+    ]
     out = {
         "total_symbols": total_symbols,
         "candidate_symbols": len(cand_syms),
