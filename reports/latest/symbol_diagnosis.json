@@ -1,0 +1,5307 @@
+{
+  "symbol": "WCIL",
+  "in_nse_all": true,
+  "nse_source": "NSE official EQUITY_L.csv (2458 EQ symbols)",
+  "rows_loaded": 2738,
+  "sessions_count": 39,
+  "first_session": "2026-10-26",
+  "last_session": "2026-12-21",
+  "requested_session": "2026-12-21",
+  "audited_session": "2026-12-21",
+  "requested_session_present": true,
+  "daily_tail": [
+    {
+      "session": "2026-12-01",
+      "bars": 71,
+      "vol": 67506.0,
+      "turn_cr": 0.514428,
+      "hi": 77.290001,
+      "lo": 75.43,
+      "cl": 75.959999,
+      "dry5": 0.98725,
+      "dry3": 0.836826,
+      "pdr": 0.039033,
+      "ret10": -0.169051,
+      "adt_cr": 1.739155
+    },
+    {
+      "session": "2026-12-02",
+      "bars": 68,
+      "vol": 191793.0,
+      "turn_cr": 1.447125,
+      "hi": 76.639999,
+      "lo": 75.010002,
+      "cl": 75.43,
+      "dry5": 0.969202,
+      "dry3": 0.644707,
+      "pdr": 0.024487,
+      "ret10": -0.139653,
+      "adt_cr": 1.636106
+    },
+    {
+      "session": "2026-12-03",
+      "bars": 70,
+      "vol": 106133.0,
+      "turn_cr": 0.79907,
+      "hi": 76.290001,
+      "lo": 75.010002,
+      "cl": 75.25,
+      "dry5": 0.774048,
+      "dry3": 0.804314,
+      "pdr": 0.021609,
+      "ret10": -0.137647,
+      "adt_cr": 1.676884
+    },
+    {
+      "session": "2026-12-04",
+      "bars": 67,
+      "vol": 59305.0,
+      "turn_cr": 0.443217,
+      "hi": 75.169998,
+      "lo": 74.309998,
+      "cl": 74.68,
+      "dry5": 0.706179,
+      "dry3": 0.643507,
+      "pdr": 0.01701,
+      "ret10": -0.105125,
+      "adt_cr": 1.590869
+    },
+    {
+      "session": "2026-12-07",
+      "bars": 74,
+      "vol": 106786.0,
+      "turn_cr": 0.810217,
+      "hi": 76.900002,
+      "lo": 74.690002,
+      "cl": 76.449997,
+      "dry5": 0.694333,
+      "dry3": 0.643366,
+      "pdr": 0.011516,
+      "ret10": -0.068596,
+      "adt_cr": 1.546228
+    },
+    {
+      "session": "2026-12-08",
+      "bars": 72,
+      "vol": 117007.0,
+      "turn_cr": 0.880509,
+      "hi": 77.0,
+      "lo": 74.620003,
+      "cl": 74.900002,
+      "dry5": 0.583175,
+      "dry3": 0.497797,
+      "pdr": 0.028908,
+      "ret10": -0.027354,
+      "adt_cr": 1.509998
+    },
+    {
+      "session": "2026-12-09",
+      "bars": 65,
+      "vol": 42191.0,
+      "turn_cr": 0.317549,
+      "hi": 75.889999,
+      "lo": 74.879997,
+      "cl": 75.400002,
+      "dry5": 0.636691,
+      "dry3": 0.517036,
+      "pdr": 0.031776,
+      "ret10": -0.037399,
+      "adt_cr": 1.502383
+    },
+    {
+      "session": "2026-12-10",
+      "bars": 72,
+      "vol": 54820.0,
+      "turn_cr": 0.409385,
+      "hi": 75.989998,
+      "lo": 74.400002,
+      "cl": 74.790001,
+      "dry5": 0.533856,
+      "dry3": 0.548563,
+      "pdr": 0.013395,
+      "ret10": 0.005601,
+      "adt_cr": 1.300615
+    },
+    {
+      "session": "2026-12-11",
+      "bars": 67,
+      "vol": 214411.0,
+      "turn_cr": 1.620583,
+      "hi": 76.900002,
+      "lo": 73.699997,
+      "cl": 75.489998,
+      "dry5": 0.503693,
+      "dry3": 0.472669,
+      "pdr": 0.021259,
+      "ret10": -0.001602,
+      "adt_cr": 1.19415
+    },
+    {
+      "session": "2026-12-14",
+      "bars": 73,
+      "vol": 70228.0,
+      "turn_cr": 0.52634,
+      "hi": 76.099998,
+      "lo": 74.059998,
+      "cl": 75.029999,
+      "dry5": 0.692533,
+      "dry3": 0.6716,
+      "pdr": 0.04239,
+      "ret10": 0.014378,
+      "adt_cr": 1.208645
+    },
+    {
+      "session": "2026-12-15",
+      "bars": 68,
+      "vol": 71040.0,
+      "turn_cr": 0.530773,
+      "hi": 75.949997,
+      "lo": 73.860001,
+      "cl": 74.650002,
+      "dry5": 0.666883,
+      "dry3": 0.75663,
+      "pdr": 0.027189,
+      "ret10": -0.013931,
+      "adt_cr": 1.156173
+    },
+    {
+      "session": "2026-12-16",
+      "bars": 68,
+      "vol": 51378.0,
+      "turn_cr": 0.380085,
+      "hi": 74.900002,
+      "lo": 73.650002,
+      "cl": 73.82,
+      "dry5": 0.611715,
+      "dry3": 0.801041,
+      "pdr": 0.027997,
+      "ret10": -0.017246,
+      "adt_cr": 1.137529
+    },
+    {
+      "session": "2026-12-17",
+      "bars": 70,
+      "vol": 46807.0,
+      "turn_cr": 0.345774,
+      "hi": 74.5,
+      "lo": 73.010002,
+      "cl": 73.730003,
+      "dry5": 0.626998,
+      "dry3": 0.435862,
+      "pdr": 0.016933,
+      "ret10": -0.021344,
+      "adt_cr": 1.128036
+    },
+    {
+      "session": "2026-12-18",
+      "bars": 75,
+      "vol": 365050.0,
+      "turn_cr": 2.758016,
+      "hi": 83.959999,
+      "lo": 73.010002,
+      "cl": 76.0,
+      "dry5": 0.625834,
+      "dry3": 0.388908,
+      "pdr": 0.020209,
+      "ret10": -0.020199,
+      "adt_cr": 1.105947
+    },
+    {
+      "session": "2026-12-21",
+      "bars": 75,
+      "vol": 11003552.0,
+      "turn_cr": 97.380169,
+      "hi": 93.5,
+      "lo": 76.0,
+      "cl": 88.349998,
+      "dry5": 0.790037,
+      "dry3": 1.009019,
+      "pdr": 0.144079,
+      "ret10": 0.017675,
+      "adt_cr": 1.160332
+    }
+  ],
+  "bars": [
+    {
+      "timestamp": "2026-12-21 11:45:00",
+      "slot": "11:45",
+      "O": 77.279999,
+      "H": 77.279999,
+      "L": 77.209999,
+      "C": 77.230003,
+      "V": 240.0,
+      "turn_L": 0.185352,
+      "rvol": 0.030948,
+      "vwap": 77.395375,
+      "ema9": 77.427783,
+      "ema15": 77.423428,
+      "core_qualify": false,
+      "early_qualify": false,
+      "core_audit": {
+        "track": "core_confirm_high",
+        "passed": false,
+        "failed_filters": [
+          "rvol",
+          "turnover_cr",
+          "prior_12b_breakout",
+          "session_high_break",
+          "body_pct",
+          "body_to_range",
+          "close_pos",
+          "candle_risk_pct",
+          "atr_mult",
+          "above_vwap",
+          "ema_trend_ok",
+          "dry_ratio"
+        ],
+        "checks": {
+          "rvol": {
+            "ok": false,
+            "val": 0.030948,
+            "req": ">=15.0"
+          },
+          "min_close": {
+            "ok": true,
+            "val": 77.230003,
+            "req": ">=10.0"
+          },
+          "turnover_cr": {
+            "ok": false,
+            "val": 0.001854,
+            "req": ">=1.00Cr"
+          },
+          "prior_12b_breakout": {
+            "ok": false,
+            "val": -0.00911,
+            "req": ">0.0150"
+          },
+          "session_high_break": {
+            "ok": false,
+            "val": -0.009872,
+            "req": ">0.0150 (prior_session_high)"
+          },
+          "body_pct": {
+            "ok": false,
+            "val": -0.000647,
+            "req": ">=0.0150"
+          },
+          "body_to_range": {
+            "ok": false,
+            "val": -0.714223,
+            "req": ">=0.50"
+          },
+          "close_pos": {
+            "ok": false,
+            "val": 0.285777,
+            "req": ">=0.70"
+          },
+          "candle_risk_pct": {
+            "ok": false,
+            "val": 0.000459,
+            "req": "[0.010, 0.032]"
+          },
+          "atr_mult": {
+            "ok": false,
+            "val": 0.393577,
+            "req": ">=5.0x"
+          },
+          "prior_atr_pct": {
+            "ok": true,
+            "val": 0.002304,
+            "req": ">=0.0020"
+          },
+          "above_vwap": {
+            "ok": false,
+            "val": -0.002137,
+            "req": ">0"
+          },
+          "max_vwap_ext_pct": {
+            "ok": true,
+            "val": -0.002137,
+            "req": "<=0.0350"
+          },
+          "ema_trend_ok": {
+            "ok": false,
+            "val": false,
+            "req": "close>ema9&15 & ema9>=ema20"
+          },
+          "coil_spread_pct": {
+            "ok": true,
+            "val": 0.001055,
+            "req": "<=0.0080 (coil_spread_pct)"
+          },
+          "dry_ratio": {
+            "ok": false,
+            "val": 0.790037,
+            "req": "<=0.65 (5d)"
+          },
+          "prev_day_range_pct": {
+            "ok": true,
+            "val": 0.144079,
+            "req": ">=0.0200"
+          },
+          "prior_10d_return_pct": {
+            "ok": true,
+            "val": 0.017675,
+            "req": ">=0.0000"
+          },
+          "time_window": {
+            "ok": true,
+            "val": "11:45",
+            "req": "10:00-14:30 (no 12:30-13:30)"
+          }
+        }
+      },
+      "early_audit": {
+        "track": "early_2bar_close",
+        "passed": false,
+        "failed_filters": [
+          "rvol",
+          "turnover_cr",
+          "prior_12b_breakout",
+          "session_high_break",
+          "body_pct",
+          "body_to_range",
+          "close_pos",
+          "candle_risk_pct",
+          "atr_mult",
+          "above_vwap",
+          "ema_trend_ok",
+          "bars_above_all3",
+          "prev_bar_rvol",
+          "vol_accel_ratio",
+          "close_gt_prev_high",
+          "dry_ratio",
+          "bar_vol_pct_of_5d_daily"
+        ],
+        "checks": {
+          "rvol": {
+            "ok": false,
+            "val": 0.030948,
+            "req": ">=15.0"
+          },
+          "min_close": {
+            "ok": true,
+            "val": 77.230003,
+            "req": ">=10.0"
+          },
+          "turnover_cr": {
+            "ok": false,
+            "val": 0.001854,
+            "req": ">=0.50Cr"
+          },
+          "prior_12b_breakout": {
+            "ok": false,
+            "val": -0.00911,
+            "req": ">0.0050"
+          },
+          "session_high_break": {
+            "ok": false,
+            "val": -0.009872,
+            "req": ">0.0050 (prior_session_high_ex_open)"
+          },
+          "body_pct": {
+            "ok": false,
+            "val": -0.000647,
+            "req": ">=0.0150"
+          },
+          "body_to_range": {
+            "ok": false,
+            "val": -0.714223,
+            "req": ">=0.50"
+          },
+          "close_pos": {
+            "ok": false,
+            "val": 0.285777,
+            "req": ">=0.65"
+          },
+          "candle_risk_pct": {
+            "ok": false,
+            "val": 0.000459,
+            "req": "[0.010, 0.045]"
+          },
+          "atr_mult": {
+            "ok": false,
+            "val": 0.393577,
+            "req": ">=4.0x"
+          },
+          "prior_atr_pct": {
+            "ok": true,
+            "val": 0.002304,
+            "req": ">=0.0020"
+          },
+          "above_vwap": {
+            "ok": false,
+            "val": -0.002137,
+            "req": ">0"
+          },
+          "max_vwap_ext_pct": {
+            "ok": true,
+            "val": -0.002137,
+            "req": "<=0.0650"
+          },
+          "ema_trend_ok": {
+            "ok": false,
+            "val": false,
+            "req": "close>ema9&15 & ema9>=ema20"
+          },
+          "coil_spread_pct": {
+            "ok": true,
+            "val": 0.001945,
+            "req": "<=0.0070 (prev_coil_spread_pct)"
+          },
+          "bars_above_all3": {
+            "ok": false,
+            "val": 0,
+            "req": "[1, 4]"
+          },
+          "prev_bar_rvol": {
+            "ok": false,
+            "val": 0.336946,
+            "req": ">=5.0"
+          },
+          "vol_accel_ratio": {
+            "ok": false,
+            "val": 0.092414,
+            "req": ">=1.5"
+          },
+          "close_gt_prev_high": {
+            "ok": false,
+            "val": -0.139999,
+            "req": ">0"
+          },
+          "dry_ratio": {
+            "ok": false,
+            "val": 0.790037,
+            "req": "<=0.65 (min_3d_5d)"
+          },
+          "bar_vol_pct_of_5d_daily": {
+            "ok": false,
+            "val": 0.001985,
+            "req": ">=0.50"
+          },
+          "avg_daily_turnover_cr": {
+            "ok": true,
+            "val": 1.160332,
+            "req": "<=25.0Cr"
+          },
+          "prev_day_range_pct": {
+            "ok": true,
+            "val": 0.144079,
+            "req": ">=0.0200"
+          },
+          "time_window": {
+            "ok": true,
+            "val": "11:45",
+            "req": "10:00-14:30 (no 12:30-13:30)"
+          }
+        }
+      }
+    },
+    {
+      "timestamp": "2026-12-21 11:50:00",
+      "slot": "11:50",
+      "O": 77.279999,
+      "H": 77.279999,
+      "L": 77.18,
+      "C": 77.199997,
+      "V": 1088.0,
+      "turn_L": 0.839936,
+      "rvol": 0.140458,
+      "vwap": 77.393063,
+      "ema9": 77.382226,
+      "ema15": 77.395499,
+      "core_qualify": false,
+      "early_qualify": false,
+      "core_audit": {
+        "track": "core_confirm_high",
+        "passed": false,
+        "failed_filters": [
+          "rvol",
+          "turnover_cr",
+          "prior_12b_breakout",
+          "session_high_break",
+          "body_pct",
+          "body_to_range",
+          "close_pos",
+          "candle_risk_pct",
+          "atr_mult",
+          "above_vwap",
+          "ema_trend_ok",
+          "dry_ratio"
+        ],
+        "checks": {
+          "rvol": {
+            "ok": false,
+            "val": 0.140458,
+            "req": ">=15.0"
+          },
+          "min_close": {
+            "ok": true,
+            "val": 77.199997,
+            "req": ">=10.0"
+          },
+          "turnover_cr": {
+            "ok": false,
+            "val": 0.008399,
+            "req": ">=1.00Cr"
+          },
+          "prior_12b_breakout": {
+            "ok": false,
+            "val": -0.009495,
+            "req": ">0.0150"
+          },
+          "session_high_break": {
+            "ok": false,
+            "val": -0.010256,
+            "req": ">0.0150 (prior_session_high)"
+          },
+          "body_pct": {
+            "ok": false,
+            "val": -0.001035,
+            "req": ">=0.0150"
+          },
+          "body_to_range": {
+            "ok": false,
+            "val": -0.800031,
+            "req": ">=0.50"
+          },
+          "close_pos": {
+            "ok": false,
+            "val": 0.199969,
+            "req": ">=0.70"
+          },
+          "candle_risk_pct": {
+            "ok": false,
+            "val": 0.000459,
+            "req": "[0.010, 0.032]"
+          },
+          "atr_mult": {
+            "ok": false,
+            "val": 0.624997,
+            "req": ">=5.0x"
+          },
+          "prior_atr_pct": {
+            "ok": true,
+            "val": 0.002072,
+            "req": ">=0.0020"
+          },
+          "above_vwap": {
+            "ok": false,
+            "val": -0.002495,
+            "req": ">0"
+          },
+          "max_vwap_ext_pct": {
+            "ok": true,
+            "val": -0.002495,
+            "req": "<=0.0350"
+          },
+          "ema_trend_ok": {
+            "ok": false,
+            "val": false,
+            "req": "close>ema9&15 & ema9>=ema20"
+          },
+          "coil_spread_pct": {
+            "ok": true,
+            "val": 0.00042,
+            "req": "<=0.0080 (coil_spread_pct)"
+          },
+          "dry_ratio": {
+            "ok": false,
+            "val": 0.790037,
+            "req": "<=0.65 (5d)"
+          },
+          "prev_day_range_pct": {
+            "ok": true,
+            "val": 0.144079,
+            "req": ">=0.0200"
+          },
+          "prior_10d_return_pct": {
+            "ok": true,
+            "val": 0.017675,
+            "req": ">=0.0000"
+          },
+          "time_window": {
+            "ok": true,
+            "val": "11:50",
+            "req": "10:00-14:30 (no 12:30-13:30)"
+          }
+        }
+      },
+      "early_audit": {
+        "track": "early_2bar_close",
+        "passed": false,
+        "failed_filters": [
+          "rvol",
+          "turnover_cr",
+          "prior_12b_breakout",
+          "session_high_break",
+          "body_pct",
+          "body_to_range",
+          "close_pos",
+          "candle_risk_pct",
+          "atr_mult",
+          "above_vwap",
+          "ema_trend_ok",
+          "bars_above_all3",
+          "prev_bar_rvol",
+          "close_gt_prev_high",
+          "dry_ratio",
+          "bar_vol_pct_of_5d_daily"
+        ],
+        "checks": {
+          "rvol": {
+            "ok": false,
+            "val": 0.140458,
+            "req": ">=15.0"
+          },
+          "min_close": {
+            "ok": true,
+            "val": 77.199997,
+            "req": ">=10.0"
+          },
+          "turnover_cr": {
+            "ok": false,
+            "val": 0.008399,
+            "req": ">=0.50Cr"
+          },
+          "prior_12b_breakout": {
+            "ok": false,
+            "val": -0.009495,
+            "req": ">0.0050"
+          },
+          "session_high_break": {
+            "ok": false,
+            "val": -0.010256,
+            "req": ">0.0050 (prior_session_high_ex_open)"
+          },
+          "body_pct": {
+            "ok": false,
+            "val": -0.001035,
+            "req": ">=0.0150"
+          },
+          "body_to_range": {
+            "ok": false,
+            "val": -0.800031,
+            "req": ">=0.50"
+          },
+          "close_pos": {
+            "ok": false,
+            "val": 0.199969,
+            "req": ">=0.65"
+          },
+          "candle_risk_pct": {
+            "ok": false,
+            "val": 0.000459,
+            "req": "[0.010, 0.045]"
+          },
+          "atr_mult": {
+            "ok": false,
+            "val": 0.624997,
+            "req": ">=4.0x"
+          },
+          "prior_atr_pct": {
+            "ok": true,
+            "val": 0.002072,
+            "req": ">=0.0020"
+          },
+          "above_vwap": {
+            "ok": false,
+            "val": -0.002495,
+            "req": ">0"
+          },
+          "max_vwap_ext_pct": {
+            "ok": true,
+            "val": -0.002495,
+            "req": "<=0.0650"
+          },
+          "ema_trend_ok": {
+            "ok": false,
+            "val": false,
+            "req": "close>ema9&15 & ema9>=ema20"
+          },
+          "coil_spread_pct": {
+            "ok": true,
+            "val": 0.001055,
+            "req": "<=0.0070 (prev_coil_spread_pct)"
+          },
+          "bars_above_all3": {
+            "ok": false,
+            "val": 0,
+            "req": "[1, 4]"
+          },
+          "prev_bar_rvol": {
+            "ok": false,
+            "val": 0.030948,
+            "req": ">=5.0"
+          },
+          "vol_accel_ratio": {
+            "ok": true,
+            "val": 4.533333,
+            "req": ">=1.5"
+          },
+          "close_gt_prev_high": {
+            "ok": false,
+            "val": -0.080002,
+            "req": ">0"
+          },
+          "dry_ratio": {
+            "ok": false,
+            "val": 0.790037,
+            "req": "<=0.65 (min_3d_5d)"
+          },
+          "bar_vol_pct_of_5d_daily": {
+            "ok": false,
+            "val": 0.008999,
+            "req": ">=0.50"
+          },
+          "avg_daily_turnover_cr": {
+            "ok": true,
+            "val": 1.160332,
+            "req": "<=25.0Cr"
+          },
+          "prev_day_range_pct": {
+            "ok": true,
+            "val": 0.144079,
+            "req": ">=0.0200"
+          },
+          "time_window": {
+            "ok": true,
+            "val": "11:50",
+            "req": "10:00-14:30 (no 12:30-13:30)"
+          }
+        }
+      }
+    },
+    {
+      "timestamp": "2026-12-21 11:55:00",
+      "slot": "11:55",
+      "O": 77.190002,
+      "H": 77.190002,
+      "L": 77.160004,
+      "C": 77.160004,
+      "V": 486.0,
+      "turn_L": 0.374998,
+      "rvol": 0.062645,
+      "vwap": 77.391757,
+      "ema9": 77.337782,
+      "ema15": 77.366063,
+      "core_qualify": false,
+      "early_qualify": false,
+      "core_audit": {
+        "track": "core_confirm_high",
+        "passed": false,
+        "failed_filters": [
+          "rvol",
+          "turnover_cr",
+          "prior_12b_breakout",
+          "session_high_break",
+          "body_pct",
+          "body_to_range",
+          "close_pos",
+          "candle_risk_pct",
+          "atr_mult",
+          "above_vwap",
+          "ema_trend_ok",
+          "dry_ratio"
+        ],
+        "checks": {
+          "rvol": {
+            "ok": false,
+            "val": 0.062645,
+            "req": ">=15.0"
+          },
+          "min_close": {
+            "ok": true,
+            "val": 77.160004,
+            "req": ">=10.0"
+          },
+          "turnover_cr": {
+            "ok": false,
+            "val": 0.00375,
+            "req": ">=1.00Cr"
+          },
+          "prior_12b_breakout": {
+            "ok": false,
+            "val": -0.010008,
+            "req": ">0.0150"
+          },
+          "session_high_break": {
+            "ok": false,
+            "val": -0.010769,
+            "req": ">0.0150 (prior_session_high)"
+          },
+          "body_pct": {
+            "ok": false,
+            "val": -0.000389,
+            "req": ">=0.0150"
+          },
+          "body_to_range": {
+            "ok": false,
+            "val": -1.0,
+            "req": ">=0.50"
+          },
+          "close_pos": {
+            "ok": false,
+            "val": 0.0,
+            "req": ">=0.70"
+          },
+          "candle_risk_pct": {
+            "ok": false,
+            "val": 0.0002,
+            "req": "[0.010, 0.032]"
+          },
+          "atr_mult": {
+            "ok": false,
+            "val": 0.192655,
+            "req": ">=5.0x"
+          },
+          "prior_atr_pct": {
+            "ok": true,
+            "val": 0.002017,
+            "req": ">=0.0020"
+          },
+          "above_vwap": {
+            "ok": false,
+            "val": -0.002995,
+            "req": ">0"
+          },
+          "max_vwap_ext_pct": {
+            "ok": true,
+            "val": -0.002995,
+            "req": "<=0.0350"
+          },
+          "ema_trend_ok": {
+            "ok": false,
+            "val": false,
+            "req": "close>ema9&15 & ema9>=ema20"
+          },
+          "coil_spread_pct": {
+            "ok": true,
+            "val": 0.000172,
+            "req": "<=0.0080 (coil_spread_pct)"
+          },
+          "dry_ratio": {
+            "ok": false,
+            "val": 0.790037,
+            "req": "<=0.65 (5d)"
+          },
+          "prev_day_range_pct": {
+            "ok": true,
+            "val": 0.144079,
+            "req": ">=0.0200"
+          },
+          "prior_10d_return_pct": {
+            "ok": true,
+            "val": 0.017675,
+            "req": ">=0.0000"
+          },
+          "time_window": {
+            "ok": true,
+            "val": "11:55",
+            "req": "10:00-14:30 (no 12:30-13:30)"
+          }
+        }
+      },
+      "early_audit": {
+        "track": "early_2bar_close",
+        "passed": false,
+        "failed_filters": [
+          "rvol",
+          "turnover_cr",
+          "prior_12b_breakout",
+          "session_high_break",
+          "body_pct",
+          "body_to_range",
+          "close_pos",
+          "candle_risk_pct",
+          "atr_mult",
+          "above_vwap",
+          "ema_trend_ok",
+          "bars_above_all3",
+          "prev_bar_rvol",
+          "vol_accel_ratio",
+          "close_gt_prev_high",
+          "dry_ratio",
+          "bar_vol_pct_of_5d_daily"
+        ],
+        "checks": {
+          "rvol": {
+            "ok": false,
+            "val": 0.062645,
+            "req": ">=15.0"
+          },
+          "min_close": {
+            "ok": true,
+            "val": 77.160004,
+            "req": ">=10.0"
+          },
+          "turnover_cr": {
+            "ok": false,
+            "val": 0.00375,
+            "req": ">=0.50Cr"
+          },
+          "prior_12b_breakout": {
+            "ok": false,
+            "val": -0.010008,
+            "req": ">0.0050"
+          },
+          "session_high_break": {
+            "ok": false,
+            "val": -0.010769,
+            "req": ">0.0050 (prior_session_high_ex_open)"
+          },
+          "body_pct": {
+            "ok": false,
+            "val": -0.000389,
+            "req": ">=0.0150"
+          },
+          "body_to_range": {
+            "ok": false,
+            "val": -1.0,
+            "req": ">=0.50"
+          },
+          "close_pos": {
+            "ok": false,
+            "val": 0.0,
+            "req": ">=0.65"
+          },
+          "candle_risk_pct": {
+            "ok": false,
+            "val": 0.0002,
+            "req": "[0.010, 0.045]"
+          },
+          "atr_mult": {
+            "ok": false,
+            "val": 0.192655,
+            "req": ">=4.0x"
+          },
+          "prior_atr_pct": {
+            "ok": true,
+            "val": 0.002017,
+            "req": ">=0.0020"
+          },
+          "above_vwap": {
+            "ok": false,
+            "val": -0.002995,
+            "req": ">0"
+          },
+          "max_vwap_ext_pct": {
+            "ok": true,
+            "val": -0.002995,
+            "req": "<=0.0650"
+          },
+          "ema_trend_ok": {
+            "ok": false,
+            "val": false,
+            "req": "close>ema9&15 & ema9>=ema20"
+          },
+          "coil_spread_pct": {
+            "ok": true,
+            "val": 0.00042,
+            "req": "<=0.0070 (prev_coil_spread_pct)"
+          },
+          "bars_above_all3": {
+            "ok": false,
+            "val": 0,
+            "req": "[1, 4]"
+          },
+          "prev_bar_rvol": {
+            "ok": false,
+            "val": 0.140458,
+            "req": ">=5.0"
+          },
+          "vol_accel_ratio": {
+            "ok": false,
+            "val": 0.446691,
+            "req": ">=1.5"
+          },
+          "close_gt_prev_high": {
+            "ok": false,
+            "val": -0.119995,
+            "req": ">0"
+          },
+          "dry_ratio": {
+            "ok": false,
+            "val": 0.790037,
+            "req": "<=0.65 (min_3d_5d)"
+          },
+          "bar_vol_pct_of_5d_daily": {
+            "ok": false,
+            "val": 0.00402,
+            "req": ">=0.50"
+          },
+          "avg_daily_turnover_cr": {
+            "ok": true,
+            "val": 1.160332,
+            "req": "<=25.0Cr"
+          },
+          "prev_day_range_pct": {
+            "ok": true,
+            "val": 0.144079,
+            "req": ">=0.0200"
+          },
+          "time_window": {
+            "ok": true,
+            "val": "11:55",
+            "req": "10:00-14:30 (no 12:30-13:30)"
+          }
+        }
+      }
+    },
+    {
+      "timestamp": "2026-12-21 12:00:00",
+      "slot": "12:00",
+      "O": 77.199997,
+      "H": 77.199997,
+      "L": 77.150002,
+      "C": 77.199997,
+      "V": 820.0,
+      "turn_L": 0.63304,
+      "rvol": 0.105615,
+      "vwap": 77.389719,
+      "ema9": 77.310225,
+      "ema15": 77.345304,
+      "core_qualify": false,
+      "early_qualify": false,
+      "core_audit": {
+        "track": "core_confirm_high",
+        "passed": false,
+        "failed_filters": [
+          "rvol",
+          "turnover_cr",
+          "prior_12b_breakout",
+          "session_high_break",
+          "body_pct",
+          "body_to_range",
+          "candle_risk_pct",
+          "atr_mult",
+          "prior_atr_pct",
+          "above_vwap",
+          "ema_trend_ok",
+          "dry_ratio"
+        ],
+        "checks": {
+          "rvol": {
+            "ok": false,
+            "val": 0.105615,
+            "req": ">=15.0"
+          },
+          "min_close": {
+            "ok": true,
+            "val": 77.199997,
+            "req": ">=10.0"
+          },
+          "turnover_cr": {
+            "ok": false,
+            "val": 0.00633,
+            "req": ">=1.00Cr"
+          },
+          "prior_12b_breakout": {
+            "ok": false,
+            "val": -0.009495,
+            "req": ">0.0150"
+          },
+          "session_high_break": {
+            "ok": false,
+            "val": -0.010256,
+            "req": ">0.0150 (prior_session_high)"
+          },
+          "body_pct": {
+            "ok": false,
+            "val": 0.0,
+            "req": ">=0.0150"
+          },
+          "body_to_range": {
+            "ok": false,
+            "val": 0.0,
+            "req": ">=0.50"
+          },
+          "close_pos": {
+            "ok": true,
+            "val": 1.0,
+            "req": ">=0.70"
+          },
+          "candle_risk_pct": {
+            "ok": false,
+            "val": 0.000847,
+            "req": "[0.010, 0.032]"
+          },
+          "atr_mult": {
+            "ok": false,
+            "val": 0.3448,
+            "req": ">=5.0x"
+          },
+          "prior_atr_pct": {
+            "ok": false,
+            "val": 0.001879,
+            "req": ">=0.0020"
+          },
+          "above_vwap": {
+            "ok": false,
+            "val": -0.002452,
+            "req": ">0"
+          },
+          "max_vwap_ext_pct": {
+            "ok": true,
+            "val": -0.002452,
+            "req": "<=0.0350"
+          },
+          "ema_trend_ok": {
+            "ok": false,
+            "val": false,
+            "req": "close>ema9&15 & ema9>=ema20"
+          },
+          "coil_spread_pct": {
+            "ok": true,
+            "val": 0.0007,
+            "req": "<=0.0080 (coil_spread_pct)"
+          },
+          "dry_ratio": {
+            "ok": false,
+            "val": 0.790037,
+            "req": "<=0.65 (5d)"
+          },
+          "prev_day_range_pct": {
+            "ok": true,
+            "val": 0.144079,
+            "req": ">=0.0200"
+          },
+          "prior_10d_return_pct": {
+            "ok": true,
+            "val": 0.017675,
+            "req": ">=0.0000"
+          },
+          "time_window": {
+            "ok": true,
+            "val": "12:00",
+            "req": "10:00-14:30 (no 12:30-13:30)"
+          }
+        }
+      },
+      "early_audit": {
+        "track": "early_2bar_close",
+        "passed": false,
+        "failed_filters": [
+          "rvol",
+          "turnover_cr",
+          "prior_12b_breakout",
+          "session_high_break",
+          "body_pct",
+          "body_to_range",
+          "candle_risk_pct",
+          "atr_mult",
+          "prior_atr_pct",
+          "above_vwap",
+          "ema_trend_ok",
+          "bars_above_all3",
+          "prev_bar_rvol",
+          "dry_ratio",
+          "bar_vol_pct_of_5d_daily"
+        ],
+        "checks": {
+          "rvol": {
+            "ok": false,
+            "val": 0.105615,
+            "req": ">=15.0"
+          },
+          "min_close": {
+            "ok": true,
+            "val": 77.199997,
+            "req": ">=10.0"
+          },
+          "turnover_cr": {
+            "ok": false,
+            "val": 0.00633,
+            "req": ">=0.50Cr"
+          },
+          "prior_12b_breakout": {
+            "ok": false,
+            "val": -0.009495,
+            "req": ">0.0050"
+          },
+          "session_high_break": {
+            "ok": false,
+            "val": -0.010256,
+            "req": ">0.0050 (prior_session_high_ex_open)"
+          },
+          "body_pct": {
+            "ok": false,
+            "val": 0.0,
+            "req": ">=0.0150"
+          },
+          "body_to_range": {
+            "ok": false,
+            "val": 0.0,
+            "req": ">=0.50"
+          },
+          "close_pos": {
+            "ok": true,
+            "val": 1.0,
+            "req": ">=0.65"
+          },
+          "candle_risk_pct": {
+            "ok": false,
+            "val": 0.000847,
+            "req": "[0.010, 0.045]"
+          },
+          "atr_mult": {
+            "ok": false,
+            "val": 0.3448,
+            "req": ">=4.0x"
+          },
+          "prior_atr_pct": {
+            "ok": false,
+            "val": 0.001879,
+            "req": ">=0.0020"
+          },
+          "above_vwap": {
+            "ok": false,
+            "val": -0.002452,
+            "req": ">0"
+          },
+          "max_vwap_ext_pct": {
+            "ok": true,
+            "val": -0.002452,
+            "req": "<=0.0650"
+          },
+          "ema_trend_ok": {
+            "ok": false,
+            "val": false,
+            "req": "close>ema9&15 & ema9>=ema20"
+          },
+          "coil_spread_pct": {
+            "ok": true,
+            "val": 0.000172,
+            "req": "<=0.0070 (prev_coil_spread_pct)"
+          },
+          "bars_above_all3": {
+            "ok": false,
+            "val": 0,
+            "req": "[1, 4]"
+          },
+          "prev_bar_rvol": {
+            "ok": false,
+            "val": 0.062645,
+            "req": ">=5.0"
+          },
+          "vol_accel_ratio": {
+            "ok": true,
+            "val": 1.687243,
+            "req": ">=1.5"
+          },
+          "close_gt_prev_high": {
+            "ok": true,
+            "val": 0.009995,
+            "req": ">0"
+          },
+          "dry_ratio": {
+            "ok": false,
+            "val": 0.790037,
+            "req": "<=0.65 (min_3d_5d)"
+          },
+          "bar_vol_pct_of_5d_daily": {
+            "ok": false,
+            "val": 0.006782,
+            "req": ">=0.50"
+          },
+          "avg_daily_turnover_cr": {
+            "ok": true,
+            "val": 1.160332,
+            "req": "<=25.0Cr"
+          },
+          "prev_day_range_pct": {
+            "ok": true,
+            "val": 0.144079,
+            "req": ">=0.0200"
+          },
+          "time_window": {
+            "ok": true,
+            "val": "12:00",
+            "req": "10:00-14:30 (no 12:30-13:30)"
+          }
+        }
+      }
+    },
+    {
+      "timestamp": "2026-12-21 12:05:00",
+      "slot": "12:05",
+      "O": 77.349998,
+      "H": 77.980003,
+      "L": 77.349998,
+      "C": 77.940002,
+      "V": 2195.0,
+      "turn_L": 1.710783,
+      "rvol": 0.28216,
+      "vwap": 77.39908,
+      "ema9": 77.43618,
+      "ema15": 77.419642,
+      "core_qualify": false,
+      "early_qualify": false,
+      "core_audit": {
+        "track": "core_confirm_high",
+        "passed": false,
+        "failed_filters": [
+          "rvol",
+          "turnover_cr",
+          "prior_12b_breakout",
+          "session_high_break",
+          "body_pct",
+          "candle_risk_pct",
+          "atr_mult",
+          "prior_atr_pct",
+          "dry_ratio"
+        ],
+        "checks": {
+          "rvol": {
+            "ok": false,
+            "val": 0.28216,
+            "req": ">=15.0"
+          },
+          "min_close": {
+            "ok": true,
+            "val": 77.940002,
+            "req": ">=10.0"
+          },
+          "turnover_cr": {
+            "ok": false,
+            "val": 0.017108,
+            "req": ">=1.00Cr"
+          },
+          "prior_12b_breakout": {
+            "ok": false,
+            "val": 0.0,
+            "req": ">0.0150"
+          },
+          "session_high_break": {
+            "ok": false,
+            "val": -0.000769,
+            "req": ">0.0150 (prior_session_high)"
+          },
+          "body_pct": {
+            "ok": false,
+            "val": 0.007628,
+            "req": ">=0.0150"
+          },
+          "body_to_range": {
+            "ok": true,
+            "val": 0.936507,
+            "req": ">=0.50"
+          },
+          "close_pos": {
+            "ok": true,
+            "val": 0.936507,
+            "req": ">=0.70"
+          },
+          "candle_risk_pct": {
+            "ok": false,
+            "val": 0.007768,
+            "req": "[0.010, 0.032]"
+          },
+          "atr_mult": {
+            "ok": false,
+            "val": 4.454641,
+            "req": ">=5.0x"
+          },
+          "prior_atr_pct": {
+            "ok": false,
+            "val": 0.001832,
+            "req": ">=0.0020"
+          },
+          "above_vwap": {
+            "ok": true,
+            "val": 0.006989,
+            "req": ">0"
+          },
+          "max_vwap_ext_pct": {
+            "ok": true,
+            "val": 0.006989,
+            "req": "<=0.0350"
+          },
+          "ema_trend_ok": {
+            "ok": true,
+            "val": true,
+            "req": "close>ema9&15 & ema9>=ema20"
+          },
+          "coil_spread_pct": {
+            "ok": true,
+            "val": 0.00103,
+            "req": "<=0.0080 (coil_spread_pct)"
+          },
+          "dry_ratio": {
+            "ok": false,
+            "val": 0.790037,
+            "req": "<=0.65 (5d)"
+          },
+          "prev_day_range_pct": {
+            "ok": true,
+            "val": 0.144079,
+            "req": ">=0.0200"
+          },
+          "prior_10d_return_pct": {
+            "ok": true,
+            "val": 0.017675,
+            "req": ">=0.0000"
+          },
+          "time_window": {
+            "ok": true,
+            "val": "12:05",
+            "req": "10:00-14:30 (no 12:30-13:30)"
+          }
+        }
+      },
+      "early_audit": {
+        "track": "early_2bar_close",
+        "passed": false,
+        "failed_filters": [
+          "rvol",
+          "turnover_cr",
+          "prior_12b_breakout",
+          "session_high_break",
+          "body_pct",
+          "candle_risk_pct",
+          "prior_atr_pct",
+          "prev_bar_rvol",
+          "dry_ratio",
+          "bar_vol_pct_of_5d_daily"
+        ],
+        "checks": {
+          "rvol": {
+            "ok": false,
+            "val": 0.28216,
+            "req": ">=15.0"
+          },
+          "min_close": {
+            "ok": true,
+            "val": 77.940002,
+            "req": ">=10.0"
+          },
+          "turnover_cr": {
+            "ok": false,
+            "val": 0.017108,
+            "req": ">=0.50Cr"
+          },
+          "prior_12b_breakout": {
+            "ok": false,
+            "val": 0.0,
+            "req": ">0.0050"
+          },
+          "session_high_break": {
+            "ok": false,
+            "val": -0.000769,
+            "req": ">0.0050 (prior_session_high_ex_open)"
+          },
+          "body_pct": {
+            "ok": false,
+            "val": 0.007628,
+            "req": ">=0.0150"
+          },
+          "body_to_range": {
+            "ok": true,
+            "val": 0.936507,
+            "req": ">=0.50"
+          },
+          "close_pos": {
+            "ok": true,
+            "val": 0.936507,
+            "req": ">=0.65"
+          },
+          "candle_risk_pct": {
+            "ok": false,
+            "val": 0.007768,
+            "req": "[0.010, 0.045]"
+          },
+          "atr_mult": {
+            "ok": true,
+            "val": 4.454641,
+            "req": ">=4.0x"
+          },
+          "prior_atr_pct": {
+            "ok": false,
+            "val": 0.001832,
+            "req": ">=0.0020"
+          },
+          "above_vwap": {
+            "ok": true,
+            "val": 0.006989,
+            "req": ">0"
+          },
+          "max_vwap_ext_pct": {
+            "ok": true,
+            "val": 0.006989,
+            "req": "<=0.0650"
+          },
+          "ema_trend_ok": {
+            "ok": true,
+            "val": true,
+            "req": "close>ema9&15 & ema9>=ema20"
+          },
+          "coil_spread_pct": {
+            "ok": true,
+            "val": 0.0007,
+            "req": "<=0.0070 (prev_coil_spread_pct)"
+          },
+          "bars_above_all3": {
+            "ok": true,
+            "val": 1,
+            "req": "[1, 4]"
+          },
+          "prev_bar_rvol": {
+            "ok": false,
+            "val": 0.105615,
+            "req": ">=5.0"
+          },
+          "vol_accel_ratio": {
+            "ok": true,
+            "val": 2.676829,
+            "req": ">=1.5"
+          },
+          "close_gt_prev_high": {
+            "ok": true,
+            "val": 0.740005,
+            "req": ">0"
+          },
+          "dry_ratio": {
+            "ok": false,
+            "val": 0.790037,
+            "req": "<=0.65 (min_3d_5d)"
+          },
+          "bar_vol_pct_of_5d_daily": {
+            "ok": false,
+            "val": 0.018155,
+            "req": ">=0.50"
+          },
+          "avg_daily_turnover_cr": {
+            "ok": true,
+            "val": 1.160332,
+            "req": "<=25.0Cr"
+          },
+          "prev_day_range_pct": {
+            "ok": true,
+            "val": 0.144079,
+            "req": ">=0.0200"
+          },
+          "time_window": {
+            "ok": true,
+            "val": "12:05",
+            "req": "10:00-14:30 (no 12:30-13:30)"
+          }
+        }
+      }
+    },
+    {
+      "timestamp": "2026-12-21 12:10:00",
+      "slot": "12:10",
+      "O": 77.949997,
+      "H": 78.080002,
+      "L": 77.949997,
+      "C": 78.059998,
+      "V": 5376.0,
+      "turn_L": 4.196505,
+      "rvol": 0.688001,
+      "vwap": 77.436182,
+      "ema9": 77.560944,
+      "ema15": 77.499686,
+      "core_qualify": false,
+      "early_qualify": false,
+      "core_audit": {
+        "track": "core_confirm_high",
+        "passed": false,
+        "failed_filters": [
+          "rvol",
+          "turnover_cr",
+          "prior_12b_breakout",
+          "session_high_break",
+          "body_pct",
+          "candle_risk_pct",
+          "atr_mult",
+          "dry_ratio"
+        ],
+        "checks": {
+          "rvol": {
+            "ok": false,
+            "val": 0.688001,
+            "req": ">=15.0"
+          },
+          "min_close": {
+            "ok": true,
+            "val": 78.059998,
+            "req": ">=10.0"
+          },
+          "turnover_cr": {
+            "ok": false,
+            "val": 0.041965,
+            "req": ">=1.00Cr"
+          },
+          "prior_12b_breakout": {
+            "ok": false,
+            "val": 0.001026,
+            "req": ">0.0150"
+          },
+          "session_high_break": {
+            "ok": false,
+            "val": 0.000769,
+            "req": ">0.0150 (prior_session_high)"
+          },
+          "body_pct": {
+            "ok": false,
+            "val": 0.001411,
+            "req": ">=0.0150"
+          },
+          "body_to_range": {
+            "ok": true,
+            "val": 0.846127,
+            "req": ">=0.50"
+          },
+          "close_pos": {
+            "ok": true,
+            "val": 0.846127,
+            "req": ">=0.70"
+          },
+          "candle_risk_pct": {
+            "ok": false,
+            "val": 0.001609,
+            "req": "[0.010, 0.032]"
+          },
+          "atr_mult": {
+            "ok": false,
+            "val": 0.686824,
+            "req": ">=5.0x"
+          },
+          "prior_atr_pct": {
+            "ok": true,
+            "val": 0.002429,
+            "req": ">=0.0020"
+          },
+          "above_vwap": {
+            "ok": true,
+            "val": 0.008056,
+            "req": ">0"
+          },
+          "max_vwap_ext_pct": {
+            "ok": true,
+            "val": 0.008056,
+            "req": "<=0.0350"
+          },
+          "ema_trend_ok": {
+            "ok": true,
+            "val": true,
+            "req": "close>ema9&15 & ema9>=ema20"
+          },
+          "coil_spread_pct": {
+            "ok": true,
+            "val": 0.000476,
+            "req": "<=0.0080 (coil_spread_pct)"
+          },
+          "dry_ratio": {
+            "ok": false,
+            "val": 0.790037,
+            "req": "<=0.65 (5d)"
+          },
+          "prev_day_range_pct": {
+            "ok": true,
+            "val": 0.144079,
+            "req": ">=0.0200"
+          },
+          "prior_10d_return_pct": {
+            "ok": true,
+            "val": 0.017675,
+            "req": ">=0.0000"
+          },
+          "time_window": {
+            "ok": true,
+            "val": "12:10",
+            "req": "10:00-14:30 (no 12:30-13:30)"
+          }
+        }
+      },
+      "early_audit": {
+        "track": "early_2bar_close",
+        "passed": false,
+        "failed_filters": [
+          "rvol",
+          "turnover_cr",
+          "prior_12b_breakout",
+          "session_high_break",
+          "body_pct",
+          "candle_risk_pct",
+          "atr_mult",
+          "prev_bar_rvol",
+          "dry_ratio",
+          "bar_vol_pct_of_5d_daily"
+        ],
+        "checks": {
+          "rvol": {
+            "ok": false,
+            "val": 0.688001,
+            "req": ">=15.0"
+          },
+          "min_close": {
+            "ok": true,
+            "val": 78.059998,
+            "req": ">=10.0"
+          },
+          "turnover_cr": {
+            "ok": false,
+            "val": 0.041965,
+            "req": ">=0.50Cr"
+          },
+          "prior_12b_breakout": {
+            "ok": false,
+            "val": 0.001026,
+            "req": ">0.0050"
+          },
+          "session_high_break": {
+            "ok": false,
+            "val": 0.000769,
+            "req": ">0.0050 (prior_session_high_ex_open)"
+          },
+          "body_pct": {
+            "ok": false,
+            "val": 0.001411,
+            "req": ">=0.0150"
+          },
+          "body_to_range": {
+            "ok": true,
+            "val": 0.846127,
+            "req": ">=0.50"
+          },
+          "close_pos": {
+            "ok": true,
+            "val": 0.846127,
+            "req": ">=0.65"
+          },
+          "candle_risk_pct": {
+            "ok": false,
+            "val": 0.001609,
+            "req": "[0.010, 0.045]"
+          },
+          "atr_mult": {
+            "ok": false,
+            "val": 0.686824,
+            "req": ">=4.0x"
+          },
+          "prior_atr_pct": {
+            "ok": true,
+            "val": 0.002429,
+            "req": ">=0.0020"
+          },
+          "above_vwap": {
+            "ok": true,
+            "val": 0.008056,
+            "req": ">0"
+          },
+          "max_vwap_ext_pct": {
+            "ok": true,
+            "val": 0.008056,
+            "req": "<=0.0650"
+          },
+          "ema_trend_ok": {
+            "ok": true,
+            "val": true,
+            "req": "close>ema9&15 & ema9>=ema20"
+          },
+          "coil_spread_pct": {
+            "ok": true,
+            "val": 0.00103,
+            "req": "<=0.0070 (prev_coil_spread_pct)"
+          },
+          "bars_above_all3": {
+            "ok": true,
+            "val": 2,
+            "req": "[1, 4]"
+          },
+          "prev_bar_rvol": {
+            "ok": false,
+            "val": 0.28216,
+            "req": ">=5.0"
+          },
+          "vol_accel_ratio": {
+            "ok": true,
+            "val": 2.449203,
+            "req": ">=1.5"
+          },
+          "close_gt_prev_high": {
+            "ok": true,
+            "val": 0.079994,
+            "req": ">0"
+          },
+          "dry_ratio": {
+            "ok": false,
+            "val": 0.790037,
+            "req": "<=0.65 (min_3d_5d)"
+          },
+          "bar_vol_pct_of_5d_daily": {
+            "ok": false,
+            "val": 0.044466,
+            "req": ">=0.50"
+          },
+          "avg_daily_turnover_cr": {
+            "ok": true,
+            "val": 1.160332,
+            "req": "<=25.0Cr"
+          },
+          "prev_day_range_pct": {
+            "ok": true,
+            "val": 0.144079,
+            "req": ">=0.0200"
+          },
+          "time_window": {
+            "ok": true,
+            "val": "12:10",
+            "req": "10:00-14:30 (no 12:30-13:30)"
+          }
+        }
+      }
+    },
+    {
+      "timestamp": "2026-12-21 12:15:00",
+      "slot": "12:15",
+      "O": 78.099998,
+      "H": 78.800003,
+      "L": 78.099998,
+      "C": 78.800003,
+      "V": 9089.0,
+      "turn_L": 7.162132,
+      "rvol": 1.152511,
+      "vwap": 77.538414,
+      "ema9": 77.808756,
+      "ema15": 77.662226,
+      "core_qualify": false,
+      "early_qualify": false,
+      "core_audit": {
+        "track": "core_confirm_high",
+        "passed": false,
+        "failed_filters": [
+          "rvol",
+          "turnover_cr",
+          "prior_12b_breakout",
+          "session_high_break",
+          "body_pct",
+          "candle_risk_pct",
+          "atr_mult",
+          "dry_ratio"
+        ],
+        "checks": {
+          "rvol": {
+            "ok": false,
+            "val": 1.152511,
+            "req": ">=15.0"
+          },
+          "min_close": {
+            "ok": true,
+            "val": 78.800003,
+            "req": ">=10.0"
+          },
+          "turnover_cr": {
+            "ok": false,
+            "val": 0.071621,
+            "req": ">=1.00Cr"
+          },
+          "prior_12b_breakout": {
+            "ok": false,
+            "val": 0.009221,
+            "req": ">0.0150"
+          },
+          "session_high_break": {
+            "ok": false,
+            "val": 0.009221,
+            "req": ">0.0150 (prior_session_high)"
+          },
+          "body_pct": {
+            "ok": false,
+            "val": 0.008963,
+            "req": ">=0.0150"
+          },
+          "body_to_range": {
+            "ok": true,
+            "val": 1.0,
+            "req": ">=0.50"
+          },
+          "close_pos": {
+            "ok": true,
+            "val": 1.0,
+            "req": ">=0.70"
+          },
+          "candle_risk_pct": {
+            "ok": false,
+            "val": 0.009082,
+            "req": "[0.010, 0.032]"
+          },
+          "atr_mult": {
+            "ok": false,
+            "val": 3.684261,
+            "req": ">=5.0x"
+          },
+          "prior_atr_pct": {
+            "ok": true,
+            "val": 0.002434,
+            "req": ">=0.0020"
+          },
+          "above_vwap": {
+            "ok": true,
+            "val": 0.016271,
+            "req": ">0"
+          },
+          "max_vwap_ext_pct": {
+            "ok": true,
+            "val": 0.016271,
+            "req": "<=0.0350"
+          },
+          "ema_trend_ok": {
+            "ok": true,
+            "val": true,
+            "req": "close>ema9&15 & ema9>=ema20"
+          },
+          "coil_spread_pct": {
+            "ok": true,
+            "val": 0.001598,
+            "req": "<=0.0080 (coil_spread_pct)"
+          },
+          "dry_ratio": {
+            "ok": false,
+            "val": 0.790037,
+            "req": "<=0.65 (5d)"
+          },
+          "prev_day_range_pct": {
+            "ok": true,
+            "val": 0.144079,
+            "req": ">=0.0200"
+          },
+          "prior_10d_return_pct": {
+            "ok": true,
+            "val": 0.017675,
+            "req": ">=0.0000"
+          },
+          "time_window": {
+            "ok": true,
+            "val": "12:15",
+            "req": "10:00-14:30 (no 12:30-13:30)"
+          }
+        }
+      },
+      "early_audit": {
+        "track": "early_2bar_close",
+        "passed": false,
+        "failed_filters": [
+          "rvol",
+          "turnover_cr",
+          "body_pct",
+          "candle_risk_pct",
+          "atr_mult",
+          "prev_bar_rvol",
+          "dry_ratio",
+          "bar_vol_pct_of_5d_daily"
+        ],
+        "checks": {
+          "rvol": {
+            "ok": false,
+            "val": 1.152511,
+            "req": ">=15.0"
+          },
+          "min_close": {
+            "ok": true,
+            "val": 78.800003,
+            "req": ">=10.0"
+          },
+          "turnover_cr": {
+            "ok": false,
+            "val": 0.071621,
+            "req": ">=0.50Cr"
+          },
+          "prior_12b_breakout": {
+            "ok": true,
+            "val": 0.009221,
+            "req": ">0.0050"
+          },
+          "session_high_break": {
+            "ok": true,
+            "val": 0.009221,
+            "req": ">0.0050 (prior_session_high_ex_open)"
+          },
+          "body_pct": {
+            "ok": false,
+            "val": 0.008963,
+            "req": ">=0.0150"
+          },
+          "body_to_range": {
+            "ok": true,
+            "val": 1.0,
+            "req": ">=0.50"
+          },
+          "close_pos": {
+            "ok": true,
+            "val": 1.0,
+            "req": ">=0.65"
+          },
+          "candle_risk_pct": {
+            "ok": false,
+            "val": 0.009082,
+            "req": "[0.010, 0.045]"
+          },
+          "atr_mult": {
+            "ok": false,
+            "val": 3.684261,
+            "req": ">=4.0x"
+          },
+          "prior_atr_pct": {
+            "ok": true,
+            "val": 0.002434,
+            "req": ">=0.0020"
+          },
+          "above_vwap": {
+            "ok": true,
+            "val": 0.016271,
+            "req": ">0"
+          },
+          "max_vwap_ext_pct": {
+            "ok": true,
+            "val": 0.016271,
+            "req": "<=0.0650"
+          },
+          "ema_trend_ok": {
+            "ok": true,
+            "val": true,
+            "req": "close>ema9&15 & ema9>=ema20"
+          },
+          "coil_spread_pct": {
+            "ok": true,
+            "val": 0.000476,
+            "req": "<=0.0070 (prev_coil_spread_pct)"
+          },
+          "bars_above_all3": {
+            "ok": true,
+            "val": 3,
+            "req": "[1, 4]"
+          },
+          "prev_bar_rvol": {
+            "ok": false,
+            "val": 0.688001,
+            "req": ">=5.0"
+          },
+          "vol_accel_ratio": {
+            "ok": true,
+            "val": 1.690662,
+            "req": ">=1.5"
+          },
+          "close_gt_prev_high": {
+            "ok": true,
+            "val": 0.720001,
+            "req": ">0"
+          },
+          "dry_ratio": {
+            "ok": false,
+            "val": 0.790037,
+            "req": "<=0.65 (min_3d_5d)"
+          },
+          "bar_vol_pct_of_5d_daily": {
+            "ok": false,
+            "val": 0.075177,
+            "req": ">=0.50"
+          },
+          "avg_daily_turnover_cr": {
+            "ok": true,
+            "val": 1.160332,
+            "req": "<=25.0Cr"
+          },
+          "prev_day_range_pct": {
+            "ok": true,
+            "val": 0.144079,
+            "req": ">=0.0200"
+          },
+          "time_window": {
+            "ok": true,
+            "val": "12:15",
+            "req": "10:00-14:30 (no 12:30-13:30)"
+          }
+        }
+      }
+    },
+    {
+      "timestamp": "2026-12-21 12:20:00",
+      "slot": "12:20",
+      "O": 79.190002,
+      "H": 83.940002,
+      "L": 79.190002,
+      "C": 83.889999,
+      "V": 284511.0,
+      "turn_L": 238.676276,
+      "rvol": 35.354137,
+      "vwap": 81.086571,
+      "ema9": 79.025004,
+      "ema15": 78.440697,
+      "core_qualify": false,
+      "early_qualify": false,
+      "core_audit": {
+        "track": "core_confirm_high",
+        "passed": false,
+        "failed_filters": [
+          "candle_risk_pct",
+          "dry_ratio"
+        ],
+        "checks": {
+          "rvol": {
+            "ok": true,
+            "val": 35.354137,
+            "req": ">=15.0"
+          },
+          "min_close": {
+            "ok": true,
+            "val": 83.889999,
+            "req": ">=10.0"
+          },
+          "turnover_cr": {
+            "ok": true,
+            "val": 2.386763,
+            "req": ">=1.00Cr"
+          },
+          "prior_12b_breakout": {
+            "ok": true,
+            "val": 0.064594,
+            "req": ">0.0150"
+          },
+          "session_high_break": {
+            "ok": true,
+            "val": 0.064594,
+            "req": ">0.0150 (prior_session_high)"
+          },
+          "body_pct": {
+            "ok": true,
+            "val": 0.059351,
+            "req": ">=0.0150"
+          },
+          "body_to_range": {
+            "ok": true,
+            "val": 0.989473,
+            "req": ">=0.50"
+          },
+          "close_pos": {
+            "ok": true,
+            "val": 0.989473,
+            "req": ">=0.70"
+          },
+          "candle_risk_pct": {
+            "ok": false,
+            "val": 0.056215,
+            "req": "[0.010, 0.032]"
+          },
+          "atr_mult": {
+            "ok": true,
+            "val": 22.466339,
+            "req": ">=5.0x"
+          },
+          "prior_atr_pct": {
+            "ok": true,
+            "val": 0.002683,
+            "req": ">=0.0020"
+          },
+          "above_vwap": {
+            "ok": true,
+            "val": 0.034573,
+            "req": ">0"
+          },
+          "max_vwap_ext_pct": {
+            "ok": true,
+            "val": 0.034573,
+            "req": "<=0.0350"
+          },
+          "ema_trend_ok": {
+            "ok": true,
+            "val": true,
+            "req": "close>ema9&15 & ema9>=ema20"
+          },
+          "coil_spread_pct": {
+            "ok": true,
+            "val": 0.003431,
+            "req": "<=0.0080 (coil_spread_pct)"
+          },
+          "dry_ratio": {
+            "ok": false,
+            "val": 0.790037,
+            "req": "<=0.65 (5d)"
+          },
+          "prev_day_range_pct": {
+            "ok": true,
+            "val": 0.144079,
+            "req": ">=0.0200"
+          },
+          "prior_10d_return_pct": {
+            "ok": true,
+            "val": 0.017675,
+            "req": ">=0.0000"
+          },
+          "time_window": {
+            "ok": true,
+            "val": "12:20",
+            "req": "10:00-14:30 (no 12:30-13:30)"
+          }
+        }
+      },
+      "early_audit": {
+        "track": "early_2bar_close",
+        "passed": false,
+        "failed_filters": [
+          "candle_risk_pct",
+          "prev_bar_rvol",
+          "dry_ratio"
+        ],
+        "checks": {
+          "rvol": {
+            "ok": true,
+            "val": 35.354137,
+            "req": ">=15.0"
+          },
+          "min_close": {
+            "ok": true,
+            "val": 83.889999,
+            "req": ">=10.0"
+          },
+          "turnover_cr": {
+            "ok": true,
+            "val": 2.386763,
+            "req": ">=0.50Cr"
+          },
+          "prior_12b_breakout": {
+            "ok": true,
+            "val": 0.064594,
+            "req": ">0.0050"
+          },
+          "session_high_break": {
+            "ok": true,
+            "val": 0.064594,
+            "req": ">0.0050 (prior_session_high_ex_open)"
+          },
+          "body_pct": {
+            "ok": true,
+            "val": 0.059351,
+            "req": ">=0.0150"
+          },
+          "body_to_range": {
+            "ok": true,
+            "val": 0.989473,
+            "req": ">=0.50"
+          },
+          "close_pos": {
+            "ok": true,
+            "val": 0.989473,
+            "req": ">=0.65"
+          },
+          "candle_risk_pct": {
+            "ok": false,
+            "val": 0.056215,
+            "req": "[0.010, 0.045]"
+          },
+          "atr_mult": {
+            "ok": true,
+            "val": 22.466339,
+            "req": ">=4.0x"
+          },
+          "prior_atr_pct": {
+            "ok": true,
+            "val": 0.002683,
+            "req": ">=0.0020"
+          },
+          "above_vwap": {
+            "ok": true,
+            "val": 0.034573,
+            "req": ">0"
+          },
+          "max_vwap_ext_pct": {
+            "ok": true,
+            "val": 0.034573,
+            "req": "<=0.0650"
+          },
+          "ema_trend_ok": {
+            "ok": true,
+            "val": true,
+            "req": "close>ema9&15 & ema9>=ema20"
+          },
+          "coil_spread_pct": {
+            "ok": true,
+            "val": 0.001598,
+            "req": "<=0.0070 (prev_coil_spread_pct)"
+          },
+          "bars_above_all3": {
+            "ok": true,
+            "val": 4,
+            "req": "[1, 4]"
+          },
+          "prev_bar_rvol": {
+            "ok": false,
+            "val": 1.152511,
+            "req": ">=5.0"
+          },
+          "vol_accel_ratio": {
+            "ok": true,
+            "val": 31.302784,
+            "req": ">=1.5"
+          },
+          "close_gt_prev_high": {
+            "ok": true,
+            "val": 5.089996,
+            "req": ">0"
+          },
+          "dry_ratio": {
+            "ok": false,
+            "val": 0.790037,
+            "req": "<=0.65 (min_3d_5d)"
+          },
+          "bar_vol_pct_of_5d_daily": {
+            "ok": true,
+            "val": 2.353264,
+            "req": ">=0.50"
+          },
+          "avg_daily_turnover_cr": {
+            "ok": true,
+            "val": 1.160332,
+            "req": "<=25.0Cr"
+          },
+          "prev_day_range_pct": {
+            "ok": true,
+            "val": 0.144079,
+            "req": ">=0.0200"
+          },
+          "time_window": {
+            "ok": true,
+            "val": "12:20",
+            "req": "10:00-14:30 (no 12:30-13:30)"
+          }
+        }
+      }
+    },
+    {
+      "timestamp": "2026-12-21 12:25:00",
+      "slot": "12:25",
+      "O": 83.860001,
+      "H": 84.790001,
+      "L": 83.150002,
+      "C": 84.0,
+      "V": 409292.0,
+      "turn_L": 343.80528,
+      "rvol": 29.835345,
+      "vwap": 82.577497,
+      "ema9": 80.020003,
+      "ema15": 79.13561,
+      "core_qualify": false,
+      "early_qualify": false,
+      "core_audit": {
+        "track": "core_confirm_high",
+        "passed": false,
+        "failed_filters": [
+          "prior_12b_breakout",
+          "session_high_break",
+          "body_pct",
+          "body_to_range",
+          "close_pos",
+          "atr_mult",
+          "coil_spread_pct",
+          "dry_ratio"
+        ],
+        "checks": {
+          "rvol": {
+            "ok": true,
+            "val": 29.835345,
+            "req": ">=15.0"
+          },
+          "min_close": {
+            "ok": true,
+            "val": 84.0,
+            "req": ">=10.0"
+          },
+          "turnover_cr": {
+            "ok": true,
+            "val": 3.438053,
+            "req": ">=1.00Cr"
+          },
+          "prior_12b_breakout": {
+            "ok": false,
+            "val": 0.000715,
+            "req": ">0.0150"
+          },
+          "session_high_break": {
+            "ok": false,
+            "val": 0.000715,
+            "req": ">0.0150 (prior_session_high)"
+          },
+          "body_pct": {
+            "ok": false,
+            "val": 0.001669,
+            "req": ">=0.0150"
+          },
+          "body_to_range": {
+            "ok": false,
+            "val": 0.085366,
+            "req": ">=0.50"
+          },
+          "close_pos": {
+            "ok": false,
+            "val": 0.518292,
+            "req": ">=0.70"
+          },
+          "candle_risk_pct": {
+            "ok": true,
+            "val": 0.010317,
+            "req": "[0.010, 0.032]"
+          },
+          "atr_mult": {
+            "ok": false,
+            "val": 2.921124,
+            "req": ">=5.0x"
+          },
+          "prior_atr_pct": {
+            "ok": true,
+            "val": 0.006692,
+            "req": ">=0.0020"
+          },
+          "above_vwap": {
+            "ok": true,
+            "val": 0.017226,
+            "req": ">0"
+          },
+          "max_vwap_ext_pct": {
+            "ok": true,
+            "val": 0.017226,
+            "req": "<=0.0350"
+          },
+          "ema_trend_ok": {
+            "ok": true,
+            "val": true,
+            "req": "close>ema9&15 & ema9>=ema20"
+          },
+          "coil_spread_pct": {
+            "ok": false,
+            "val": 0.03154,
+            "req": "<=0.0080 (coil_spread_pct)"
+          },
+          "dry_ratio": {
+            "ok": false,
+            "val": 0.790037,
+            "req": "<=0.65 (5d)"
+          },
+          "prev_day_range_pct": {
+            "ok": true,
+            "val": 0.144079,
+            "req": ">=0.0200"
+          },
+          "prior_10d_return_pct": {
+            "ok": true,
+            "val": 0.017675,
+            "req": ">=0.0000"
+          },
+          "time_window": {
+            "ok": true,
+            "val": "12:25",
+            "req": "10:00-14:30 (no 12:30-13:30)"
+          }
+        }
+      },
+      "early_audit": {
+        "track": "early_2bar_close",
+        "passed": false,
+        "failed_filters": [
+          "prior_12b_breakout",
+          "session_high_break",
+          "body_pct",
+          "body_to_range",
+          "close_pos",
+          "atr_mult",
+          "bars_above_all3",
+          "vol_accel_ratio",
+          "dry_ratio"
+        ],
+        "checks": {
+          "rvol": {
+            "ok": true,
+            "val": 29.835345,
+            "req": ">=15.0"
+          },
+          "min_close": {
+            "ok": true,
+            "val": 84.0,
+            "req": ">=10.0"
+          },
+          "turnover_cr": {
+            "ok": true,
+            "val": 3.438053,
+            "req": ">=0.50Cr"
+          },
+          "prior_12b_breakout": {
+            "ok": false,
+            "val": 0.000715,
+            "req": ">0.0050"
+          },
+          "session_high_break": {
+            "ok": false,
+            "val": 0.000715,
+            "req": ">0.0050 (prior_session_high_ex_open)"
+          },
+          "body_pct": {
+            "ok": false,
+            "val": 0.001669,
+            "req": ">=0.0150"
+          },
+          "body_to_range": {
+            "ok": false,
+            "val": 0.085366,
+            "req": ">=0.50"
+          },
+          "close_pos": {
+            "ok": false,
+            "val": 0.518292,
+            "req": ">=0.65"
+          },
+          "candle_risk_pct": {
+            "ok": true,
+            "val": 0.010317,
+            "req": "[0.010, 0.045]"
+          },
+          "atr_mult": {
+            "ok": false,
+            "val": 2.921124,
+            "req": ">=4.0x"
+          },
+          "prior_atr_pct": {
+            "ok": true,
+            "val": 0.006692,
+            "req": ">=0.0020"
+          },
+          "above_vwap": {
+            "ok": true,
+            "val": 0.017226,
+            "req": ">0"
+          },
+          "max_vwap_ext_pct": {
+            "ok": true,
+            "val": 0.017226,
+            "req": "<=0.0650"
+          },
+          "ema_trend_ok": {
+            "ok": true,
+            "val": true,
+            "req": "close>ema9&15 & ema9>=ema20"
+          },
+          "coil_spread_pct": {
+            "ok": true,
+            "val": 0.003431,
+            "req": "<=0.0070 (prev_coil_spread_pct)"
+          },
+          "bars_above_all3": {
+            "ok": false,
+            "val": 5,
+            "req": "[1, 4]"
+          },
+          "prev_bar_rvol": {
+            "ok": true,
+            "val": 35.354137,
+            "req": ">=5.0"
+          },
+          "vol_accel_ratio": {
+            "ok": false,
+            "val": 1.438581,
+            "req": ">=1.5"
+          },
+          "close_gt_prev_high": {
+            "ok": true,
+            "val": 0.059998,
+            "req": ">0"
+          },
+          "dry_ratio": {
+            "ok": false,
+            "val": 0.790037,
+            "req": "<=0.65 (min_3d_5d)"
+          },
+          "bar_vol_pct_of_5d_daily": {
+            "ok": true,
+            "val": 3.38536,
+            "req": ">=0.50"
+          },
+          "avg_daily_turnover_cr": {
+            "ok": true,
+            "val": 1.160332,
+            "req": "<=25.0Cr"
+          },
+          "prev_day_range_pct": {
+            "ok": true,
+            "val": 0.144079,
+            "req": ">=0.0200"
+          },
+          "time_window": {
+            "ok": true,
+            "val": "12:25",
+            "req": "10:00-14:30 (no 12:30-13:30)"
+          }
+        }
+      }
+    },
+    {
+      "timestamp": "2026-12-21 12:30:00",
+      "slot": "12:30",
+      "O": 84.07,
+      "H": 85.489998,
+      "L": 84.0,
+      "C": 85.489998,
+      "V": 244482.0,
+      "turn_L": 209.007657,
+      "rvol": 11.165254,
+      "vwap": 83.146069,
+      "ema9": 81.114002,
+      "ema15": 79.929909,
+      "core_qualify": false,
+      "early_qualify": false,
+      "core_audit": {
+        "track": "core_confirm_high",
+        "passed": false,
+        "failed_filters": [
+          "rvol",
+          "prior_12b_breakout",
+          "session_high_break",
+          "atr_mult",
+          "coil_spread_pct",
+          "dry_ratio",
+          "time_window"
+        ],
+        "checks": {
+          "rvol": {
+            "ok": false,
+            "val": 11.165254,
+            "req": ">=15.0"
+          },
+          "min_close": {
+            "ok": true,
+            "val": 85.489998,
+            "req": ">=10.0"
+          },
+          "turnover_cr": {
+            "ok": true,
+            "val": 2.090077,
+            "req": ">=1.00Cr"
+          },
+          "prior_12b_breakout": {
+            "ok": false,
+            "val": 0.008256,
+            "req": ">0.0150"
+          },
+          "session_high_break": {
+            "ok": false,
+            "val": 0.008256,
+            "req": ">0.0150 (prior_session_high)"
+          },
+          "body_pct": {
+            "ok": true,
+            "val": 0.016891,
+            "req": ">=0.0150"
+          },
+          "body_to_range": {
+            "ok": true,
+            "val": 0.95302,
+            "req": ">=0.50"
+          },
+          "close_pos": {
+            "ok": true,
+            "val": 1.0,
+            "req": ">=0.70"
+          },
+          "candle_risk_pct": {
+            "ok": true,
+            "val": 0.017625,
+            "req": "[0.010, 0.032]"
+          },
+          "atr_mult": {
+            "ok": false,
+            "val": 2.228633,
+            "req": ">=5.0x"
+          },
+          "prior_atr_pct": {
+            "ok": true,
+            "val": 0.007959,
+            "req": ">=0.0020"
+          },
+          "above_vwap": {
+            "ok": true,
+            "val": 0.02819,
+            "req": ">0"
+          },
+          "max_vwap_ext_pct": {
+            "ok": true,
+            "val": 0.02819,
+            "req": "<=0.0350"
+          },
+          "ema_trend_ok": {
+            "ok": true,
+            "val": true,
+            "req": "close>ema9&15 & ema9>=ema20"
+          },
+          "coil_spread_pct": {
+            "ok": false,
+            "val": 0.040975,
+            "req": "<=0.0080 (coil_spread_pct)"
+          },
+          "dry_ratio": {
+            "ok": false,
+            "val": 0.790037,
+            "req": "<=0.65 (5d)"
+          },
+          "prev_day_range_pct": {
+            "ok": true,
+            "val": 0.144079,
+            "req": ">=0.0200"
+          },
+          "prior_10d_return_pct": {
+            "ok": true,
+            "val": 0.017675,
+            "req": ">=0.0000"
+          },
+          "time_window": {
+            "ok": false,
+            "val": "12:30",
+            "req": "10:00-14:30 (no 12:30-13:30)"
+          }
+        }
+      },
+      "early_audit": {
+        "track": "early_2bar_close",
+        "passed": false,
+        "failed_filters": [
+          "rvol",
+          "atr_mult",
+          "coil_spread_pct",
+          "bars_above_all3",
+          "vol_accel_ratio",
+          "dry_ratio",
+          "time_window"
+        ],
+        "checks": {
+          "rvol": {
+            "ok": false,
+            "val": 11.165254,
+            "req": ">=15.0"
+          },
+          "min_close": {
+            "ok": true,
+            "val": 85.489998,
+            "req": ">=10.0"
+          },
+          "turnover_cr": {
+            "ok": true,
+            "val": 2.090077,
+            "req": ">=0.50Cr"
+          },
+          "prior_12b_breakout": {
+            "ok": true,
+            "val": 0.008256,
+            "req": ">0.0050"
+          },
+          "session_high_break": {
+            "ok": true,
+            "val": 0.008256,
+            "req": ">0.0050 (prior_session_high_ex_open)"
+          },
+          "body_pct": {
+            "ok": true,
+            "val": 0.016891,
+            "req": ">=0.0150"
+          },
+          "body_to_range": {
+            "ok": true,
+            "val": 0.95302,
+            "req": ">=0.50"
+          },
+          "close_pos": {
+            "ok": true,
+            "val": 1.0,
+            "req": ">=0.65"
+          },
+          "candle_risk_pct": {
+            "ok": true,
+            "val": 0.017625,
+            "req": "[0.010, 0.045]"
+          },
+          "atr_mult": {
+            "ok": false,
+            "val": 2.228633,
+            "req": ">=4.0x"
+          },
+          "prior_atr_pct": {
+            "ok": true,
+            "val": 0.007959,
+            "req": ">=0.0020"
+          },
+          "above_vwap": {
+            "ok": true,
+            "val": 0.02819,
+            "req": ">0"
+          },
+          "max_vwap_ext_pct": {
+            "ok": true,
+            "val": 0.02819,
+            "req": "<=0.0650"
+          },
+          "ema_trend_ok": {
+            "ok": true,
+            "val": true,
+            "req": "close>ema9&15 & ema9>=ema20"
+          },
+          "coil_spread_pct": {
+            "ok": false,
+            "val": 0.03154,
+            "req": "<=0.0070 (prev_coil_spread_pct)"
+          },
+          "bars_above_all3": {
+            "ok": false,
+            "val": 6,
+            "req": "[1, 4]"
+          },
+          "prev_bar_rvol": {
+            "ok": true,
+            "val": 29.835345,
+            "req": ">=5.0"
+          },
+          "vol_accel_ratio": {
+            "ok": false,
+            "val": 0.597329,
+            "req": ">=1.5"
+          },
+          "close_gt_prev_high": {
+            "ok": true,
+            "val": 0.699997,
+            "req": ">0"
+          },
+          "dry_ratio": {
+            "ok": false,
+            "val": 0.790037,
+            "req": "<=0.65 (min_3d_5d)"
+          },
+          "bar_vol_pct_of_5d_daily": {
+            "ok": true,
+            "val": 2.022174,
+            "req": ">=0.50"
+          },
+          "avg_daily_turnover_cr": {
+            "ok": true,
+            "val": 1.160332,
+            "req": "<=25.0Cr"
+          },
+          "prev_day_range_pct": {
+            "ok": true,
+            "val": 0.144079,
+            "req": ">=0.0200"
+          },
+          "time_window": {
+            "ok": false,
+            "val": "12:30",
+            "req": "10:00-14:30 (no 12:30-13:30)"
+          }
+        }
+      }
+    },
+    {
+      "timestamp": "2026-12-21 12:35:00",
+      "slot": "12:35",
+      "O": 85.470001,
+      "H": 85.489998,
+      "L": 84.0,
+      "C": 84.279999,
+      "V": 280683.0,
+      "turn_L": 236.559629,
+      "rvol": 10.491222,
+      "vwap": 83.453227,
+      "ema9": 81.747202,
+      "ema15": 80.47367,
+      "core_qualify": false,
+      "early_qualify": false,
+      "core_audit": {
+        "track": "core_confirm_high",
+        "passed": false,
+        "failed_filters": [
+          "rvol",
+          "prior_12b_breakout",
+          "session_high_break",
+          "body_pct",
+          "body_to_range",
+          "close_pos",
+          "candle_risk_pct",
+          "atr_mult",
+          "coil_spread_pct",
+          "dry_ratio",
+          "time_window"
+        ],
+        "checks": {
+          "rvol": {
+            "ok": false,
+            "val": 10.491222,
+            "req": ">=15.0"
+          },
+          "min_close": {
+            "ok": true,
+            "val": 84.279999,
+            "req": ">=10.0"
+          },
+          "turnover_cr": {
+            "ok": true,
+            "val": 2.365596,
+            "req": ">=1.00Cr"
+          },
+          "prior_12b_breakout": {
+            "ok": false,
+            "val": -0.014154,
+            "req": ">0.0150"
+          },
+          "session_high_break": {
+            "ok": false,
+            "val": -0.014154,
+            "req": ">0.0150 (prior_session_high)"
+          },
+          "body_pct": {
+            "ok": false,
+            "val": -0.013923,
+            "req": ">=0.0150"
+          },
+          "body_to_range": {
+            "ok": false,
+            "val": -0.798661,
+            "req": ">=0.50"
+          },
+          "close_pos": {
+            "ok": false,
+            "val": 0.187919,
+            "req": ">=0.70"
+          },
+          "candle_risk_pct": {
+            "ok": false,
+            "val": 0.003522,
+            "req": "[0.010, 0.032]"
+          },
+          "atr_mult": {
+            "ok": false,
+            "val": 1.926131,
+            "req": ">=5.0x"
+          },
+          "prior_atr_pct": {
+            "ok": true,
+            "val": 0.009049,
+            "req": ">=0.0020"
+          },
+          "above_vwap": {
+            "ok": true,
+            "val": 0.009907,
+            "req": ">0"
+          },
+          "max_vwap_ext_pct": {
+            "ok": true,
+            "val": 0.009907,
+            "req": "<=0.0350"
+          },
+          "ema_trend_ok": {
+            "ok": true,
+            "val": true,
+            "req": "close>ema9&15 & ema9>=ema20"
+          },
+          "coil_spread_pct": {
+            "ok": false,
+            "val": 0.03762,
+            "req": "<=0.0080 (coil_spread_pct)"
+          },
+          "dry_ratio": {
+            "ok": false,
+            "val": 0.790037,
+            "req": "<=0.65 (5d)"
+          },
+          "prev_day_range_pct": {
+            "ok": true,
+            "val": 0.144079,
+            "req": ">=0.0200"
+          },
+          "prior_10d_return_pct": {
+            "ok": true,
+            "val": 0.017675,
+            "req": ">=0.0000"
+          },
+          "time_window": {
+            "ok": false,
+            "val": "12:35",
+            "req": "10:00-14:30 (no 12:30-13:30)"
+          }
+        }
+      },
+      "early_audit": {
+        "track": "early_2bar_close",
+        "passed": false,
+        "failed_filters": [
+          "rvol",
+          "prior_12b_breakout",
+          "session_high_break",
+          "body_pct",
+          "body_to_range",
+          "close_pos",
+          "candle_risk_pct",
+          "atr_mult",
+          "coil_spread_pct",
+          "bars_above_all3",
+          "vol_accel_ratio",
+          "close_gt_prev_high",
+          "dry_ratio",
+          "time_window"
+        ],
+        "checks": {
+          "rvol": {
+            "ok": false,
+            "val": 10.491222,
+            "req": ">=15.0"
+          },
+          "min_close": {
+            "ok": true,
+            "val": 84.279999,
+            "req": ">=10.0"
+          },
+          "turnover_cr": {
+            "ok": true,
+            "val": 2.365596,
+            "req": ">=0.50Cr"
+          },
+          "prior_12b_breakout": {
+            "ok": false,
+            "val": -0.014154,
+            "req": ">0.0050"
+          },
+          "session_high_break": {
+            "ok": false,
+            "val": -0.014154,
+            "req": ">0.0050 (prior_session_high_ex_open)"
+          },
+          "body_pct": {
+            "ok": false,
+            "val": -0.013923,
+            "req": ">=0.0150"
+          },
+          "body_to_range": {
+            "ok": false,
+            "val": -0.798661,
+            "req": ">=0.50"
+          },
+          "close_pos": {
+            "ok": false,
+            "val": 0.187919,
+            "req": ">=0.65"
+          },
+          "candle_risk_pct": {
+            "ok": false,
+            "val": 0.003522,
+            "req": "[0.010, 0.045]"
+          },
+          "atr_mult": {
+            "ok": false,
+            "val": 1.926131,
+            "req": ">=4.0x"
+          },
+          "prior_atr_pct": {
+            "ok": true,
+            "val": 0.009049,
+            "req": ">=0.0020"
+          },
+          "above_vwap": {
+            "ok": true,
+            "val": 0.009907,
+            "req": ">0"
+          },
+          "max_vwap_ext_pct": {
+            "ok": true,
+            "val": 0.009907,
+            "req": "<=0.0650"
+          },
+          "ema_trend_ok": {
+            "ok": true,
+            "val": true,
+            "req": "close>ema9&15 & ema9>=ema20"
+          },
+          "coil_spread_pct": {
+            "ok": false,
+            "val": 0.040975,
+            "req": "<=0.0070 (prev_coil_spread_pct)"
+          },
+          "bars_above_all3": {
+            "ok": false,
+            "val": 7,
+            "req": "[1, 4]"
+          },
+          "prev_bar_rvol": {
+            "ok": true,
+            "val": 11.165254,
+            "req": ">=5.0"
+          },
+          "vol_accel_ratio": {
+            "ok": false,
+            "val": 1.148072,
+            "req": ">=1.5"
+          },
+          "close_gt_prev_high": {
+            "ok": false,
+            "val": -1.209999,
+            "req": ">0"
+          },
+          "dry_ratio": {
+            "ok": false,
+            "val": 0.790037,
+            "req": "<=0.65 (min_3d_5d)"
+          },
+          "bar_vol_pct_of_5d_daily": {
+            "ok": true,
+            "val": 2.321601,
+            "req": ">=0.50"
+          },
+          "avg_daily_turnover_cr": {
+            "ok": true,
+            "val": 1.160332,
+            "req": "<=25.0Cr"
+          },
+          "prev_day_range_pct": {
+            "ok": true,
+            "val": 0.144079,
+            "req": ">=0.0200"
+          },
+          "time_window": {
+            "ok": false,
+            "val": "12:35",
+            "req": "10:00-14:30 (no 12:30-13:30)"
+          }
+        }
+      }
+    },
+    {
+      "timestamp": "2026-12-21 12:40:00",
+      "slot": "12:40",
+      "O": 84.279999,
+      "H": 87.5,
+      "L": 84.110001,
+      "C": 87.43,
+      "V": 1107811.0,
+      "turn_L": 968.559161,
+      "rvol": 34.248842,
+      "vwap": 84.77379,
+      "ema9": 82.883761,
+      "ema15": 81.343211,
+      "core_qualify": false,
+      "early_qualify": false,
+      "core_audit": {
+        "track": "core_confirm_high",
+        "passed": false,
+        "failed_filters": [
+          "candle_risk_pct",
+          "atr_mult",
+          "coil_spread_pct",
+          "dry_ratio",
+          "time_window"
+        ],
+        "checks": {
+          "rvol": {
+            "ok": true,
+            "val": 34.248842,
+            "req": ">=15.0"
+          },
+          "min_close": {
+            "ok": true,
+            "val": 87.43,
+            "req": ">=10.0"
+          },
+          "turnover_cr": {
+            "ok": true,
+            "val": 9.685592,
+            "req": ">=1.00Cr"
+          },
+          "prior_12b_breakout": {
+            "ok": true,
+            "val": 0.022693,
+            "req": ">0.0150"
+          },
+          "session_high_break": {
+            "ok": true,
+            "val": 0.022693,
+            "req": ">0.0150 (prior_session_high)"
+          },
+          "body_pct": {
+            "ok": true,
+            "val": 0.037375,
+            "req": ">=0.0150"
+          },
+          "body_to_range": {
+            "ok": true,
+            "val": 0.929204,
+            "req": ">=0.50"
+          },
+          "close_pos": {
+            "ok": true,
+            "val": 0.979351,
+            "req": ">=0.70"
+          },
+          "candle_risk_pct": {
+            "ok": false,
+            "val": 0.038166,
+            "req": "[0.010, 0.032]"
+          },
+          "atr_mult": {
+            "ok": false,
+            "val": 3.88698,
+            "req": ">=5.0x"
+          },
+          "prior_atr_pct": {
+            "ok": true,
+            "val": 0.010348,
+            "req": ">=0.0020"
+          },
+          "above_vwap": {
+            "ok": true,
+            "val": 0.031333,
+            "req": ">0"
+          },
+          "max_vwap_ext_pct": {
+            "ok": true,
+            "val": 0.031333,
+            "req": "<=0.0350"
+          },
+          "ema_trend_ok": {
+            "ok": true,
+            "val": true,
+            "req": "close>ema9&15 & ema9>=ema20"
+          },
+          "coil_spread_pct": {
+            "ok": false,
+            "val": 0.035353,
+            "req": "<=0.0080 (coil_spread_pct)"
+          },
+          "dry_ratio": {
+            "ok": false,
+            "val": 0.790037,
+            "req": "<=0.65 (5d)"
+          },
+          "prev_day_range_pct": {
+            "ok": true,
+            "val": 0.144079,
+            "req": ">=0.0200"
+          },
+          "prior_10d_return_pct": {
+            "ok": true,
+            "val": 0.017675,
+            "req": ">=0.0000"
+          },
+          "time_window": {
+            "ok": false,
+            "val": "12:40",
+            "req": "10:00-14:30 (no 12:30-13:30)"
+          }
+        }
+      },
+      "early_audit": {
+        "track": "early_2bar_close",
+        "passed": false,
+        "failed_filters": [
+          "atr_mult",
+          "coil_spread_pct",
+          "bars_above_all3",
+          "dry_ratio",
+          "time_window"
+        ],
+        "checks": {
+          "rvol": {
+            "ok": true,
+            "val": 34.248842,
+            "req": ">=15.0"
+          },
+          "min_close": {
+            "ok": true,
+            "val": 87.43,
+            "req": ">=10.0"
+          },
+          "turnover_cr": {
+            "ok": true,
+            "val": 9.685592,
+            "req": ">=0.50Cr"
+          },
+          "prior_12b_breakout": {
+            "ok": true,
+            "val": 0.022693,
+            "req": ">0.0050"
+          },
+          "session_high_break": {
+            "ok": true,
+            "val": 0.022693,
+            "req": ">0.0050 (prior_session_high_ex_open)"
+          },
+          "body_pct": {
+            "ok": true,
+            "val": 0.037375,
+            "req": ">=0.0150"
+          },
+          "body_to_range": {
+            "ok": true,
+            "val": 0.929204,
+            "req": ">=0.50"
+          },
+          "close_pos": {
+            "ok": true,
+            "val": 0.979351,
+            "req": ">=0.65"
+          },
+          "candle_risk_pct": {
+            "ok": true,
+            "val": 0.038166,
+            "req": "[0.010, 0.045]"
+          },
+          "atr_mult": {
+            "ok": false,
+            "val": 3.88698,
+            "req": ">=4.0x"
+          },
+          "prior_atr_pct": {
+            "ok": true,
+            "val": 0.010348,
+            "req": ">=0.0020"
+          },
+          "above_vwap": {
+            "ok": true,
+            "val": 0.031333,
+            "req": ">0"
+          },
+          "max_vwap_ext_pct": {
+            "ok": true,
+            "val": 0.031333,
+            "req": "<=0.0650"
+          },
+          "ema_trend_ok": {
+            "ok": true,
+            "val": true,
+            "req": "close>ema9&15 & ema9>=ema20"
+          },
+          "coil_spread_pct": {
+            "ok": false,
+            "val": 0.03762,
+            "req": "<=0.0070 (prev_coil_spread_pct)"
+          },
+          "bars_above_all3": {
+            "ok": false,
+            "val": 8,
+            "req": "[1, 4]"
+          },
+          "prev_bar_rvol": {
+            "ok": true,
+            "val": 10.491222,
+            "req": ">=5.0"
+          },
+          "vol_accel_ratio": {
+            "ok": true,
+            "val": 3.94684,
+            "req": ">=1.5"
+          },
+          "close_gt_prev_high": {
+            "ok": true,
+            "val": 1.940002,
+            "req": ">0"
+          },
+          "dry_ratio": {
+            "ok": false,
+            "val": 0.790037,
+            "req": "<=0.65 (min_3d_5d)"
+          },
+          "bar_vol_pct_of_5d_daily": {
+            "ok": true,
+            "val": 9.16299,
+            "req": ">=0.50"
+          },
+          "avg_daily_turnover_cr": {
+            "ok": true,
+            "val": 1.160332,
+            "req": "<=25.0Cr"
+          },
+          "prev_day_range_pct": {
+            "ok": true,
+            "val": 0.144079,
+            "req": ">=0.0200"
+          },
+          "time_window": {
+            "ok": false,
+            "val": "12:40",
+            "req": "10:00-14:30 (no 12:30-13:30)"
+          }
+        }
+      }
+    },
+    {
+      "timestamp": "2026-12-21 12:45:00",
+      "slot": "12:45",
+      "O": 87.480003,
+      "H": 87.900002,
+      "L": 86.809998,
+      "C": 87.779999,
+      "V": 1049370.0,
+      "turn_L": 921.136973,
+      "rvol": 19.27144,
+      "vwap": 85.595644,
+      "ema9": 83.863009,
+      "ema15": 82.14781,
+      "core_qualify": false,
+      "early_qualify": false,
+      "core_audit": {
+        "track": "core_confirm_high",
+        "passed": false,
+        "failed_filters": [
+          "prior_12b_breakout",
+          "session_high_break",
+          "body_pct",
+          "body_to_range",
+          "atr_mult",
+          "coil_spread_pct",
+          "dry_ratio",
+          "time_window"
+        ],
+        "checks": {
+          "rvol": {
+            "ok": true,
+            "val": 19.27144,
+            "req": ">=15.0"
+          },
+          "min_close": {
+            "ok": true,
+            "val": 87.779999,
+            "req": ">=10.0"
+          },
+          "turnover_cr": {
+            "ok": true,
+            "val": 9.21137,
+            "req": ">=1.00Cr"
+          },
+          "prior_12b_breakout": {
+            "ok": false,
+            "val": 0.0032,
+            "req": ">0.0150"
+          },
+          "session_high_break": {
+            "ok": false,
+            "val": 0.0032,
+            "req": ">0.0150 (prior_session_high)"
+          },
+          "body_pct": {
+            "ok": false,
+            "val": 0.003429,
+            "req": ">=0.0150"
+          },
+          "body_to_range": {
+            "ok": false,
+            "val": 0.275224,
+            "req": ">=0.50"
+          },
+          "close_pos": {
+            "ok": true,
+            "val": 0.889906,
+            "req": ">=0.70"
+          },
+          "candle_risk_pct": {
+            "ok": true,
+            "val": 0.011248,
+            "req": "[0.010, 0.032]"
+          },
+          "atr_mult": {
+            "ok": false,
+            "val": 0.986429,
+            "req": ">=5.0x"
+          },
+          "prior_atr_pct": {
+            "ok": true,
+            "val": 0.012639,
+            "req": ">=0.0020"
+          },
+          "above_vwap": {
+            "ok": true,
+            "val": 0.025519,
+            "req": ">0"
+          },
+          "max_vwap_ext_pct": {
+            "ok": true,
+            "val": 0.025519,
+            "req": "<=0.0350"
+          },
+          "ema_trend_ok": {
+            "ok": true,
+            "val": true,
+            "req": "close>ema9&15 & ema9>=ema20"
+          },
+          "coil_spread_pct": {
+            "ok": false,
+            "val": 0.039238,
+            "req": "<=0.0080 (coil_spread_pct)"
+          },
+          "dry_ratio": {
+            "ok": false,
+            "val": 0.790037,
+            "req": "<=0.65 (5d)"
+          },
+          "prev_day_range_pct": {
+            "ok": true,
+            "val": 0.144079,
+            "req": ">=0.0200"
+          },
+          "prior_10d_return_pct": {
+            "ok": true,
+            "val": 0.017675,
+            "req": ">=0.0000"
+          },
+          "time_window": {
+            "ok": false,
+            "val": "12:45",
+            "req": "10:00-14:30 (no 12:30-13:30)"
+          }
+        }
+      },
+      "early_audit": {
+        "track": "early_2bar_close",
+        "passed": false,
+        "failed_filters": [
+          "prior_12b_breakout",
+          "session_high_break",
+          "body_pct",
+          "body_to_range",
+          "atr_mult",
+          "coil_spread_pct",
+          "bars_above_all3",
+          "vol_accel_ratio",
+          "dry_ratio",
+          "time_window"
+        ],
+        "checks": {
+          "rvol": {
+            "ok": true,
+            "val": 19.27144,
+            "req": ">=15.0"
+          },
+          "min_close": {
+            "ok": true,
+            "val": 87.779999,
+            "req": ">=10.0"
+          },
+          "turnover_cr": {
+            "ok": true,
+            "val": 9.21137,
+            "req": ">=0.50Cr"
+          },
+          "prior_12b_breakout": {
+            "ok": false,
+            "val": 0.0032,
+            "req": ">0.0050"
+          },
+          "session_high_break": {
+            "ok": false,
+            "val": 0.0032,
+            "req": ">0.0050 (prior_session_high_ex_open)"
+          },
+          "body_pct": {
+            "ok": false,
+            "val": 0.003429,
+            "req": ">=0.0150"
+          },
+          "body_to_range": {
+            "ok": false,
+            "val": 0.275224,
+            "req": ">=0.50"
+          },
+          "close_pos": {
+            "ok": true,
+            "val": 0.889906,
+            "req": ">=0.65"
+          },
+          "candle_risk_pct": {
+            "ok": true,
+            "val": 0.011248,
+            "req": "[0.010, 0.045]"
+          },
+          "atr_mult": {
+            "ok": false,
+            "val": 0.986429,
+            "req": ">=4.0x"
+          },
+          "prior_atr_pct": {
+            "ok": true,
+            "val": 0.012639,
+            "req": ">=0.0020"
+          },
+          "above_vwap": {
+            "ok": true,
+            "val": 0.025519,
+            "req": ">0"
+          },
+          "max_vwap_ext_pct": {
+            "ok": true,
+            "val": 0.025519,
+            "req": "<=0.0650"
+          },
+          "ema_trend_ok": {
+            "ok": true,
+            "val": true,
+            "req": "close>ema9&15 & ema9>=ema20"
+          },
+          "coil_spread_pct": {
+            "ok": false,
+            "val": 0.035353,
+            "req": "<=0.0070 (prev_coil_spread_pct)"
+          },
+          "bars_above_all3": {
+            "ok": false,
+            "val": 9,
+            "req": "[1, 4]"
+          },
+          "prev_bar_rvol": {
+            "ok": true,
+            "val": 34.248842,
+            "req": ">=5.0"
+          },
+          "vol_accel_ratio": {
+            "ok": false,
+            "val": 0.947246,
+            "req": ">=1.5"
+          },
+          "close_gt_prev_high": {
+            "ok": true,
+            "val": 0.279999,
+            "req": ">0"
+          },
+          "dry_ratio": {
+            "ok": false,
+            "val": 0.790037,
+            "req": "<=0.65 (min_3d_5d)"
+          },
+          "bar_vol_pct_of_5d_daily": {
+            "ok": true,
+            "val": 8.67961,
+            "req": ">=0.50"
+          },
+          "avg_daily_turnover_cr": {
+            "ok": true,
+            "val": 1.160332,
+            "req": "<=25.0Cr"
+          },
+          "prev_day_range_pct": {
+            "ok": true,
+            "val": 0.144079,
+            "req": ">=0.0200"
+          },
+          "time_window": {
+            "ok": false,
+            "val": "12:45",
+            "req": "10:00-14:30 (no 12:30-13:30)"
+          }
+        }
+      }
+    },
+    {
+      "timestamp": "2026-12-21 12:50:00",
+      "slot": "12:50",
+      "O": 87.800003,
+      "H": 87.800003,
+      "L": 86.550003,
+      "C": 86.709999,
+      "V": 782454.0,
+      "turn_L": 678.465856,
+      "rvol": 10.372188,
+      "vwap": 85.857317,
+      "ema9": 84.432407,
+      "ema15": 82.718083,
+      "core_qualify": false,
+      "early_qualify": false,
+      "core_audit": {
+        "track": "core_confirm_high",
+        "passed": false,
+        "failed_filters": [
+          "rvol",
+          "prior_12b_breakout",
+          "session_high_break",
+          "body_pct",
+          "body_to_range",
+          "close_pos",
+          "candle_risk_pct",
+          "atr_mult",
+          "coil_spread_pct",
+          "dry_ratio",
+          "time_window"
+        ],
+        "checks": {
+          "rvol": {
+            "ok": false,
+            "val": 10.372188,
+            "req": ">=15.0"
+          },
+          "min_close": {
+            "ok": true,
+            "val": 86.709999,
+            "req": ">=10.0"
+          },
+          "turnover_cr": {
+            "ok": true,
+            "val": 6.784659,
+            "req": ">=1.00Cr"
+          },
+          "prior_12b_breakout": {
+            "ok": false,
+            "val": -0.013538,
+            "req": ">0.0150"
+          },
+          "session_high_break": {
+            "ok": false,
+            "val": -0.013538,
+            "req": ">0.0150 (prior_session_high)"
+          },
+          "body_pct": {
+            "ok": false,
+            "val": -0.012415,
+            "req": ">=0.0150"
+          },
+          "body_to_range": {
+            "ok": false,
+            "val": -0.872003,
+            "req": ">=0.50"
+          },
+          "close_pos": {
+            "ok": false,
+            "val": 0.127997,
+            "req": ">=0.70"
+          },
+          "candle_risk_pct": {
+            "ok": false,
+            "val": 0.002045,
+            "req": "[0.010, 0.032]"
+          },
+          "atr_mult": {
+            "ok": false,
+            "val": 1.061893,
+            "req": ">=5.0x"
+          },
+          "prior_atr_pct": {
+            "ok": true,
+            "val": 0.01341,
+            "req": ">=0.0020"
+          },
+          "above_vwap": {
+            "ok": true,
+            "val": 0.009931,
+            "req": ">0"
+          },
+          "max_vwap_ext_pct": {
+            "ok": true,
+            "val": 0.009931,
+            "req": "<=0.0350"
+          },
+          "ema_trend_ok": {
+            "ok": true,
+            "val": true,
+            "req": "close>ema9&15 & ema9>=ema20"
+          },
+          "coil_spread_pct": {
+            "ok": false,
+            "val": 0.039278,
+            "req": "<=0.0080 (coil_spread_pct)"
+          },
+          "dry_ratio": {
+            "ok": false,
+            "val": 0.790037,
+            "req": "<=0.65 (5d)"
+          },
+          "prev_day_range_pct": {
+            "ok": true,
+            "val": 0.144079,
+            "req": ">=0.0200"
+          },
+          "prior_10d_return_pct": {
+            "ok": true,
+            "val": 0.017675,
+            "req": ">=0.0000"
+          },
+          "time_window": {
+            "ok": false,
+            "val": "12:50",
+            "req": "10:00-14:30 (no 12:30-13:30)"
+          }
+        }
+      },
+      "early_audit": {
+        "track": "early_2bar_close",
+        "passed": false,
+        "failed_filters": [
+          "rvol",
+          "prior_12b_breakout",
+          "session_high_break",
+          "body_pct",
+          "body_to_range",
+          "close_pos",
+          "candle_risk_pct",
+          "atr_mult",
+          "coil_spread_pct",
+          "bars_above_all3",
+          "vol_accel_ratio",
+          "close_gt_prev_high",
+          "dry_ratio",
+          "time_window"
+        ],
+        "checks": {
+          "rvol": {
+            "ok": false,
+            "val": 10.372188,
+            "req": ">=15.0"
+          },
+          "min_close": {
+            "ok": true,
+            "val": 86.709999,
+            "req": ">=10.0"
+          },
+          "turnover_cr": {
+            "ok": true,
+            "val": 6.784659,
+            "req": ">=0.50Cr"
+          },
+          "prior_12b_breakout": {
+            "ok": false,
+            "val": -0.013538,
+            "req": ">0.0050"
+          },
+          "session_high_break": {
+            "ok": false,
+            "val": -0.013538,
+            "req": ">0.0050 (prior_session_high_ex_open)"
+          },
+          "body_pct": {
+            "ok": false,
+            "val": -0.012415,
+            "req": ">=0.0150"
+          },
+          "body_to_range": {
+            "ok": false,
+            "val": -0.872003,
+            "req": ">=0.50"
+          },
+          "close_pos": {
+            "ok": false,
+            "val": 0.127997,
+            "req": ">=0.65"
+          },
+          "candle_risk_pct": {
+            "ok": false,
+            "val": 0.002045,
+            "req": "[0.010, 0.045]"
+          },
+          "atr_mult": {
+            "ok": false,
+            "val": 1.061893,
+            "req": ">=4.0x"
+          },
+          "prior_atr_pct": {
+            "ok": true,
+            "val": 0.01341,
+            "req": ">=0.0020"
+          },
+          "above_vwap": {
+            "ok": true,
+            "val": 0.009931,
+            "req": ">0"
+          },
+          "max_vwap_ext_pct": {
+            "ok": true,
+            "val": 0.009931,
+            "req": "<=0.0650"
+          },
+          "ema_trend_ok": {
+            "ok": true,
+            "val": true,
+            "req": "close>ema9&15 & ema9>=ema20"
+          },
+          "coil_spread_pct": {
+            "ok": false,
+            "val": 0.039238,
+            "req": "<=0.0070 (prev_coil_spread_pct)"
+          },
+          "bars_above_all3": {
+            "ok": false,
+            "val": 10,
+            "req": "[1, 4]"
+          },
+          "prev_bar_rvol": {
+            "ok": true,
+            "val": 19.27144,
+            "req": ">=5.0"
+          },
+          "vol_accel_ratio": {
+            "ok": false,
+            "val": 0.745642,
+            "req": ">=1.5"
+          },
+          "close_gt_prev_high": {
+            "ok": false,
+            "val": -1.190002,
+            "req": ">0"
+          },
+          "dry_ratio": {
+            "ok": false,
+            "val": 0.790037,
+            "req": "<=0.65 (min_3d_5d)"
+          },
+          "bar_vol_pct_of_5d_daily": {
+            "ok": true,
+            "val": 6.471879,
+            "req": ">=0.50"
+          },
+          "avg_daily_turnover_cr": {
+            "ok": true,
+            "val": 1.160332,
+            "req": "<=25.0Cr"
+          },
+          "prev_day_range_pct": {
+            "ok": true,
+            "val": 0.144079,
+            "req": ">=0.0200"
+          },
+          "time_window": {
+            "ok": false,
+            "val": "12:50",
+            "req": "10:00-14:30 (no 12:30-13:30)"
+          }
+        }
+      }
+    },
+    {
+      "timestamp": "2026-12-21 12:55:00",
+      "slot": "12:55",
+      "O": 86.709999,
+      "H": 93.5,
+      "L": 86.709999,
+      "C": 90.669998,
+      "V": 3274034.0,
+      "turn_L": 2968.566568,
+      "rvol": 35.94876,
+      "vwap": 87.785286,
+      "ema9": 85.679925,
+      "ema15": 83.712073,
+      "core_qualify": false,
+      "early_qualify": false,
+      "core_audit": {
+        "track": "core_confirm_high",
+        "passed": false,
+        "failed_filters": [
+          "close_pos",
+          "candle_risk_pct",
+          "coil_spread_pct",
+          "dry_ratio",
+          "time_window"
+        ],
+        "checks": {
+          "rvol": {
+            "ok": true,
+            "val": 35.94876,
+            "req": ">=15.0"
+          },
+          "min_close": {
+            "ok": true,
+            "val": 90.669998,
+            "req": ">=10.0"
+          },
+          "turnover_cr": {
+            "ok": true,
+            "val": 29.685666,
+            "req": ">=1.00Cr"
+          },
+          "prior_12b_breakout": {
+            "ok": true,
+            "val": 0.031513,
+            "req": ">0.0150"
+          },
+          "session_high_break": {
+            "ok": true,
+            "val": 0.031513,
+            "req": ">0.0150 (prior_session_high)"
+          },
+          "body_pct": {
+            "ok": true,
+            "val": 0.045669,
+            "req": ">=0.0150"
+          },
+          "body_to_range": {
+            "ok": true,
+            "val": 0.58321,
+            "req": ">=0.50"
+          },
+          "close_pos": {
+            "ok": false,
+            "val": 0.58321,
+            "req": ">=0.70"
+          },
+          "candle_risk_pct": {
+            "ok": false,
+            "val": 0.043866,
+            "req": "[0.010, 0.032]"
+          },
+          "atr_mult": {
+            "ok": true,
+            "val": 5.45069,
+            "req": ">=5.0x"
+          },
+          "prior_atr_pct": {
+            "ok": true,
+            "val": 0.014366,
+            "req": ">=0.0020"
+          },
+          "above_vwap": {
+            "ok": true,
+            "val": 0.032861,
+            "req": ">0"
+          },
+          "max_vwap_ext_pct": {
+            "ok": true,
+            "val": 0.032861,
+            "req": "<=0.0350"
+          },
+          "ema_trend_ok": {
+            "ok": true,
+            "val": true,
+            "req": "close>ema9&15 & ema9>=ema20"
+          },
+          "coil_spread_pct": {
+            "ok": false,
+            "val": 0.036204,
+            "req": "<=0.0080 (coil_spread_pct)"
+          },
+          "dry_ratio": {
+            "ok": false,
+            "val": 0.790037,
+            "req": "<=0.65 (5d)"
+          },
+          "prev_day_range_pct": {
+            "ok": true,
+            "val": 0.144079,
+            "req": ">=0.0200"
+          },
+          "prior_10d_return_pct": {
+            "ok": true,
+            "val": 0.017675,
+            "req": ">=0.0000"
+          },
+          "time_window": {
+            "ok": false,
+            "val": "12:55",
+            "req": "10:00-14:30 (no 12:30-13:30)"
+          }
+        }
+      },
+      "early_audit": {
+        "track": "early_2bar_close",
+        "passed": false,
+        "failed_filters": [
+          "close_pos",
+          "coil_spread_pct",
+          "bars_above_all3",
+          "dry_ratio",
+          "time_window"
+        ],
+        "checks": {
+          "rvol": {
+            "ok": true,
+            "val": 35.94876,
+            "req": ">=15.0"
+          },
+          "min_close": {
+            "ok": true,
+            "val": 90.669998,
+            "req": ">=10.0"
+          },
+          "turnover_cr": {
+            "ok": true,
+            "val": 29.685666,
+            "req": ">=0.50Cr"
+          },
+          "prior_12b_breakout": {
+            "ok": true,
+            "val": 0.031513,
+            "req": ">0.0050"
+          },
+          "session_high_break": {
+            "ok": true,
+            "val": 0.031513,
+            "req": ">0.0050 (prior_session_high_ex_open)"
+          },
+          "body_pct": {
+            "ok": true,
+            "val": 0.045669,
+            "req": ">=0.0150"
+          },
+          "body_to_range": {
+            "ok": true,
+            "val": 0.58321,
+            "req": ">=0.50"
+          },
+          "close_pos": {
+            "ok": false,
+            "val": 0.58321,
+            "req": ">=0.65"
+          },
+          "candle_risk_pct": {
+            "ok": true,
+            "val": 0.043866,
+            "req": "[0.010, 0.045]"
+          },
+          "atr_mult": {
+            "ok": true,
+            "val": 5.45069,
+            "req": ">=4.0x"
+          },
+          "prior_atr_pct": {
+            "ok": true,
+            "val": 0.014366,
+            "req": ">=0.0020"
+          },
+          "above_vwap": {
+            "ok": true,
+            "val": 0.032861,
+            "req": ">0"
+          },
+          "max_vwap_ext_pct": {
+            "ok": true,
+            "val": 0.032861,
+            "req": "<=0.0650"
+          },
+          "ema_trend_ok": {
+            "ok": true,
+            "val": true,
+            "req": "close>ema9&15 & ema9>=ema20"
+          },
+          "coil_spread_pct": {
+            "ok": false,
+            "val": 0.039278,
+            "req": "<=0.0070 (prev_coil_spread_pct)"
+          },
+          "bars_above_all3": {
+            "ok": false,
+            "val": 11,
+            "req": "[1, 4]"
+          },
+          "prev_bar_rvol": {
+            "ok": true,
+            "val": 10.372188,
+            "req": ">=5.0"
+          },
+          "vol_accel_ratio": {
+            "ok": true,
+            "val": 4.184315,
+            "req": ">=1.5"
+          },
+          "close_gt_prev_high": {
+            "ok": true,
+            "val": 2.869995,
+            "req": ">0"
+          },
+          "dry_ratio": {
+            "ok": false,
+            "val": 0.790037,
+            "req": "<=0.65 (min_3d_5d)"
+          },
+          "bar_vol_pct_of_5d_daily": {
+            "ok": true,
+            "val": 27.080378,
+            "req": ">=0.50"
+          },
+          "avg_daily_turnover_cr": {
+            "ok": true,
+            "val": 1.160332,
+            "req": "<=25.0Cr"
+          },
+          "prev_day_range_pct": {
+            "ok": true,
+            "val": 0.144079,
+            "req": ">=0.0200"
+          },
+          "time_window": {
+            "ok": false,
+            "val": "12:55",
+            "req": "10:00-14:30 (no 12:30-13:30)"
+          }
+        }
+      }
+    },
+    {
+      "timestamp": "2026-12-21 13:00:00",
+      "slot": "13:00",
+      "O": 90.699997,
+      "H": 90.849998,
+      "L": 88.660004,
+      "C": 88.82,
+      "V": 475909.0,
+      "turn_L": 422.702372,
+      "rvol": 3.040242,
+      "vwap": 87.883809,
+      "ema9": 86.30794,
+      "ema15": 84.350564,
+      "core_qualify": false,
+      "early_qualify": false,
+      "core_audit": {
+        "track": "core_confirm_high",
+        "passed": false,
+        "failed_filters": [
+          "rvol",
+          "prior_12b_breakout",
+          "session_high_break",
+          "body_pct",
+          "body_to_range",
+          "close_pos",
+          "candle_risk_pct",
+          "atr_mult",
+          "coil_spread_pct",
+          "dry_ratio",
+          "time_window"
+        ],
+        "checks": {
+          "rvol": {
+            "ok": false,
+            "val": 3.040242,
+            "req": ">=15.0"
+          },
+          "min_close": {
+            "ok": true,
+            "val": 88.82,
+            "req": ">=10.0"
+          },
+          "turnover_cr": {
+            "ok": true,
+            "val": 4.227024,
+            "req": ">=1.00Cr"
+          },
+          "prior_12b_breakout": {
+            "ok": false,
+            "val": -0.050053,
+            "req": ">0.0150"
+          },
+          "session_high_break": {
+            "ok": false,
+            "val": -0.050053,
+            "req": ">0.0150 (prior_session_high)"
+          },
+          "body_pct": {
+            "ok": false,
+            "val": -0.020728,
+            "req": ">=0.0150"
+          },
+          "body_to_range": {
+            "ok": false,
+            "val": -0.858448,
+            "req": ">=0.50"
+          },
+          "close_pos": {
+            "ok": false,
+            "val": 0.073058,
+            "req": ">=0.70"
+          },
+          "candle_risk_pct": {
+            "ok": false,
+            "val": 0.002001,
+            "req": "[0.010, 0.032]"
+          },
+          "atr_mult": {
+            "ok": false,
+            "val": 1.270615,
+            "req": ">=5.0x"
+          },
+          "prior_atr_pct": {
+            "ok": true,
+            "val": 0.019009,
+            "req": ">=0.0020"
+          },
+          "above_vwap": {
+            "ok": true,
+            "val": 0.010653,
+            "req": ">0"
+          },
+          "max_vwap_ext_pct": {
+            "ok": true,
+            "val": 0.010653,
+            "req": "<=0.0350"
+          },
+          "ema_trend_ok": {
+            "ok": true,
+            "val": true,
+            "req": "close>ema9&15 & ema9>=ema20"
+          },
+          "coil_spread_pct": {
+            "ok": false,
+            "val": 0.044923,
+            "req": "<=0.0080 (coil_spread_pct)"
+          },
+          "dry_ratio": {
+            "ok": false,
+            "val": 0.790037,
+            "req": "<=0.65 (5d)"
+          },
+          "prev_day_range_pct": {
+            "ok": true,
+            "val": 0.144079,
+            "req": ">=0.0200"
+          },
+          "prior_10d_return_pct": {
+            "ok": true,
+            "val": 0.017675,
+            "req": ">=0.0000"
+          },
+          "time_window": {
+            "ok": false,
+            "val": "13:00",
+            "req": "10:00-14:30 (no 12:30-13:30)"
+          }
+        }
+      },
+      "early_audit": {
+        "track": "early_2bar_close",
+        "passed": false,
+        "failed_filters": [
+          "rvol",
+          "prior_12b_breakout",
+          "session_high_break",
+          "body_pct",
+          "body_to_range",
+          "close_pos",
+          "candle_risk_pct",
+          "atr_mult",
+          "coil_spread_pct",
+          "bars_above_all3",
+          "vol_accel_ratio",
+          "close_gt_prev_high",
+          "dry_ratio",
+          "time_window"
+        ],
+        "checks": {
+          "rvol": {
+            "ok": false,
+            "val": 3.040242,
+            "req": ">=15.0"
+          },
+          "min_close": {
+            "ok": true,
+            "val": 88.82,
+            "req": ">=10.0"
+          },
+          "turnover_cr": {
+            "ok": true,
+            "val": 4.227024,
+            "req": ">=0.50Cr"
+          },
+          "prior_12b_breakout": {
+            "ok": false,
+            "val": -0.050053,
+            "req": ">0.0050"
+          },
+          "session_high_break": {
+            "ok": false,
+            "val": -0.050053,
+            "req": ">0.0050 (prior_session_high_ex_open)"
+          },
+          "body_pct": {
+            "ok": false,
+            "val": -0.020728,
+            "req": ">=0.0150"
+          },
+          "body_to_range": {
+            "ok": false,
+            "val": -0.858448,
+            "req": ">=0.50"
+          },
+          "close_pos": {
+            "ok": false,
+            "val": 0.073058,
+            "req": ">=0.65"
+          },
+          "candle_risk_pct": {
+            "ok": false,
+            "val": 0.002001,
+            "req": "[0.010, 0.045]"
+          },
+          "atr_mult": {
+            "ok": false,
+            "val": 1.270615,
+            "req": ">=4.0x"
+          },
+          "prior_atr_pct": {
+            "ok": true,
+            "val": 0.019009,
+            "req": ">=0.0020"
+          },
+          "above_vwap": {
+            "ok": true,
+            "val": 0.010653,
+            "req": ">0"
+          },
+          "max_vwap_ext_pct": {
+            "ok": true,
+            "val": 0.010653,
+            "req": "<=0.0650"
+          },
+          "ema_trend_ok": {
+            "ok": true,
+            "val": true,
+            "req": "close>ema9&15 & ema9>=ema20"
+          },
+          "coil_spread_pct": {
+            "ok": false,
+            "val": 0.036204,
+            "req": "<=0.0070 (prev_coil_spread_pct)"
+          },
+          "bars_above_all3": {
+            "ok": false,
+            "val": 12,
+            "req": "[1, 4]"
+          },
+          "prev_bar_rvol": {
+            "ok": true,
+            "val": 35.94876,
+            "req": ">=5.0"
+          },
+          "vol_accel_ratio": {
+            "ok": false,
+            "val": 0.145359,
+            "req": ">=1.5"
+          },
+          "close_gt_prev_high": {
+            "ok": false,
+            "val": -4.68,
+            "req": ">0"
+          },
+          "dry_ratio": {
+            "ok": false,
+            "val": 0.790037,
+            "req": "<=0.65 (min_3d_5d)"
+          },
+          "bar_vol_pct_of_5d_daily": {
+            "ok": true,
+            "val": 3.936366,
+            "req": ">=0.50"
+          },
+          "avg_daily_turnover_cr": {
+            "ok": true,
+            "val": 1.160332,
+            "req": "<=25.0Cr"
+          },
+          "prev_day_range_pct": {
+            "ok": true,
+            "val": 0.144079,
+            "req": ">=0.0200"
+          },
+          "time_window": {
+            "ok": false,
+            "val": "13:00",
+            "req": "10:00-14:30 (no 12:30-13:30)"
+          }
+        }
+      }
+    },
+    {
+      "timestamp": "2026-12-21 13:05:00",
+      "slot": "13:05",
+      "O": 88.940002,
+      "H": 89.989998,
+      "L": 88.800003,
+      "C": 89.169998,
+      "V": 285846.0,
+      "turn_L": 254.888873,
+      "rvol": 1.721396,
+      "vwap": 87.933301,
+      "ema9": 86.880352,
+      "ema15": 84.952993,
+      "core_qualify": false,
+      "early_qualify": false,
+      "core_audit": {
+        "track": "core_confirm_high",
+        "passed": false,
+        "failed_filters": [
+          "rvol",
+          "prior_12b_breakout",
+          "session_high_break",
+          "body_pct",
+          "body_to_range",
+          "close_pos",
+          "candle_risk_pct",
+          "atr_mult",
+          "coil_spread_pct",
+          "dry_ratio",
+          "time_window"
+        ],
+        "checks": {
+          "rvol": {
+            "ok": false,
+            "val": 1.721396,
+            "req": ">=15.0"
+          },
+          "min_close": {
+            "ok": true,
+            "val": 89.169998,
+            "req": ">=10.0"
+          },
+          "turnover_cr": {
+            "ok": true,
+            "val": 2.548889,
+            "req": ">=1.00Cr"
+          },
+          "prior_12b_breakout": {
+            "ok": false,
+            "val": -0.04631,
+            "req": ">0.0150"
+          },
+          "session_high_break": {
+            "ok": false,
+            "val": -0.04631,
+            "req": ">0.0150 (prior_session_high)"
+          },
+          "body_pct": {
+            "ok": false,
+            "val": 0.002586,
+            "req": ">=0.0150"
+          },
+          "body_to_range": {
+            "ok": false,
+            "val": 0.193275,
+            "req": ">=0.50"
+          },
+          "close_pos": {
+            "ok": false,
+            "val": 0.310922,
+            "req": ">=0.70"
+          },
+          "candle_risk_pct": {
+            "ok": false,
+            "val": 0.004348,
+            "req": "[0.010, 0.032]"
+          },
+          "atr_mult": {
+            "ok": false,
+            "val": 0.63539,
+            "req": ">=5.0x"
+          },
+          "prior_atr_pct": {
+            "ok": true,
+            "val": 0.021086,
+            "req": ">=0.0020"
+          },
+          "above_vwap": {
+            "ok": true,
+            "val": 0.014064,
+            "req": ">0"
+          },
+          "max_vwap_ext_pct": {
+            "ok": true,
+            "val": 0.014064,
+            "req": "<=0.0350"
+          },
+          "ema_trend_ok": {
+            "ok": true,
+            "val": true,
+            "req": "close>ema9&15 & ema9>=ema20"
+          },
+          "coil_spread_pct": {
+            "ok": false,
+            "val": 0.03978,
+            "req": "<=0.0080 (coil_spread_pct)"
+          },
+          "dry_ratio": {
+            "ok": false,
+            "val": 0.790037,
+            "req": "<=0.65 (5d)"
+          },
+          "prev_day_range_pct": {
+            "ok": true,
+            "val": 0.144079,
+            "req": ">=0.0200"
+          },
+          "prior_10d_return_pct": {
+            "ok": true,
+            "val": 0.017675,
+            "req": ">=0.0000"
+          },
+          "time_window": {
+            "ok": false,
+            "val": "13:05",
+            "req": "10:00-14:30 (no 12:30-13:30)"
+          }
+        }
+      },
+      "early_audit": {
+        "track": "early_2bar_close",
+        "passed": false,
+        "failed_filters": [
+          "rvol",
+          "prior_12b_breakout",
+          "session_high_break",
+          "body_pct",
+          "body_to_range",
+          "close_pos",
+          "candle_risk_pct",
+          "atr_mult",
+          "coil_spread_pct",
+          "bars_above_all3",
+          "prev_bar_rvol",
+          "vol_accel_ratio",
+          "close_gt_prev_high",
+          "dry_ratio",
+          "time_window"
+        ],
+        "checks": {
+          "rvol": {
+            "ok": false,
+            "val": 1.721396,
+            "req": ">=15.0"
+          },
+          "min_close": {
+            "ok": true,
+            "val": 89.169998,
+            "req": ">=10.0"
+          },
+          "turnover_cr": {
+            "ok": true,
+            "val": 2.548889,
+            "req": ">=0.50Cr"
+          },
+          "prior_12b_breakout": {
+            "ok": false,
+            "val": -0.04631,
+            "req": ">0.0050"
+          },
+          "session_high_break": {
+            "ok": false,
+            "val": -0.04631,
+            "req": ">0.0050 (prior_session_high_ex_open)"
+          },
+          "body_pct": {
+            "ok": false,
+            "val": 0.002586,
+            "req": ">=0.0150"
+          },
+          "body_to_range": {
+            "ok": false,
+            "val": 0.193275,
+            "req": ">=0.50"
+          },
+          "close_pos": {
+            "ok": false,
+            "val": 0.310922,
+            "req": ">=0.65"
+          },
+          "candle_risk_pct": {
+            "ok": false,
+            "val": 0.004348,
+            "req": "[0.010, 0.045]"
+          },
+          "atr_mult": {
+            "ok": false,
+            "val": 0.63539,
+            "req": ">=4.0x"
+          },
+          "prior_atr_pct": {
+            "ok": true,
+            "val": 0.021086,
+            "req": ">=0.0020"
+          },
+          "above_vwap": {
+            "ok": true,
+            "val": 0.014064,
+            "req": ">0"
+          },
+          "max_vwap_ext_pct": {
+            "ok": true,
+            "val": 0.014064,
+            "req": "<=0.0650"
+          },
+          "ema_trend_ok": {
+            "ok": true,
+            "val": true,
+            "req": "close>ema9&15 & ema9>=ema20"
+          },
+          "coil_spread_pct": {
+            "ok": false,
+            "val": 0.044923,
+            "req": "<=0.0070 (prev_coil_spread_pct)"
+          },
+          "bars_above_all3": {
+            "ok": false,
+            "val": 13,
+            "req": "[1, 4]"
+          },
+          "prev_bar_rvol": {
+            "ok": false,
+            "val": 3.040242,
+            "req": ">=5.0"
+          },
+          "vol_accel_ratio": {
+            "ok": false,
+            "val": 0.600632,
+            "req": ">=1.5"
+          },
+          "close_gt_prev_high": {
+            "ok": false,
+            "val": -1.68,
+            "req": ">0"
+          },
+          "dry_ratio": {
+            "ok": false,
+            "val": 0.790037,
+            "req": "<=0.65 (min_3d_5d)"
+          },
+          "bar_vol_pct_of_5d_daily": {
+            "ok": true,
+            "val": 2.364306,
+            "req": ">=0.50"
+          },
+          "avg_daily_turnover_cr": {
+            "ok": true,
+            "val": 1.160332,
+            "req": "<=25.0Cr"
+          },
+          "prev_day_range_pct": {
+            "ok": true,
+            "val": 0.144079,
+            "req": ">=0.0200"
+          },
+          "time_window": {
+            "ok": false,
+            "val": "13:05",
+            "req": "10:00-14:30 (no 12:30-13:30)"
+          }
+        }
+      }
+    },
+    {
+      "timestamp": "2026-12-21 13:10:00",
+      "slot": "13:10",
+      "O": 89.190002,
+      "H": 90.489998,
+      "L": 89.019997,
+      "C": 89.959999,
+      "V": 124506.0,
+      "turn_L": 112.005596,
+      "rvol": 0.729866,
+      "vwap": 87.961251,
+      "ema9": 87.496281,
+      "ema15": 85.578869,
+      "core_qualify": false,
+      "early_qualify": false,
+      "core_audit": {
+        "track": "core_confirm_high",
+        "passed": false,
+        "failed_filters": [
+          "rvol",
+          "prior_12b_breakout",
+          "session_high_break",
+          "body_pct",
+          "close_pos",
+          "atr_mult",
+          "coil_spread_pct",
+          "dry_ratio",
+          "time_window"
+        ],
+        "checks": {
+          "rvol": {
+            "ok": false,
+            "val": 0.729866,
+            "req": ">=15.0"
+          },
+          "min_close": {
+            "ok": true,
+            "val": 89.959999,
+            "req": ">=10.0"
+          },
+          "turnover_cr": {
+            "ok": true,
+            "val": 1.120056,
+            "req": ">=1.00Cr"
+          },
+          "prior_12b_breakout": {
+            "ok": false,
+            "val": -0.037861,
+            "req": ">0.0150"
+          },
+          "session_high_break": {
+            "ok": false,
+            "val": -0.037861,
+            "req": ">0.0150 (prior_session_high)"
+          },
+          "body_pct": {
+            "ok": false,
+            "val": 0.008633,
+            "req": ">=0.0150"
+          },
+          "body_to_range": {
+            "ok": true,
+            "val": 0.523807,
+            "req": ">=0.50"
+          },
+          "close_pos": {
+            "ok": false,
+            "val": 0.639457,
+            "req": ">=0.70"
+          },
+          "candle_risk_pct": {
+            "ok": true,
+            "val": 0.010647,
+            "req": "[0.010, 0.032]"
+          },
+          "atr_mult": {
+            "ok": false,
+            "val": 0.751919,
+            "req": ">=5.0x"
+          },
+          "prior_atr_pct": {
+            "ok": true,
+            "val": 0.021924,
+            "req": ">=0.0020"
+          },
+          "above_vwap": {
+            "ok": true,
+            "val": 0.022723,
+            "req": ">0"
+          },
+          "max_vwap_ext_pct": {
+            "ok": true,
+            "val": 0.022723,
+            "req": "<=0.0350"
+          },
+          "ema_trend_ok": {
+            "ok": true,
+            "val": true,
+            "req": "close>ema9&15 & ema9>=ema20"
+          },
+          "coil_spread_pct": {
+            "ok": false,
+            "val": 0.033423,
+            "req": "<=0.0080 (coil_spread_pct)"
+          },
+          "dry_ratio": {
+            "ok": false,
+            "val": 0.790037,
+            "req": "<=0.65 (5d)"
+          },
+          "prev_day_range_pct": {
+            "ok": true,
+            "val": 0.144079,
+            "req": ">=0.0200"
+          },
+          "prior_10d_return_pct": {
+            "ok": true,
+            "val": 0.017675,
+            "req": ">=0.0000"
+          },
+          "time_window": {
+            "ok": false,
+            "val": "13:10",
+            "req": "10:00-14:30 (no 12:30-13:30)"
+          }
+        }
+      },
+      "early_audit": {
+        "track": "early_2bar_close",
+        "passed": false,
+        "failed_filters": [
+          "rvol",
+          "prior_12b_breakout",
+          "session_high_break",
+          "body_pct",
+          "close_pos",
+          "atr_mult",
+          "coil_spread_pct",
+          "bars_above_all3",
+          "prev_bar_rvol",
+          "vol_accel_ratio",
+          "close_gt_prev_high",
+          "dry_ratio",
+          "time_window"
+        ],
+        "checks": {
+          "rvol": {
+            "ok": false,
+            "val": 0.729866,
+            "req": ">=15.0"
+          },
+          "min_close": {
+            "ok": true,
+            "val": 89.959999,
+            "req": ">=10.0"
+          },
+          "turnover_cr": {
+            "ok": true,
+            "val": 1.120056,
+            "req": ">=0.50Cr"
+          },
+          "prior_12b_breakout": {
+            "ok": false,
+            "val": -0.037861,
+            "req": ">0.0050"
+          },
+          "session_high_break": {
+            "ok": false,
+            "val": -0.037861,
+            "req": ">0.0050 (prior_session_high_ex_open)"
+          },
+          "body_pct": {
+            "ok": false,
+            "val": 0.008633,
+            "req": ">=0.0150"
+          },
+          "body_to_range": {
+            "ok": true,
+            "val": 0.523807,
+            "req": ">=0.50"
+          },
+          "close_pos": {
+            "ok": false,
+            "val": 0.639457,
+            "req": ">=0.65"
+          },
+          "candle_risk_pct": {
+            "ok": true,
+            "val": 0.010647,
+            "req": "[0.010, 0.045]"
+          },
+          "atr_mult": {
+            "ok": false,
+            "val": 0.751919,
+            "req": ">=4.0x"
+          },
+          "prior_atr_pct": {
+            "ok": true,
+            "val": 0.021924,
+            "req": ">=0.0020"
+          },
+          "above_vwap": {
+            "ok": true,
+            "val": 0.022723,
+            "req": ">0"
+          },
+          "max_vwap_ext_pct": {
+            "ok": true,
+            "val": 0.022723,
+            "req": "<=0.0650"
+          },
+          "ema_trend_ok": {
+            "ok": true,
+            "val": true,
+            "req": "close>ema9&15 & ema9>=ema20"
+          },
+          "coil_spread_pct": {
+            "ok": false,
+            "val": 0.03978,
+            "req": "<=0.0070 (prev_coil_spread_pct)"
+          },
+          "bars_above_all3": {
+            "ok": false,
+            "val": 14,
+            "req": "[1, 4]"
+          },
+          "prev_bar_rvol": {
+            "ok": false,
+            "val": 1.721396,
+            "req": ">=5.0"
+          },
+          "vol_accel_ratio": {
+            "ok": false,
+            "val": 0.43557,
+            "req": ">=1.5"
+          },
+          "close_gt_prev_high": {
+            "ok": false,
+            "val": -0.029999,
+            "req": ">0"
+          },
+          "dry_ratio": {
+            "ok": false,
+            "val": 0.790037,
+            "req": "<=0.65 (min_3d_5d)"
+          },
+          "bar_vol_pct_of_5d_daily": {
+            "ok": true,
+            "val": 1.029821,
+            "req": ">=0.50"
+          },
+          "avg_daily_turnover_cr": {
+            "ok": true,
+            "val": 1.160332,
+            "req": "<=25.0Cr"
+          },
+          "prev_day_range_pct": {
+            "ok": true,
+            "val": 0.144079,
+            "req": ">=0.0200"
+          },
+          "time_window": {
+            "ok": false,
+            "val": "13:10",
+            "req": "10:00-14:30 (no 12:30-13:30)"
+          }
+        }
+      }
+    },
+    {
+      "timestamp": "2026-12-21 13:15:00",
+      "slot": "13:15",
+      "O": 89.959999,
+      "H": 90.900002,
+      "L": 89.75,
+      "C": 89.800003,
+      "V": 277275.0,
+      "turn_L": 248.992958,
+      "rvol": 1.617892,
+      "vwap": 88.031034,
+      "ema9": 87.957026,
+      "ema15": 86.10651,
+      "core_qualify": false,
+      "early_qualify": false,
+      "core_audit": {
+        "track": "core_confirm_high",
+        "passed": false,
+        "failed_filters": [
+          "rvol",
+          "prior_12b_breakout",
+          "session_high_break",
+          "body_pct",
+          "body_to_range",
+          "close_pos",
+          "candle_risk_pct",
+          "atr_mult",
+          "coil_spread_pct",
+          "dry_ratio",
+          "time_window"
+        ],
+        "checks": {
+          "rvol": {
+            "ok": false,
+            "val": 1.617892,
+            "req": ">=15.0"
+          },
+          "min_close": {
+            "ok": true,
+            "val": 89.800003,
+            "req": ">=10.0"
+          },
+          "turnover_cr": {
+            "ok": true,
+            "val": 2.48993,
+            "req": ">=1.00Cr"
+          },
+          "prior_12b_breakout": {
+            "ok": false,
+            "val": -0.039572,
+            "req": ">0.0150"
+          },
+          "session_high_break": {
+            "ok": false,
+            "val": -0.039572,
+            "req": ">0.0150 (prior_session_high)"
+          },
+          "body_pct": {
+            "ok": false,
+            "val": -0.001779,
+            "req": ">=0.0150"
+          },
+          "body_to_range": {
+            "ok": false,
+            "val": -0.139127,
+            "req": ">=0.50"
+          },
+          "close_pos": {
+            "ok": false,
+            "val": 0.043481,
+            "req": ">=0.70"
+          },
+          "candle_risk_pct": {
+            "ok": false,
+            "val": 0.000757,
+            "req": "[0.010, 0.032]"
+          },
+          "atr_mult": {
+            "ok": false,
+            "val": 0.559223,
+            "req": ">=5.0x"
+          },
+          "prior_atr_pct": {
+            "ok": true,
+            "val": 0.022859,
+            "req": ">=0.0020"
+          },
+          "above_vwap": {
+            "ok": true,
+            "val": 0.020095,
+            "req": ">0"
+          },
+          "max_vwap_ext_pct": {
+            "ok": true,
+            "val": 0.020095,
+            "req": "<=0.0350"
+          },
+          "ema_trend_ok": {
+            "ok": true,
+            "val": true,
+            "req": "close>ema9&15 & ema9>=ema20"
+          },
+          "coil_spread_pct": {
+            "ok": false,
+            "val": 0.026483,
+            "req": "<=0.0080 (coil_spread_pct)"
+          },
+          "dry_ratio": {
+            "ok": false,
+            "val": 0.790037,
+            "req": "<=0.65 (5d)"
+          },
+          "prev_day_range_pct": {
+            "ok": true,
+            "val": 0.144079,
+            "req": ">=0.0200"
+          },
+          "prior_10d_return_pct": {
+            "ok": true,
+            "val": 0.017675,
+            "req": ">=0.0000"
+          },
+          "time_window": {
+            "ok": false,
+            "val": "13:15",
+            "req": "10:00-14:30 (no 12:30-13:30)"
+          }
+        }
+      },
+      "early_audit": {
+        "track": "early_2bar_close",
+        "passed": false,
+        "failed_filters": [
+          "rvol",
+          "prior_12b_breakout",
+          "session_high_break",
+          "body_pct",
+          "body_to_range",
+          "close_pos",
+          "candle_risk_pct",
+          "atr_mult",
+          "coil_spread_pct",
+          "bars_above_all3",
+          "prev_bar_rvol",
+          "close_gt_prev_high",
+          "dry_ratio",
+          "time_window"
+        ],
+        "checks": {
+          "rvol": {
+            "ok": false,
+            "val": 1.617892,
+            "req": ">=15.0"
+          },
+          "min_close": {
+            "ok": true,
+            "val": 89.800003,
+            "req": ">=10.0"
+          },
+          "turnover_cr": {
+            "ok": true,
+            "val": 2.48993,
+            "req": ">=0.50Cr"
+          },
+          "prior_12b_breakout": {
+            "ok": false,
+            "val": -0.039572,
+            "req": ">0.0050"
+          },
+          "session_high_break": {
+            "ok": false,
+            "val": -0.039572,
+            "req": ">0.0050 (prior_session_high_ex_open)"
+          },
+          "body_pct": {
+            "ok": false,
+            "val": -0.001779,
+            "req": ">=0.0150"
+          },
+          "body_to_range": {
+            "ok": false,
+            "val": -0.139127,
+            "req": ">=0.50"
+          },
+          "close_pos": {
+            "ok": false,
+            "val": 0.043481,
+            "req": ">=0.65"
+          },
+          "candle_risk_pct": {
+            "ok": false,
+            "val": 0.000757,
+            "req": "[0.010, 0.045]"
+          },
+          "atr_mult": {
+            "ok": false,
+            "val": 0.559223,
+            "req": ">=4.0x"
+          },
+          "prior_atr_pct": {
+            "ok": true,
+            "val": 0.022859,
+            "req": ">=0.0020"
+          },
+          "above_vwap": {
+            "ok": true,
+            "val": 0.020095,
+            "req": ">0"
+          },
+          "max_vwap_ext_pct": {
+            "ok": true,
+            "val": 0.020095,
+            "req": "<=0.0650"
+          },
+          "ema_trend_ok": {
+            "ok": true,
+            "val": true,
+            "req": "close>ema9&15 & ema9>=ema20"
+          },
+          "coil_spread_pct": {
+            "ok": false,
+            "val": 0.033423,
+            "req": "<=0.0070 (prev_coil_spread_pct)"
+          },
+          "bars_above_all3": {
+            "ok": false,
+            "val": 15,
+            "req": "[1, 4]"
+          },
+          "prev_bar_rvol": {
+            "ok": false,
+            "val": 0.729866,
+            "req": ">=5.0"
+          },
+          "vol_accel_ratio": {
+            "ok": true,
+            "val": 2.227001,
+            "req": ">=1.5"
+          },
+          "close_gt_prev_high": {
+            "ok": false,
+            "val": -0.689995,
+            "req": ">0"
+          },
+          "dry_ratio": {
+            "ok": false,
+            "val": 0.790037,
+            "req": "<=0.65 (min_3d_5d)"
+          },
+          "bar_vol_pct_of_5d_daily": {
+            "ok": true,
+            "val": 2.293413,
+            "req": ">=0.50"
+          },
+          "avg_daily_turnover_cr": {
+            "ok": true,
+            "val": 1.160332,
+            "req": "<=25.0Cr"
+          },
+          "prev_day_range_pct": {
+            "ok": true,
+            "val": 0.144079,
+            "req": ">=0.0200"
+          },
+          "time_window": {
+            "ok": false,
+            "val": "13:15",
+            "req": "10:00-14:30 (no 12:30-13:30)"
+          }
+        }
+      }
+    }
+  ]
+}
