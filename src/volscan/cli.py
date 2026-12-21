@@ -39,10 +39,13 @@ def config_from_args(args) -> StrategyConfig:
         breakout_buffer_pct=args.breakout_buffer / 100.0,
         min_body_pct=args.min_body / 100.0,
         max_body_pct=(args.max_body / 100.0) if (args.max_body and args.max_body > 0) else None,
+        min_body_to_range=(args.min_body_to_range if (args.min_body_to_range and args.min_body_to_range > 0) else None),
         min_close_pos=args.min_close_pos,
         min_risk_pct=args.min_risk / 100.0,
         max_risk_pct=args.max_risk / 100.0,
         min_atr_mult=args.min_atr_mult,
+        min_prior_atr_pct=(args.min_prior_atr_pct / 100.0) if (args.min_prior_atr_pct and args.min_prior_atr_pct > 0) else None,
+        min_prior_10d_return_pct=(None if args.no_core_trend_guard else args.min_prior_10d_return / 100.0),
         require_session_high_break=not args.no_day_high,
         session_high_buffer_pct=(args.session_high_buffer / 100.0) if args.session_high_buffer is not None else None,
         max_session_high_ext_pct=(args.max_day_high_ext / 100.0) if (args.max_day_high_ext and args.max_day_high_ext > 0) else None,
@@ -106,10 +109,14 @@ def add_strategy_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--breakout-buffer", type=float, default=1.5, help="Breakout margin in percent (default 1.5%%)")
     parser.add_argument("--min-body", type=float, default=1.5, help="Min explosive green candle body %% (default 1.5%%)")
     parser.add_argument("--max-body", type=float, default=0.0, help="Optional max candle body %% cap (default 0 = disabled)")
+    parser.add_argument("--min-body-to-range", type=float, default=0.50, help="Min (close-open)/(high-low) candle purity ratio (default 0.50; 0 to disable)")
     parser.add_argument("--min-close-pos", type=float, default=0.70, help="Min (close-low)/(high-low) ratio (default 0.70)")
     parser.add_argument("--min-risk", type=float, default=1.0, help="Min SL distance in %% (default 1.0%%)")
     parser.add_argument("--max-risk", type=float, default=3.2, help="Max SL distance in %% (default 3.2%%)")
     parser.add_argument("--min-atr-mult", type=float, default=5.0, help="Min candle range / prior ATR multiple (default 5.0x)")
+    parser.add_argument("--min-prior-atr-pct", type=float, default=0.20, help="Min prior 14-bar ATR as %% of price (default 0.20%%; 0 to disable)")
+    parser.add_argument("--min-prior-10d-return", type=float, default=0.0, help="Track B Core only: min prior completed 10-day return in %% (default 0.0%%)")
+    parser.add_argument("--no-core-trend-guard", action="store_true", help="Disable Track B Core prior 10-day trend guard")
     parser.add_argument("--no-day-high", action="store_true", help="Do not require breaking fresh intraday Day High")
     parser.add_argument("--no-vwap", action="store_true", help="Do not require entry candle close above session VWAP")
     parser.add_argument("--no-ema9-15", action="store_true", help="Do not require entry candle close above EMA9 and EMA15")

@@ -795,6 +795,78 @@ def test_prev_day_range_and_dual_track_two_bar_escalation():
     assert float(t_dual.iloc[0]["net_return"]) > 0.05
 
 
+def test_anti_failure_guards_body_to_range_atr_floor_and_core_10d_trend():
+    """Verify the 3 Round-7 anti-failure guards: body/range >= 0.50, prior ATR >= 0.20%, and Core-only 10d trend >= 0%."""
+    from volscan.config import build_early_escalation_config
+    from volscan.indicators import add_features, qualify_signals
+
+    base = StrategyConfig()
+    early = build_early_escalation_config(base)
+    assert base.min_body_to_range == pytest.approx(0.50)
+    assert early.min_body_to_range == pytest.approx(0.50)
+    assert base.min_prior_atr_pct == pytest.approx(0.0020)
+    assert early.min_prior_atr_pct == pytest.approx(0.0020)
+    assert base.min_prior_10d_return_pct == pytest.approx(0.0)
+    assert early.min_prior_10d_return_pct is None  # Track A catalyst reversals stay uncapped!
+
+    # Build 15 sessions so prior_10d_return_pct is populated on Day 15
+    def _make_dataset(sym: str, day1_px: float, day14_px: float, bar_atr: float, sig_open: float, sig_high: float, sig_low: float, sig_close: float):
+        rows = []
+        base_day = datetime(2026, 11, 1, 9, 15)
+        for d in range(14):
+            day_start = base_day + timedelta(days=d)
+            px = day1_px + (day14_px - day1_px) * (d / 13.0)
+            bar_vol = 6000 if d < 9 else 1200  # dry last 5d
+            for b in range(15):
+                hi = px + (px * 0.015 if b == 0 else bar_atr * 0.5)
+                lo = px - (px * 0.015 if b == 0 else bar_atr * 0.5)
+                rows.append({
+                    "timestamp": day_start + timedelta(minutes=5 * b),
+                    "symbol": sym, "timeframe": "5m",
+                    "open": px, "high": hi, "low": lo, "close": px, "volume": bar_vol,
+                })
+        d15 = base_day + timedelta(days=14)
+        px = day14_px
+        for b in range(15):
+            rows.append({
+                "timestamp": d15 + timedelta(minutes=5 * b),
+                "symbol": sym, "timeframe": "5m",
+                "open": px, "high": px + bar_atr * 0.5, "low": px - bar_atr * 0.5, "close": px, "volume": 1000,
+            })
+        # Signal candle at 10:30 (bar 15)
+        rows.append({
+            "timestamp": d15 + timedelta(minutes=75),
+            "symbol": sym, "timeframe": "5m",
+            "open": sig_open, "high": sig_high, "low": sig_low, "close": sig_close, "volume": 150000,
+        })
+        return pd.DataFrame(rows)
+
+    # 1) Clean uptrend Core breakout passes all 3 guards
+    clean_df = _make_dataset("CLEAN", 95.0, 100.0, bar_atr=0.35, sig_open=100.1, sig_high=102.6, sig_low=100.0, sig_close=102.5)
+    f_clean = add_features(clean_df, base)
+    assert bool(qualify_signals(f_clean, base).iloc[-1]) is True
+
+    # 2) Two-sided climax spinning top (body/range = 0.38 < 0.50, close_pos = 0.72 >= 0.70) MUST be rejected!
+    climax_df = _make_dataset("CLIMAX", 95.0, 100.0, bar_atr=0.35, sig_open=101.0, sig_high=103.5, sig_low=99.8, sig_close=102.5)
+    f_climax = add_features(climax_df, base)
+    assert float(f_climax["body_to_range"].iloc[-1]) < 0.50
+    assert bool(qualify_signals(f_climax, base).iloc[-1]) is False
+
+    # 3) Dead-stock tiny prior ATR (0.10% < 0.20%) MUST be rejected!
+    dead_df = _make_dataset("DEAD", 95.0, 100.0, bar_atr=0.10, sig_open=100.1, sig_high=102.6, sig_low=100.0, sig_close=102.5)
+    f_dead = add_features(dead_df, base)
+    assert float(f_dead["prior_atr_pct"].iloc[-1]) < 0.0020
+    assert bool(qualify_signals(f_dead, base).iloc[-1]) is False
+
+    # 4) 10-day downtrend (-8%) MUST be rejected by Core Track B, while disabling Core trend guard allows it
+    down_df = _make_dataset("DOWN", 108.0, 100.0, bar_atr=0.35, sig_open=100.1, sig_high=102.6, sig_low=100.0, sig_close=102.5)
+    f_down = add_features(down_df, base)
+    assert float(f_down["prior_10d_return_pct"].iloc[-1]) < 0.0
+    assert bool(qualify_signals(f_down, base).iloc[-1]) is False
+    assert bool(qualify_signals(f_down, StrategyConfig(min_prior_10d_return_pct=None)).iloc[-1]) is True
+
+
+
 
 
 

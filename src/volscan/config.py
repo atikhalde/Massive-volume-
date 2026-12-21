@@ -31,13 +31,13 @@ class StrategyConfig:
     breakout_buffer_pct: float = 0.015     # Decisive breakout: close clears prior 12-bar high & Day High by >= 1.5%
     min_body_pct: float = 0.015            # Explosive green body: (close - open) / open >= 1.5%
     max_body_pct: float | None = None      # Do not cap explosive green breakout candles
-    min_body_to_range: float | None = None # Optional candle purity: (close - open)/(high - low) >= X (blocks climax spinning-tops)
+    min_body_to_range: float | None = 0.50 # Candle purity: (close - open)/(high - low) >= 50% (blocks two-sided climax spinning-tops)
     min_close_pos: float = 0.70            # Close in top 30% of candle (minimal upper wick)
     min_risk_pct: float = 0.010            # Min SL distance 1.0% (filters flat/tight chop)
     max_risk_pct: float = 0.032            # Max SL distance 3.2% (blocks wide >3.2% overextended top-tick chases)
     min_atr_mult: float = 5.0              # Sudden expansion >= 5x prior ATR out of quiet coil
-    min_prior_atr_pct: float | None = None # Optional min prior ATR as % of price (avoids dead illiquid ticks)
-    min_prior_10d_return_pct: float | None = None  # Optional multi-day trend guard: prior completed 10d return >= X (Core only)
+    min_prior_atr_pct: float | None = 0.0020  # Prior 14-bar ATR >= 0.20% of price (avoids dead illiquid ticks with spoofed atr_mult)
+    min_prior_10d_return_pct: float | None = 0.0  # Track B Core only: prior completed 10d return >= 0% (avoids downtrend overhead supply)
     require_daily_ema_uptrend: bool = False        # Optional multi-day trend guard: prior completed daily EMA10 >= EMA20 (Core only)
     min_pos_in_20d_range: float | None = None      # Optional multi-day position guard: prior close in upper part of 20d range
     max_local_rvol: float | None = None            # Optional cap on local_rvol vs prior 12 bars (blocks isolated lunch block prints)
