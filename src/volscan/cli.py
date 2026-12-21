@@ -14,6 +14,7 @@ import pandas as pd
 from .backtest import run_backtest
 from .config import StrategyConfig
 from .feeds import CsvReplayProvider
+from .live_yahoo import YahooLiveScanner, now_ist
 from .notifier import TelegramNotifier
 from .optimize import VALID_RANK_METRICS, run_optimization
 from .report import generate_pdf_report
@@ -435,6 +436,31 @@ def cmd_anti_failure_sweep(args) -> int:
     return 0
 
 
+def cmd_diagnose_symbol(args) -> int:
+    from .forensic import diagnose_symbol_session
+
+    bars = pd.read_csv(args.csv)
+    if args.timeframe:
+        if "timeframe" in bars.columns:
+            bars = bars[bars["timeframe"].astype(str) == args.timeframe]
+        else:
+            bars["timeframe"] = args.timeframe
+    res = diagnose_symbol_session(
+        bars,
+        symbol=args.symbol,
+        session_date=args.date,
+        start_slot=args.start,
+        end_slot=args.end,
+        out_json=args.out,
+    )
+    print(
+        f"Diagnosis for {res['symbol']} saved to {args.out} "
+        f"(in_nse_all={res.get('in_nse_all')}, rows={res.get('rows_loaded')}, "
+        f"last_session={res.get('last_session')}, audited={res.get('audited_session')})"
+    )
+    return 0
+
+
 def cmd_replay(args) -> int:
     provider = CsvReplayProvider(args.csv, delay_seconds=args.delay)
     frame = provider.load()
@@ -593,6 +619,68 @@ def cmd_live(args) -> int:
     return 0
 
 
+def cmd_live_yahoo(args) -> int:
+    config = config_from_args(args)
+    use_telegram = bool(args.telegram and not args.dry_run)
+    notifier = TelegramNotifier() if (use_telegram or args.test_telegram) else None
+
+    if args.test_telegram:
+        cur = now_ist().strftime("%Y-%m-%d %H:%M:%S IST")
+        ping = (
+            f"✅ volscan Telegram Connection Verified ({cur})\n"
+            f"Dual-Track NSE Live Scanner ready (feed={args.feed} | Track A Early 2-Bar Close + Track B Core Confirm-High).\n"
+            f"Max alerts/day: {config.max_trades_per_day} | Window: {config.entry_start_time}-{config.entry_end_time} IST."
+        )
+        notifier.send(ping)
+        notifier.close()
+        print("Sent Telegram verification message successfully.")
+        return 0
+
+    explicit_symbols: list[str] | None = None
+    if args.tickers and args.tickers.strip().upper() != "ALL":
+        explicit_symbols = [s.strip().upper() for s in args.tickers.split(",") if s.strip()]
+    elif args.symbols_file:
+        explicit_symbols = [
+            s.strip().upper()
+            for s in Path(args.symbols_file).read_text(encoding="utf-8").splitlines()
+            if s.strip() and not s.strip().startswith("#")
+        ]
+
+    scanner = YahooLiveScanner(
+        config=config,
+        symbols=explicit_symbols,
+        notifier=notifier,
+        dry_run=args.dry_run,
+        feed=args.feed,
+        workers=args.workers,
+        batch_size=args.batch_size,
+        prefilter=not args.no_prefilter,
+        confirm_watch=not args.no_confirm_watch,
+        strict_daily_cap=not args.no_daily_cap,
+        state_path=None if args.no_state else args.state_file,
+        alert_log_path=args.alert_log if args.alert_log else None,
+    )
+
+    if args.once:
+        scanner.load_universe()
+        scanner.prepare_session()
+        fired, pending = scanner.scan_once()
+        print(
+            f"One-shot scan complete ({args.feed}): {len(scanner.eligible_symbols)} eligible / {len(scanner.universe)} total | "
+            f"alerts={len(fired)} | pending={len(pending)}"
+        )
+        if notifier:
+            notifier.close()
+        return 0
+
+    scanner.run_forever(
+        send_startup_ping=not args.no_startup_ping,
+        stop_after_ist=(args.stop_after_ist or None),
+        max_runtime_minutes=(args.max_runtime_minutes if args.max_runtime_minutes > 0 else None),
+    )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="volscan", description="Volume-breakout scanner, backtest & optimizer CLI")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -672,6 +760,16 @@ def build_parser() -> argparse.ArgumentParser:
     afsweep.add_argument("--out", default="reports/latest/anti_failure_sweep.json")
     afsweep.set_defaults(func=cmd_anti_failure_sweep)
 
+    diag = sub.add_parser("diagnose-symbol", help="Per-bar, per-filter Track A & Track B audit for a specific symbol and session")
+    diag.add_argument("--csv", required=True, help="Historical OHLCV CSV path")
+    diag.add_argument("--symbol", required=True, help="NSE symbol (e.g. WCIL)")
+    diag.add_argument("--date", default=None, help="Target session YYYY-MM-DD (default: latest session)")
+    diag.add_argument("--start", default="11:45", help="Window start HH:MM (default 11:45)")
+    diag.add_argument("--end", default="13:15", help="Window end HH:MM (default 13:15)")
+    diag.add_argument("--timeframe", default="5m")
+    diag.add_argument("--out", default="reports/latest/symbol_diagnosis.json")
+    diag.set_defaults(func=cmd_diagnose_symbol)
+
     download = sub.add_parser("download-yahoo", help="Download Yahoo Finance history to CSV (backtest research only)")
     download.add_argument("--all-nse", action="store_true", help="Download all active NSE EQ symbols (official NSE EQUITY_L.csv with fallback)")
     download.add_argument("--tickers", default="", help="Comma-separated NSE symbols, or 'ALL' for full NSE universe")
@@ -694,6 +792,31 @@ def build_parser() -> argparse.ArgumentParser:
     live.add_argument("--telegram", action="store_true")
     add_strategy_args(live)
     live.set_defaults(func=cmd_live)
+
+    ly = sub.add_parser(
+        "live-yahoo",
+        help="Run 24/7 or shift-bounded next-second NSE Dual-Track live scanner on yfinance with instant Telegram alerts",
+    )
+    ly.add_argument("--tickers", default="ALL", help="Comma-separated NSE symbols or 'ALL' for full ~2,458 NSE EQ universe")
+    ly.add_argument("--symbols-file", default=None, help="Optional file with one NSE symbol per line (overrides --tickers ALL)")
+    ly.add_argument("--feed", choices=["yfinance", "yahoo_v8"], default="yfinance", help="Datafeed backend: yfinance (default, CI-safe) or yahoo_v8 (direct JSON)")
+    ly.add_argument("--batch-size", type=int, default=30, help="Micro-batch size for live 5m yfinance polling (default 30)")
+    ly.add_argument("--telegram", action="store_true", help="Send instant Telegram alerts via TELEGRAM_BOT_TOKEN & TELEGRAM_CHAT_ID")
+    ly.add_argument("--test-telegram", action="store_true", help="Send an immediate Telegram test ping and exit")
+    ly.add_argument("--dry-run", action="store_true", help="Print formatted alerts to console without sending Telegram messages")
+    ly.add_argument("--once", action="store_true", help="Run one immediate warmup + scan cycle and exit")
+    ly.add_argument("--stop-after-ist", default="", help="Optional HH:MM IST cutoff to exit cleanly (e.g. 12:35 or 14:40 for GitHub Actions shifts)")
+    ly.add_argument("--max-runtime-minutes", type=int, default=0, help="Optional max runtime in minutes before clean exit (0 = run indefinitely)")
+    ly.add_argument("--workers", type=int, default=24, help="Concurrent HTTP polling workers for yahoo_v8 mode (default 24)")
+    ly.add_argument("--no-prefilter", action="store_true", help="Disable Stage-1 lossless daily pre-filter (scan all symbols every bar)")
+    ly.add_argument("--no-confirm-watch", action="store_true", help="Disable 2s live-price watcher for Track B confirm-high breakouts")
+    ly.add_argument("--no-daily-cap", action="store_true", help="Alert on all signals even after max_trades_per_day (3) is reached")
+    ly.add_argument("--no-startup-ping", action="store_true", help="Do not send the online startup status message to Telegram")
+    ly.add_argument("--state-file", default="runs/live_seen_alerts.json", help="Persistent JSON deduplication state file")
+    ly.add_argument("--alert-log", default="runs/live_alerts.jsonl", help="Append-only JSONL audit log of fired alerts")
+    ly.add_argument("--no-state", action="store_true", help="Disable persistent deduplication state file")
+    add_strategy_args(ly)
+    ly.set_defaults(func=cmd_live_yahoo)
     return parser
 
 

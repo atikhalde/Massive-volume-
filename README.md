@@ -1,6 +1,74 @@
 # NSE Volume Breakout Scanner
 
-Configurable 1-minute/5-minute volume-breakout scanner, OHLCV CSV backtester, replay mode and Telegram alert sender. This project sends alerts only; it does not submit orders.
+Configurable 5-minute **Dual-Track NSE Massive-Volume Breakout Scanner** (Track A: Early 2-Bar Volume Escalation + Track B: Core Institutional Confirm-High), OHLCV CSV backtester, optimizer, PDF reporter, and **real-time Yahoo Finance -> instant Telegram live alert engine**. Alerts only; no broker/exchange order placement is implemented.
+
+## Live NSE Dual-Track Scanner (Yahoo Finance -> Instant Telegram Alerts)
+
+`volscan live-yahoo` runs the **exact verified Dual-Track ruleset** from `reports/latest/backtest_report.pdf` (`14/14` wins, `92.86%` TP1, `+60.87%` net, `0.00%` MaxDD across all ~2,458 NSE EQ stocks) in real time and dispatches Telegram alerts immediately on the next second after a 5-minute candle closes:
+
+- **Stage 1 — Lossless Daily Pre-Filter (Startup & 09:05 IST daily):** Fetches 2-month `1d` bars across all ~2,458 active NSE EQ stocks (`EQUITY_L.csv`, fallback `config/symbols.txt`), caches exact completed-prior-day stats (`5d/3d` dry ratio, `20d` baseline volume & turnover, `10d` prior return, previous-day range %), and losslessly narrows the intraday scan universe to the ~200–400 stocks mathematically eligible to trigger Track A or Track B today (~85% speed-up with zero missed setups).
+- **Stage 2 — 5-Day `5m` Warmup in RAM:** Preloads 5-day 5m history for eligible symbols and injects exact Stage-1 daily context for 100% numerical parity with the 60-day backtest.
+- **Stage 3 — Next-Second Boundary Poller & Streaming Instant Dispatch:** Synchronized strictly to IST 5-minute candle closes (`:00:01`, `:05:01`, ..., `:55:01` IST) with concurrent keep-alive Yahoo Finance v8 JSON polling (`--workers 24`) and targeted retry passes (`+1s`, `+4s`, `+9s`, `+16s`) for any symbol whose candle Yahoo publishes a few seconds late. As soon as any single symbol qualifies, Telegram is dispatched **immediately on a dedicated background thread** (zero waiting for the rest of the batch).
+- **Track B Live Confirm-High Watcher:** For Track B (`core_confirm_high`) alerts, immediately sends the Buy-Stop setup at candle close AND polls live ticks every 2 seconds during the next 5m bar to fire an instant `✅ CORE CONFIRM-HIGH TRIGGERED` ping the moment price breaks above the signal candle's High.
+- **Persistent Deduplication & Daily Trade Cap:** Saves seen `(symbol, timeframe, timestamp)` keys to `runs/live_seen_alerts.json` (no duplicates across restarts) and enforces chronological `max_trades_per_day = 3` (override with `--no-daily-cap`).
+
+### Quick Start (GitHub Actions — Zero-Server Automated Live Scanner!)
+
+The repository includes **`.github/workflows/live_scanner.yml`** (`NSE Live Dual-Track Scanner (yfinance -> Telegram)`), which runs automatically every NSE trading day (Mon–Fri) in two seamless shifts aligned with the verified Dual-Track active windows:
+
+- **Morning Shift (`08:50 – 12:35 IST`, `cron: 20 3 * * 1-5`)**: Warms up all ~2,458 NSE EQ stocks via `yfinance` before `10:00 IST`, scans every 5-minute candle close (`+1s`, `+5s`, `+12s`, `+22s`) through `12:30 IST`, saves daily state to cache, and exits cleanly.
+- **Afternoon Shift (`13:05 – 14:40 IST`, `cron: 35 7 * * 1-5`)**: Restores Morning Shift deduplication & daily trade-cap state via `actions/cache`, warms up before `13:30 IST`, scans every 5m close through `14:30 IST`, and uploads `runs/live_alerts.jsonl` + Step Summary.
+
+**Setup (2 minutes):**
+1. Create a Telegram bot via `@BotFather` (copy the bot token) and message `@userinfobot` (copy your numeric chat ID), then send `/start` to your bot.
+2. In GitHub → **Settings → Secrets and variables → Actions → New repository secret**, add:
+   - `TELEGRAM_BOT_TOKEN`
+   - `TELEGRAM_CHAT_ID`
+3. Go to **Actions → NSE Live Dual-Track Scanner (yfinance -> Telegram) → Run workflow**:
+   - Choose `mode: test_telegram` to verify your Telegram bot instantly.
+   - Choose `mode: once` (with `tickers: ALL` or e.g. `SIGACHI,WCIL`) to run an immediate live test scan.
+   - Choose `mode: live_session` (or let the Mon–Fri schedule run automatically!).
+
+### Quick Start (Local)
+
+```bash
+# 1. Install
+python -m venv .venv
+source .venv/bin/activate       # Windows: .venv\Scripts\activate
+pip install -e '.[yahoo,dev]'
+
+# 2. Configure Telegram credentials
+cp .env.example .env
+# Edit .env and set TELEGRAM_BOT_TOKEN (from @BotFather) and TELEGRAM_CHAT_ID (from @userinfobot)
+set -a; source .env; set +a     # Linux/macOS
+
+# 3. Verify Telegram connection right now
+volscan live-yahoo --test-telegram --once
+
+# 4. Launch 24/7 live NSE scanner (all ~2,458 NSE EQ stocks -> instant Telegram alerts)
+volscan live-yahoo --tickers ALL --telegram --workers 24
+```
+
+### Quick Start (Docker — Recommended for 24/7 VPS)
+
+```bash
+cp .env.example .env   # fill TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID
+docker compose up -d --build
+docker compose logs -f scanner
+```
+
+### Useful `live-yahoo` Flags
+
+- `--tickers RELIANCE,SIGACHI,WCIL` or `--symbols-file config/symbols.txt`: Scan a custom watchlist instead of `ALL`.
+- `--dry-run`: Print rich alerts to stdout without sending Telegram messages.
+- `--once`: Run one immediate warmup + scan cycle and exit (great for smoke testing).
+- `--no-daily-cap`: Receive alerts even after the backtest's 3-trades/day cap is reached.
+- `--no-confirm-watch`: Disable the secondary 2-second live-price ping for Track B `confirm_high` breakouts.
+- `--no-prefilter`: Disable Stage-1 lossless daily pre-filter (scan all requested symbols every bar).
+
+> **Feed Latency Note (Yahoo Finance):** `volscan live-yahoo` polls at **+1 second** after every 5-minute candle close and dispatches Telegram with zero artificial delay. Note that Yahoo Finance's public NSE v8 chart feed is unofficial and can occasionally finalize a 5m bar a few seconds after the exact exchange clock boundary (or exhibit brief feed lag/throttling); the built-in `+1s / +4s / +9s / +16s` pending-symbol retry passes automatically catch each bar the first second Yahoo publishes it. For guaranteed sub-second exchange-timestamped ticks, wire a licensed NSE broker WebSocket via `volscan live --provider`.
+
+---
 
 Current scope
 

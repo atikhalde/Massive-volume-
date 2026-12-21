@@ -1267,3 +1267,188 @@ def run_anti_failure_sweep(
     return out
 
 
+def diagnose_symbol_session(
+    bars: pd.DataFrame,
+    symbol: str,
+    session_date: str | None,
+    start_slot: str = "11:45",
+    end_slot: str = "13:15",
+    out_json: str | Path | None = None,
+) -> dict:
+    """Exact per-bar, per-filter audit for Track A (early_2bar_close) & Track B (core_confirm_high)."""
+
+    from .config import build_early_escalation_config
+    from .nse_universe import fetch_nse_all_symbols
+
+    sym = symbol.upper().strip()
+    base = StrategyConfig()
+    early = build_early_escalation_config(base)
+
+    in_nse_all = None
+    nse_source = None
+    try:
+        all_syms, nse_source = fetch_nse_all_symbols(fallback_file="config/symbols.txt")
+        in_nse_all = sym in set(all_syms)
+    except Exception as exc:
+        nse_source = f"error:{exc}"
+
+    sub = bars[bars["symbol"].astype(str).str.upper().str.strip() == sym].copy()
+    if len(sub) == 0:
+        out = {
+            "symbol": sym,
+            "in_nse_all": in_nse_all,
+            "nse_source": nse_source,
+            "rows_loaded": 0,
+            "error": "No OHLCV bars loaded for symbol",
+        }
+        if out_json:
+            Path(out_json).parent.mkdir(parents=True, exist_ok=True)
+            Path(out_json).write_text(json.dumps(out, indent=2))
+        return out
+
+    feat = add_features(sub, base)
+    sessions = sorted(str(s) for s in feat["session"].unique())
+    target_sess = session_date if (session_date and session_date in sessions) else sessions[-1]
+
+    core_pass = qualify_signals(feat, base)
+    early_pass = qualify_signals(feat, early)
+
+    def _fval(v):
+        if v is None or (isinstance(v, (float, np.floating)) and (np.isnan(v) or np.isinf(v))):
+            return None
+        if isinstance(v, (np.bool_, bool)):
+            return bool(v)
+        if isinstance(v, (np.integer, int)):
+            return int(v)
+        if isinstance(v, str):
+            return v
+        return round(float(v), 6)
+
+    def _audit_row(row, cfg: StrategyConfig, label: str) -> dict:
+        checks: dict[str, dict] = {}
+        two_bar = bool(cfg.require_two_bar_escalation)
+
+        def add_chk(name: str, ok: bool, val, req: str):
+            checks[name] = {"ok": bool(ok), "val": _fval(val), "req": req}
+
+        add_chk("rvol", pd.notna(row["rvol"]) and row["rvol"] >= cfg.rvol_threshold, row["rvol"], f">={cfg.rvol_threshold}")
+        add_chk("min_close", row["close"] >= cfg.min_close, row["close"], f">={cfg.min_close}")
+        add_chk("turnover_cr", row["turnover"] >= cfg.min_turnover, row["turnover"] / 1e7, f">={cfg.min_turnover/1e7:.2f}Cr")
+        brk_line = row["prior_range_high"] * (1.0 + cfg.breakout_buffer_pct) if pd.notna(row["prior_range_high"]) else np.nan
+        brk_ext = (row["close"] - row["prior_range_high"]) / row["prior_range_high"] if pd.notna(row["prior_range_high"]) and row["prior_range_high"] > 0 else np.nan
+        add_chk("prior_12b_breakout", pd.notna(brk_line) and row["close"] > brk_line, brk_ext, f">{cfg.breakout_buffer_pct:.4f}")
+        sh_col = "prior_session_high_ex_open" if cfg.session_high_exclude_open_until else "prior_session_high"
+        sh_buf = cfg.breakout_buffer_pct if cfg.session_high_buffer_pct is None else float(cfg.session_high_buffer_pct)
+        sh_val = row.get(sh_col, np.nan)
+        sh_ext = (row["close"] - sh_val) / sh_val if pd.notna(sh_val) and sh_val > 0 else np.nan
+        add_chk("session_high_break", pd.notna(sh_val) and row["close"] > sh_val * (1.0 + sh_buf), sh_ext, f">{sh_buf:.4f} ({sh_col})")
+        add_chk("body_pct", row["body_pct"] >= cfg.min_body_pct, row["body_pct"], f">={cfg.min_body_pct:.4f}")
+        if cfg.min_body_to_range is not None:
+            add_chk("body_to_range", pd.notna(row["body_to_range"]) and row["body_to_range"] >= cfg.min_body_to_range, row["body_to_range"], f">={cfg.min_body_to_range:.2f}")
+        add_chk("close_pos", pd.notna(row["close_pos"]) and row["close_pos"] >= cfg.min_close_pos, row["close_pos"], f">={cfg.min_close_pos:.2f}")
+        add_chk("candle_risk_pct", cfg.min_risk_pct <= row["candle_risk_pct"] <= cfg.max_risk_pct, row["candle_risk_pct"], f"[{cfg.min_risk_pct:.3f}, {cfg.max_risk_pct:.3f}]")
+        add_chk("atr_mult", pd.notna(row["atr_mult"]) and row["atr_mult"] >= cfg.min_atr_mult, row["atr_mult"], f">={cfg.min_atr_mult:.1f}x")
+        if cfg.min_prior_atr_pct is not None:
+            add_chk("prior_atr_pct", pd.notna(row["prior_atr_pct"]) and row["prior_atr_pct"] >= cfg.min_prior_atr_pct, row["prior_atr_pct"], f">={cfg.min_prior_atr_pct:.4f}")
+        add_chk("above_vwap", bool(row["above_vwap"]), (row["close"] - row["vwap"]) / row["vwap"] if row["vwap"] > 0 else np.nan, ">0")
+        if cfg.max_vwap_ext_pct is not None:
+            vwap_ext = (row["close"] - row["vwap"]) / row["vwap"] if row["vwap"] > 0 else np.nan
+            add_chk("max_vwap_ext_pct", pd.notna(vwap_ext) and vwap_ext <= cfg.max_vwap_ext_pct, vwap_ext, f"<={cfg.max_vwap_ext_pct:.4f}")
+        add_chk("ema_trend_ok", bool(row["ema_trend_ok"]), bool(row["ema_trend_ok"]), "close>ema9&15 & ema9>=ema20")
+        coil_col = "prev_coil_spread_pct" if two_bar else "coil_spread_pct"
+        if cfg.max_coil_spread_pct is not None:
+            add_chk("coil_spread_pct", pd.notna(row[coil_col]) and row[coil_col] <= cfg.max_coil_spread_pct, row[coil_col], f"<={cfg.max_coil_spread_pct:.4f} ({coil_col})")
+        if cfg.require_first_cross_all3:
+            add_chk("bars_above_all3", 1 <= int(row["bars_above_all3"]) <= int(cfg.first_cross_max_bars), int(row["bars_above_all3"]), f"[1, {cfg.first_cross_max_bars}]")
+        if two_bar:
+            add_chk("prev_bar_rvol", pd.notna(row["prev_bar_rvol"]) and row["prev_bar_rvol"] >= cfg.prev_bar_min_rvol, row["prev_bar_rvol"], f">={cfg.prev_bar_min_rvol}")
+            add_chk("vol_accel_ratio", pd.notna(row["vol_accel_ratio"]) and row["vol_accel_ratio"] >= cfg.min_vol_accel_ratio, row["vol_accel_ratio"], f">={cfg.min_vol_accel_ratio}")
+            add_chk("close_gt_prev_high", pd.notna(row["prev_bar_high"]) and row["close"] > row["prev_bar_high"], row["close"] - row["prev_bar_high"] if pd.notna(row["prev_bar_high"]) else np.nan, ">0")
+        if cfg.max_prior_vol_ratio is not None:
+            eff_dry = np.fmin(row["prior_vol_dry_ratio"], row["prior_vol_dry_ratio_3d"]) if cfg.dry_ratio_mode == "min_3d_5d" else row["prior_vol_dry_ratio"]
+            add_chk("dry_ratio", pd.notna(eff_dry) and eff_dry <= cfg.max_prior_vol_ratio, eff_dry, f"<={cfg.max_prior_vol_ratio:.2f} ({cfg.dry_ratio_mode})")
+        if cfg.min_bar_vol_pct_of_recent_daily is not None:
+            add_chk("bar_vol_pct_of_5d_daily", pd.notna(row["bar_vol_pct_of_recent_daily"]) and row["bar_vol_pct_of_recent_daily"] >= cfg.min_bar_vol_pct_of_recent_daily, row["bar_vol_pct_of_recent_daily"], f">={cfg.min_bar_vol_pct_of_recent_daily:.2f}")
+        if cfg.max_avg_daily_turnover_cr is not None:
+            add_chk("avg_daily_turnover_cr", pd.notna(row["avg_daily_turnover_cr"]) and row["avg_daily_turnover_cr"] <= cfg.max_avg_daily_turnover_cr, row["avg_daily_turnover_cr"], f"<={cfg.max_avg_daily_turnover_cr:.1f}Cr")
+        if cfg.min_prev_day_range_pct is not None:
+            add_chk("prev_day_range_pct", pd.notna(row["prev_day_range_pct"]) and row["prev_day_range_pct"] >= cfg.min_prev_day_range_pct, row["prev_day_range_pct"], f">={cfg.min_prev_day_range_pct:.4f}")
+        if cfg.min_prior_10d_return_pct is not None:
+            p10 = row["prior_10d_return_pct"]
+            add_chk("prior_10d_return_pct", pd.isna(p10) or p10 >= cfg.min_prior_10d_return_pct, p10, f">={cfg.min_prior_10d_return_pct:.4f}")
+        slot = str(row["clock_slot"])
+        time_ok = (not cfg.entry_start_time or slot >= cfg.entry_start_time) and (not cfg.entry_end_time or slot <= cfg.entry_end_time)
+        if cfg.skip_lunch_window:
+            time_ok = time_ok and not ("12:30" <= slot < "13:30")
+        add_chk("time_window", time_ok, slot, f"{cfg.entry_start_time}-{cfg.entry_end_time} (no 12:30-13:30)")
+
+        failed = [k for k, v in checks.items() if not v["ok"]]
+        return {"track": label, "passed": len(failed) == 0, "failed_filters": failed, "checks": checks}
+
+    day_df = feat[feat["session"].astype(str) == target_sess].copy()
+    win_df = day_df[(day_df["clock_slot"] >= start_slot) & (day_df["clock_slot"] <= end_slot)]
+
+    daily_ctx = (
+        feat.groupby("session", sort=False)
+        .agg(
+            bars=("volume", "count"),
+            vol=("volume", "sum"),
+            turn_cr=("turnover", lambda s: float(s.sum()) / 1e7),
+            hi=("high", "max"),
+            lo=("low", "min"),
+            cl=("close", "last"),
+            dry5=("prior_vol_dry_ratio", "first"),
+            dry3=("prior_vol_dry_ratio_3d", "first"),
+            pdr=("prev_day_range_pct", "first"),
+            ret10=("prior_10d_return_pct", "first"),
+            adt_cr=("avg_daily_turnover_cr", "first"),
+        )
+        .tail(15)
+        .reset_index()
+    )
+
+    bars_audit = []
+    for idx, row in win_df.iterrows():
+        bars_audit.append({
+            "timestamp": str(row["timestamp"]),
+            "slot": str(row["clock_slot"]),
+            "O": _fval(row["open"]),
+            "H": _fval(row["high"]),
+            "L": _fval(row["low"]),
+            "C": _fval(row["close"]),
+            "V": _fval(row["volume"]),
+            "turn_L": _fval(row["turnover"] / 1e5),
+            "rvol": _fval(row["rvol"]),
+            "vwap": _fval(row["vwap"]),
+            "ema9": _fval(row["ema9"]),
+            "ema15": _fval(row["ema15"]),
+            "core_qualify": bool(core_pass.loc[idx]),
+            "early_qualify": bool(early_pass.loc[idx]),
+            "core_audit": _audit_row(row, base, "core_confirm_high"),
+            "early_audit": _audit_row(row, early, "early_2bar_close"),
+        })
+
+    out = {
+        "symbol": sym,
+        "in_nse_all": in_nse_all,
+        "nse_source": nse_source,
+        "rows_loaded": int(len(feat)),
+        "sessions_count": len(sessions),
+        "first_session": sessions[0],
+        "last_session": sessions[-1],
+        "requested_session": session_date,
+        "audited_session": target_sess,
+        "requested_session_present": bool(session_date in sessions) if session_date else True,
+        "daily_tail": [
+            {k: (str(v) if k == "session" else _fval(v)) for k, v in r.items()}
+            for r in daily_ctx.to_dict(orient="records")
+        ],
+        "bars": bars_audit,
+    }
+    if out_json:
+        Path(out_json).parent.mkdir(parents=True, exist_ok=True)
+        Path(out_json).write_text(json.dumps(out, indent=2))
+    return out
+
+
+
