@@ -504,3 +504,72 @@ def test_live_scanner_workflow_yaml_structure():
     assert "actions/upload-artifact@v4" in text
 
 
+def test_deduplicator_never_repeats_same_candle_same_symbol_same_day_or_confirm(tmp_path: Path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from volscan.models import Signal
+
+    state = tmp_path / "dedupe.json"
+    dedupe = AlertDeduplicator(state_path=state, one_per_symbol_per_day=True)
+
+    sig_1420 = Signal(
+        symbol="SIGACHI",
+        timeframe="5m",
+        timestamp=datetime(2026, 12, 18, 14, 20),
+        close=28.43,
+        volume=100000,
+        relative_volume=50.0,
+        breakout_line=28.0,
+        vwap=27.8,
+        atr=0.2,
+        track="early_2bar_close",
+    )
+    sig_1425_same_day = Signal(
+        symbol="SIGACHI",
+        timeframe="5m",
+        timestamp=datetime(2026, 12, 18, 14, 25),
+        close=29.10,
+        volume=120000,
+        relative_volume=60.0,
+        breakout_line=28.5,
+        vwap=28.1,
+        atr=0.25,
+        track="core_confirm_high",
+    )
+    sig_next_day = Signal(
+        symbol="SIGACHI",
+        timeframe="5m",
+        timestamp=datetime(2026, 12, 21, 10, 30),
+        close=31.0,
+        volume=95000,
+        relative_volume=40.0,
+        breakout_line=30.5,
+        vwap=30.2,
+        atr=0.3,
+        track="core_confirm_high",
+    )
+
+    # 1. Thread-safety race check: 16 concurrent threads checking the same signal -> EXACTLY 1 True
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        results = list(pool.map(lambda _: dedupe.first_time(sig_1420), range(16)))
+    assert sum(results) == 1
+
+    # 2. Same symbol on a later candle the SAME day -> blocked!
+    assert dedupe.first_time(sig_1425_same_day) is False
+
+    # 3. Confirm-high trigger -> fires once only, even after restart!
+    assert dedupe.first_confirm_trigger(sig_1420) is True
+    assert dedupe.first_confirm_trigger(sig_1420) is False
+
+    # 4. Restarted deduplicator loads persisted JSON -> still blocks both same-day signals & confirm!
+    dedupe2 = AlertDeduplicator(state_path=state, one_per_symbol_per_day=True)
+    assert dedupe2.first_time(sig_1420) is False
+    assert dedupe2.first_time(sig_1425_same_day) is False
+    assert dedupe2.first_confirm_trigger(sig_1420) is False
+
+    # 5. Next trading day -> allowed fresh!
+    assert dedupe2.first_time(sig_next_day) is True
+    assert dedupe2.first_time(sig_next_day) is False
+
+
+

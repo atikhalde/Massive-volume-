@@ -1,0 +1,72 @@
+name: CI Tests & Live yfinance Connectivity
+
+on:
+  push:
+    branches:
+      - '**'
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  test-and-feed-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install package with dev + yahoo extras
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e '.[yahoo,dev]' pyyaml
+
+      - name: Validate workflow YAML files
+        run: |
+          python - <<'PY'
+          import pathlib, yaml
+          for wf in sorted(pathlib.Path('.github/workflows').glob('*.yml')):
+              data = yaml.safe_load(wf.read_text(encoding='utf-8'))
+              assert isinstance(data, dict) and 'jobs' in data, f"Invalid workflow: {wf}"
+              print(f"OK YAML: {wf} ({len(data['jobs'])} job(s))")
+          PY
+
+      - name: Run full pytest suite
+        run: pytest -v
+
+      - name: Verify live yfinance NSE data feed connectivity (1d + 5m)
+        run: |
+          python - <<'PY'
+          from volscan.live_yahoo import fetch_yfinance_batch, fetch_yfinance_live_price, now_ist
+
+          syms = ["RELIANCE", "TCS", "INFY", "HDFCBANK", "SIGACHI"]
+          d1 = fetch_yfinance_batch(syms, interval="1d", period="2mo")
+          m5 = fetch_yfinance_batch(syms, interval="5m", period="5d")
+          print(f"IST now: {now_ist().strftime('%Y-%m-%d %H:%M:%S IST')}")
+          print(f"1d loaded: {len(d1)}/{len(syms)} symbols | 5m loaded: {len(m5)}/{len(syms)} symbols")
+          for s in syms:
+              d_rows = len(d1.get(s, []))
+              m_rows = len(m5.get(s, []))
+              px = fetch_yfinance_live_price(s)
+              print(f"  {s:10s} | 1d_bars={d_rows:3d} | 5m_bars={m_rows:4d} | live_price={px}")
+
+          assert len(d1) >= 4, f"Expected >=4/5 symbols from yfinance 1d feed, got {len(d1)}"
+          assert len(m5) >= 4, f"Expected >=4/5 symbols from yfinance 5m feed, got {len(m5)}"
+          PY
+
+      - name: End-to-end live-yahoo --once --dry-run smoke test
+        run: |
+          volscan live-yahoo \
+            --feed yfinance \
+            --tickers RELIANCE,TCS,INFY,HDFCBANK,SIGACHI \
+            --dry-run \
+            --once \
+            --no-prefilter \
+            --state-file runs/ci_seen_test.json \
+            --alert-log runs/ci_alerts_test.jsonl

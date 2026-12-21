@@ -250,14 +250,34 @@ def format_confirm_high_trigger(signal: Signal, live_price: float) -> str:
 
 
 class AlertDeduplicator:
-    """Prevents duplicate notices for the same symbol, timeframe and candle.
+    """Thread-safe, crash-safe deduplicator preventing any duplicate Telegram alerts.
 
-    Optionally persists state to JSON so restarts never re-send alerts.
+    Enforces three levels of deduplication:
+    1. Exact candle key: (symbol, timeframe, timestamp)
+    2. Optional per-symbol-per-session key: (symbol, timeframe, YYYY-MM-DD) so the same
+       stock never fires a second entry alert on the same trading day (e.g. consecutive
+       candles or Track A followed by Track B).
+    3. Confirm-high trigger key: prevents duplicate Track B breakout confirmation pings.
+
+    Persists atomically to JSON so restarts and GitHub Actions shifts never re-send alerts.
     """
 
-    def __init__(self, state_path: str | Path | None = None) -> None:
+    def __init__(
+        self,
+        state_path: str | Path | None = None,
+        *,
+        one_per_symbol_per_day: bool = True,
+    ) -> None:
+        import os
+        import threading
+
+        self._os = os
+        self._lock = threading.Lock()
         self._state_path = Path(state_path) if state_path else None
+        self.one_per_symbol_per_day = bool(one_per_symbol_per_day)
         self._seen: set[tuple[str, str, str]] = set()
+        self._seen_sessions: set[tuple[str, str, str]] = set()
+        self._seen_confirms: set[tuple[str, str, str]] = set()
         self._daily_counts: dict[str, int] = {}
         if self._state_path and self._state_path.exists():
             try:
@@ -265,6 +285,12 @@ class AlertDeduplicator:
                 for item in data.get("seen", []):
                     if isinstance(item, list) and len(item) == 3:
                         self._seen.add((str(item[0]), str(item[1]), str(item[2])))
+                for item in data.get("seen_sessions", []):
+                    if isinstance(item, list) and len(item) == 3:
+                        self._seen_sessions.add((str(item[0]), str(item[1]), str(item[2])))
+                for item in data.get("seen_confirms", []):
+                    if isinstance(item, list) and len(item) == 3:
+                        self._seen_confirms.add((str(item[0]), str(item[1]), str(item[2])))
                 for day_k, cnt in data.get("daily_counts", {}).items():
                     self._daily_counts[str(day_k)] = int(cnt)
             except Exception as exc:
@@ -275,30 +301,60 @@ class AlertDeduplicator:
             return
         try:
             self._state_path.parent.mkdir(parents=True, exist_ok=True)
-            # Keep only last 2,000 entries to stay tiny forever
-            seen_list = sorted(self._seen)[-2000:]
-            payload = {"seen": [list(x) for x in seen_list], "daily_counts": self._daily_counts}
-            self._state_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+            payload = {
+                "seen": [list(x) for x in sorted(self._seen)[-2000:]],
+                "seen_sessions": [list(x) for x in sorted(self._seen_sessions)[-2000:]],
+                "seen_confirms": [list(x) for x in sorted(self._seen_confirms)[-2000:]],
+                "daily_counts": self._daily_counts,
+            }
+            tmp = self._state_path.with_suffix(self._state_path.suffix + ".tmp")
+            tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+            self._os.replace(tmp, self._state_path)
         except Exception as exc:
             log.warning("Could not save deduplicator state to %s: %s", self._state_path, exc)
 
     def _key(self, signal: Signal) -> tuple[str, str, str]:
         ts_str = signal.timestamp.isoformat() if isinstance(signal.timestamp, datetime) else str(signal.timestamp)
-        return (signal.symbol, signal.timeframe, ts_str)
+        return (signal.symbol.upper(), signal.timeframe, ts_str)
+
+    def _session_key(self, signal: Signal) -> tuple[str, str, str]:
+        day_str = (
+            signal.timestamp.strftime("%Y-%m-%d")
+            if isinstance(signal.timestamp, datetime)
+            else str(signal.timestamp)[:10]
+        )
+        return (signal.symbol.upper(), signal.timeframe, day_str)
 
     def first_time(self, signal: Signal) -> bool:
-        key = self._key(signal)
-        if key in self._seen:
-            return False
-        self._seen.add(key)
-        self._save()
-        return True
+        with self._lock:
+            key = self._key(signal)
+            sess_key = self._session_key(signal)
+            if key in self._seen:
+                return False
+            if self.one_per_symbol_per_day and sess_key in self._seen_sessions:
+                return False
+            self._seen.add(key)
+            if self.one_per_symbol_per_day:
+                self._seen_sessions.add(sess_key)
+            self._save()
+            return True
+
+    def first_confirm_trigger(self, signal: Signal) -> bool:
+        with self._lock:
+            key = self._key(signal)
+            if key in self._seen_confirms:
+                return False
+            self._seen_confirms.add(key)
+            self._save()
+            return True
 
     def daily_count(self, session_date: str) -> int:
-        return self._daily_counts.get(session_date, 0)
+        with self._lock:
+            return self._daily_counts.get(session_date, 0)
 
     def record_daily_alert(self, session_date: str) -> int:
-        new_cnt = self._daily_counts.get(session_date, 0) + 1
-        self._daily_counts[session_date] = new_cnt
-        self._save()
-        return new_cnt
+        with self._lock:
+            new_cnt = self._daily_counts.get(session_date, 0) + 1
+            self._daily_counts[session_date] = new_cnt
+            self._save()
+            return new_cnt

@@ -675,6 +675,8 @@ class YahooLiveScanner:
             try:
                 live_px = self.price_fetcher(sig.symbol)
                 if live_px is not None and trigger_px < live_px <= trigger_px * 1.02:
+                    if not self.dedupe.first_confirm_trigger(sig):
+                        return
                     msg = format_confirm_high_trigger(sig, live_px)
                     print("\n" + msg + "\n", flush=True)
                     if self.notifier and not self.dry_run:
