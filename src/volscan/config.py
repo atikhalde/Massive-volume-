@@ -20,6 +20,10 @@ class StrategyConfig:
     min_bar_vol_pct_of_recent_daily: float | None = None  # Optional: 5m bar vol >= X fraction of 5d avg FULL-DAY vol (e.g. 0.15 = 15%)
     max_avg_daily_turnover_cr: float | None = None        # Optional: cap normal 20d avg daily turnover in ₹ Cr (focus on thin/sleepy rockets)
     max_prior_5d_return_pct: float | None = None          # Optional: require prior 5-day return <= cap (e.g. 0.02 = quiet/pulled-back base)
+    min_prev_day_range_pct: float | None = None           # Optional: require prior day (H-L)/C >= floor (e.g. 0.02 = high-beta elasticity)
+    require_two_bar_escalation: bool = False              # Optional: 2-bar Coil->Ignition->Escalation (prev bar coil+rvol, cur bar vol accel & close>prev_high)
+    min_vol_accel_ratio: float = 1.5                      # When require_two_bar_escalation=True: cur vol >= X * prev vol
+    prev_bar_min_rvol: float = 3.0                        # When require_two_bar_escalation=True: prev ignition bar rvol >= X
     min_close: float = 10.0                # Ignore sub-₹10 penny stocks
     min_volume: float = 0.0                # Liquidity enforced via min_turnover so ₹400+ stocks aren't penalized
     min_turnover: float = 10_000_000.0     # Minimum candle rupee turnover (₹1.0 Crore institutional surge)

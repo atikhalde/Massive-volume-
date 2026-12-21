@@ -79,11 +79,17 @@ def add_features(bars: pd.DataFrame, config) -> pd.DataFrame:
         .agg(
             session_volume=("volume", "sum"),
             session_turnover=("turnover", "sum"),
+            session_high=("high", "max"),
+            session_low=("low", "min"),
             session_close=("close", "last"),
         )
         .reset_index()
     )
     by_sym_day = daily_vol.groupby(gkeys, sort=False)
+    daily_vol["session_range_pct"] = (
+        (daily_vol["session_high"] - daily_vol["session_low"]) / daily_vol["session_close"].replace(0, np.nan)
+    )
+    daily_vol["prev_day_range_pct"] = by_sym_day["session_range_pct"].shift(1)
     daily_vol["recent_daily_vol"] = by_sym_day["session_volume"].transform(
         lambda s: s.shift(1).rolling(dry_days, min_periods=min(2, dry_days)).mean()
     )
@@ -116,6 +122,7 @@ def add_features(bars: pd.DataFrame, config) -> pd.DataFrame:
                 "prior_vol_dry_ratio_3d",
                 "avg_daily_turnover_cr",
                 "prior_5d_return_pct",
+                "prev_day_range_pct",
             ]
         ],
         on=["symbol", "timeframe", "session"],
@@ -253,6 +260,12 @@ def add_features(bars: pd.DataFrame, config) -> pd.DataFrame:
     coil_hi = np.maximum(np.maximum(prev_ema9, prev_ema15), prev_vwap)
     coil_lo = np.minimum(np.minimum(prev_ema9, prev_ema15), prev_vwap)
     df["coil_spread_pct"] = (coil_hi - coil_lo) / prev_close.replace(0, np.nan)
+    df["prev_coil_spread_pct"] = by_symbol["coil_spread_pct"].shift(1)
+    df["prev_bar_rvol"] = by_symbol["rvol"].shift(1)
+    df["prev_bar_high"] = by_symbol["high"].shift(1)
+    df["prev_bar_vol"] = by_symbol["volume"].shift(1)
+    df["vol_accel_ratio"] = df["volume"] / df["prev_bar_vol"].replace(0, np.nan)
+    df["same_session_prev"] = df["session"] == by_symbol["session"].shift(1)
     df["prior_range_pct"] = (df["prior_range_high"] - df["prior_range_low"]) / prev_close.replace(0, np.nan)
     local_vol_base = by_symbol["volume"].transform(
         lambda s: s.shift(1).rolling(config.breakout_lookback, min_periods=3).mean()
@@ -312,9 +325,21 @@ def qualify_signals(features: pd.DataFrame, config) -> pd.Series:
     if getattr(config, "require_vwap_non_falling", False) and "vwap_slope_pct" in features.columns:
         valid &= features["vwap_slope_pct"].notna() & features["vwap_slope_pct"].ge(-0.001)
     max_coil = getattr(config, "max_coil_spread_pct", None)
+    two_bar = bool(getattr(config, "require_two_bar_escalation", False))
+    if two_bar and "vol_accel_ratio" in features.columns:
+        valid &= (
+            features["same_session_prev"].fillna(False)
+            & features["prev_bar_rvol"].notna()
+            & features["prev_bar_rvol"].ge(float(getattr(config, "prev_bar_min_rvol", 3.0)))
+            & features["vol_accel_ratio"].notna()
+            & features["vol_accel_ratio"].ge(float(getattr(config, "min_vol_accel_ratio", 1.5)))
+            & features["prev_bar_high"].notna()
+            & features["close"].gt(features["prev_bar_high"])
+        )
     if max_coil is not None and max_coil > 0:
         is_intraday_coil = ~features["timeframe"].astype(str).str.lower().isin(MULTIDAY_TIMEFRAMES)
-        valid &= (~is_intraday_coil) | (features["coil_spread_pct"].notna() & features["coil_spread_pct"].le(max_coil))
+        coil_col = "prev_coil_spread_pct" if (two_bar and "prev_coil_spread_pct" in features.columns) else "coil_spread_pct"
+        valid &= (~is_intraday_coil) | (features[coil_col].notna() & features[coil_col].le(max_coil))
     max_pr = getattr(config, "max_prior_range_pct", None)
     if max_pr is not None and max_pr > 0:
         valid &= features["prior_range_pct"].notna() & features["prior_range_pct"].le(max_pr)
@@ -371,6 +396,11 @@ def qualify_signals(features: pd.DataFrame, config) -> pd.Series:
     if max_p5r is not None and "prior_5d_return_pct" in features.columns:
         valid &= (~has_multiday_hist) | (
             features["prior_5d_return_pct"].notna() & features["prior_5d_return_pct"].le(max_p5r)
+        )
+    min_pdr = getattr(config, "min_prev_day_range_pct", None)
+    if min_pdr is not None and min_pdr > 0 and "prev_day_range_pct" in features.columns:
+        valid &= (~has_multiday_hist) | (
+            features["prev_day_range_pct"].notna() & features["prev_day_range_pct"].ge(min_pdr)
         )
     max_ovw = getattr(config, "max_open_vs_vwap_pct", None)
     if max_ovw is not None and "open_vs_prev_vwap_pct" in features.columns:

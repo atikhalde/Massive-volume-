@@ -867,9 +867,9 @@ def run_early_edge_sweep(bars: pd.DataFrame, out_json: str | Path) -> dict:
             continue
         has_cand = bool(
             (
-                (g_ex["rvol"] >= 9.5)
-                & (g_ex["turnover"] >= 1_500_000.0)
-                & (g_ex["atr_mult"] >= 4.0)
+                (g_ex["rvol"] >= 14.5)
+                & (g_ex["turnover"] >= 4_500_000.0)
+                & (g_ex["atr_mult"] >= 3.2)
                 & g_ex["above_all3"]
             ).any()
         )
@@ -884,50 +884,77 @@ def run_early_edge_sweep(bars: pd.DataFrame, out_json: str | Path) -> dict:
         precomp_full.append((sym, tf, g_fu))
     sub = bars.head(1)  # unused when precomputed_groups is passed
 
+    # Base 2-Bar Escalation template: Bar T-1 coiled ignition -> Bar T accelerating volume + close > high[T-1] -> enter at T CLOSE!
+    esc = replace(
+        h25,
+        require_two_bar_escalation=True,
+        prev_bar_min_rvol=3.0,
+        min_vol_accel_ratio=1.5,
+        rvol_threshold=15.0,
+        dry_ratio_mode="min_3d_5d",
+        max_prior_vol_ratio=0.65,
+        min_turnover=5_000_000.0,          # ₹50L+ institutional escalation (catches CENTENKA 53L, NRAIL 66L, SPMLINFRA 1.03Cr, SIGACHI 2.12Cr, ARROWGREEN 2.53Cr)
+        min_body_pct=0.010,
+        min_close_pos=0.65,
+        min_atr_mult=3.5,
+        breakout_buffer_pct=0.010,
+        require_session_high_break=True,
+        session_high_exclude_open_until="09:30",
+        session_high_buffer_pct=0.005,
+        require_ema_trend=True,
+        require_first_cross_all3=True,
+        first_cross_max_bars=4,
+        max_coil_spread_pct=0.007,         # Checks prev_coil_spread_pct (Bar T-1's coil!)
+        max_risk_pct=0.040,
+        enforce_entry_risk_cap=True,
+        entry_mode="close",                # Enter at T0+1 CLOSE — 1 FULL BAR EARLIER than H25's T0+2 confirm_high!
+        momentum_timeout_bars=12,
+        momentum_min_r=1.0,
+        max_trades_per_day=3,
+    )
+
     variants: list[tuple[str, StrategyConfig]] = [
-        # Control: current H25
-        ("I00_H25_control", h25),
-        # Block A: Early Bar #1/#2/#3 + Relative 5d Daily Volume Shock
-        ("I01_early_fc1_bv5d15", ebase),
-        ("I02_early_fc2_bv5d15", replace(ebase, first_cross_max_bars=2)),
-        ("I03_early_fc3_bv5d15", replace(ebase, first_cross_max_bars=3)),
-        ("I04_early_fc1_bv5d20", replace(ebase, min_bar_vol_pct_of_recent_daily=0.20)),
-        ("I05_early_fc1_bv5d25", replace(ebase, min_bar_vol_pct_of_recent_daily=0.25)),
-        ("I06_early_fc1_bv5d35", replace(ebase, min_bar_vol_pct_of_recent_daily=0.35)),
-        ("I07_early_fc2_bv5d25", replace(ebase, first_cross_max_bars=2, min_bar_vol_pct_of_recent_daily=0.25)),
-        # Block A2: Relative 20d Daily Volume Shock
-        ("I08_early_fc1_bv20d05", replace(ebase, min_bar_vol_pct_of_recent_daily=None, min_bar_vol_pct_of_daily=0.05)),
-        ("I09_early_fc1_bv20d10", replace(ebase, min_bar_vol_pct_of_recent_daily=None, min_bar_vol_pct_of_daily=0.10)),
-        ("I10_early_fc1_bv20d15", replace(ebase, min_bar_vol_pct_of_recent_daily=None, min_bar_vol_pct_of_daily=0.15)),
-        ("I11_early_fc2_bv20d10", replace(ebase, first_cross_max_bars=2, min_bar_vol_pct_of_recent_daily=None, min_bar_vol_pct_of_daily=0.10)),
-        # Block B: Multi-Day Pullback (ret5d <= 0% / +2%) + Sleepy Stock Cap (avg_daily_turnover <= 20/25 Cr)
-        ("I12_fc1_bv5d15_ret5d0", replace(ebase, max_prior_5d_return_pct=0.00)),
-        ("I13_fc1_bv5d15_ret5d2", replace(ebase, max_prior_5d_return_pct=0.02)),
-        ("I14_fc1_bv5d15_adt20", replace(ebase, max_avg_daily_turnover_cr=20.0)),
-        ("I15_fc1_bv5d15_ret5d0_adt20", replace(ebase, max_prior_5d_return_pct=0.00, max_avg_daily_turnover_cr=20.0)),
-        ("I16_fc2_bv5d15_ret5d0_adt20", replace(ebase, first_cross_max_bars=2, max_prior_5d_return_pct=0.00, max_avg_daily_turnover_cr=20.0)),
-        ("I17_fc3_bv5d15_ret5d0_adt20", replace(ebase, first_cross_max_bars=3, max_prior_5d_return_pct=0.00, max_avg_daily_turnover_cr=20.0)),
-        # Block C: Tighter Ignition Quality (RVOL 18/20, ATR 5/6, Coil 0.5/0.7, Turnover 20/25/30L, Risk 3.5/4.0, Open-vs-VWAP)
-        ("I18_fc1_rv18_bv5d15_ret5d0", replace(ebase, rvol_threshold=18.0, max_prior_5d_return_pct=0.00)),
-        ("I19_fc1_rv20_bv5d15_ret5d0", replace(ebase, rvol_threshold=20.0, max_prior_5d_return_pct=0.00)),
-        ("I20_fc1_atr6_bv5d15_ret5d0", replace(ebase, min_atr_mult=6.0, max_prior_5d_return_pct=0.00)),
-        ("I21_fc1_coil05_bv5d15_ret5d0", replace(ebase, max_coil_spread_pct=0.005, max_prior_5d_return_pct=0.00)),
-        ("I22_fc1_t25L_bv5d15_ret5d0", replace(ebase, min_turnover=2_500_000.0, max_prior_5d_return_pct=0.00)),
-        ("I23_fc1_t20L_risk40_ret5d0", replace(ebase, max_risk_pct=0.040, max_prior_5d_return_pct=0.00)),
-        ("I24_fc1_ovw12_bv5d15_ret5d0", replace(ebase, max_open_vs_vwap_pct=0.012, max_prior_5d_return_pct=0.00)),
-        ("I25_fc1_rv18_atr5_t20L_bv5d15_ret0_adt20", replace(ebase, rvol_threshold=18.0, min_atr_mult=5.0, max_prior_5d_return_pct=0.00, max_avg_daily_turnover_cr=20.0)),
-        # Block D: Entry Mode (close vs confirm_high) & Momentum Timeout (10 vs 12 vs 15) on Strict Bar-#1
-        ("I26_CLOSE_fc1_bv5d15_ret5d0", replace(ebase, entry_mode="close", max_prior_5d_return_pct=0.00)),
-        ("I27_CLOSE_fc1_bv5d15_ret5d0_adt20", replace(ebase, entry_mode="close", max_prior_5d_return_pct=0.00, max_avg_daily_turnover_cr=20.0)),
-        ("I28_CLOSE_fc1_rv18_bv5d15_ret5d0_adt20", replace(ebase, entry_mode="close", rvol_threshold=18.0, max_prior_5d_return_pct=0.00, max_avg_daily_turnover_cr=20.0)),
-        ("I29_fc1_bv5d15_ret5d0_adt20_ts10", replace(ebase, max_prior_5d_return_pct=0.00, max_avg_daily_turnover_cr=20.0, momentum_timeout_bars=10)),
-        ("I30_fc1_bv5d15_ret5d0_adt20_ts15", replace(ebase, max_prior_5d_return_pct=0.00, max_avg_daily_turnover_cr=20.0, momentum_timeout_bars=15)),
-        ("I31_fc1_bv5d15_ret5d0_adt20_be075", replace(ebase, max_prior_5d_return_pct=0.00, max_avg_daily_turnover_cr=20.0, be_trigger_r=0.75)),
-        # Block E: Lower RVOL (10-12x) + High ATR (6-7x) + Pullback (catches PARAGMILK/INDNIPPON bar #1 too?)
-        ("I32_fc1_rv10_atr6_bv5d10_ret5d0", replace(ebase, rvol_threshold=10.0, min_atr_mult=6.0, min_bar_vol_pct_of_recent_daily=0.10, max_prior_5d_return_pct=0.00)),
-        ("I33_fc1_rv12_atr6_bv5d15_ret5d0", replace(ebase, rvol_threshold=12.0, min_atr_mult=6.0, min_bar_vol_pct_of_recent_daily=0.15, max_prior_5d_return_pct=0.00)),
-        ("I34_fc1_rv15_atr5_bv5d15_sh05_ret5d0", replace(ebase, session_high_buffer_pct=0.005, max_prior_5d_return_pct=0.00)),
-        ("I35_fc2_rv15_atr5_bv5d15_sh05_ret5d0_adt25", replace(ebase, first_cross_max_bars=2, session_high_buffer_pct=0.005, max_prior_5d_return_pct=0.00, max_avg_daily_turnover_cr=25.0)),
+        # Control
+        ("J00_H25_control", h25),
+        # Track 1: Surgical Background Upgrades ON TOP OF H25 (confirm_high institutional core)
+        ("J01_H25_pdr20", replace(h25, min_prev_day_range_pct=0.020)),
+        ("J02_H25_adt25", replace(h25, max_avg_daily_turnover_cr=25.0)),
+        ("J03_H25_pdr20_adt25", replace(h25, min_prev_day_range_pct=0.020, max_avg_daily_turnover_cr=25.0)),
+        ("J04_H25_abv4", replace(h25, require_first_cross_all3=True, first_cross_max_bars=4)),
+        ("J05_H25_pdr20_abv4", replace(h25, min_prev_day_range_pct=0.020, require_first_cross_all3=True, first_cross_max_bars=4)),
+        ("J06_H25_pdr20_adt25_abv4", replace(h25, min_prev_day_range_pct=0.020, max_avg_daily_turnover_cr=25.0, require_first_cross_all3=True, first_cross_max_bars=4)),
+        ("J07_H25_bv5d30_pdr20", replace(h25, min_bar_vol_pct_of_recent_daily=0.30, min_prev_day_range_pct=0.020)),
+        ("J08_H25_t50L_bv5d40_pdr20_min35", replace(h25, min_turnover=5_000_000.0, min_bar_vol_pct_of_recent_daily=0.40, min_prev_day_range_pct=0.020, dry_ratio_mode="min_3d_5d")),
+        ("J09_H25_t50L_bv5d50_pdr20_min35_r38", replace(h25, min_turnover=5_000_000.0, min_bar_vol_pct_of_recent_daily=0.50, min_prev_day_range_pct=0.020, dry_ratio_mode="min_3d_5d", max_risk_pct=0.038)),
+        ("J10_H25_t50L_bv5d40_pdr20_abv4_r38", replace(h25, min_turnover=5_000_000.0, min_bar_vol_pct_of_recent_daily=0.40, min_prev_day_range_pct=0.020, dry_ratio_mode="min_3d_5d", max_risk_pct=0.038, require_first_cross_all3=True, first_cross_max_bars=4)),
+        ("J11_H25_atr45_t50L_bv5d40_pdr20_c12", replace(h25, min_atr_mult=4.5, min_turnover=5_000_000.0, min_bar_vol_pct_of_recent_daily=0.40, min_prev_day_range_pct=0.020, dry_ratio_mode="min_3d_5d", max_coil_spread_pct=0.012, max_risk_pct=0.038)),
+        ("J12_H25_atr40_t50L_bv5d40_pdr20_abv4", replace(h25, min_atr_mult=4.0, min_turnover=5_000_000.0, min_bar_vol_pct_of_recent_daily=0.40, min_prev_day_range_pct=0.020, dry_ratio_mode="min_3d_5d", max_coil_spread_pct=0.012, max_risk_pct=0.038, require_first_cross_all3=True, first_cross_max_bars=4)),
+        ("J13_H25_t75L_pdr20_min35_r38", replace(h25, min_turnover=7_500_000.0, min_prev_day_range_pct=0.020, dry_ratio_mode="min_3d_5d", max_risk_pct=0.038)),
+        ("J14_H25_t1Cr_pdr20_min35_r38_abv5", replace(h25, min_prev_day_range_pct=0.020, dry_ratio_mode="min_3d_5d", max_risk_pct=0.038, require_first_cross_all3=True, first_cross_max_bars=5)),
+        ("J15_H25_t1Cr_pdr20_adt25_min35_r38", replace(h25, min_prev_day_range_pct=0.020, max_avg_daily_turnover_cr=25.0, dry_ratio_mode="min_3d_5d", max_risk_pct=0.038)),
+
+        # Track 2: True 2-Bar "Coil -> Ignition -> Volume-Escalation" (ENTER AT T0+1 CLOSE — 1 FULL BAR EARLIER!)
+        ("J16_ESC_CLOSE_t50L_acc15", esc),
+        ("J17_ESC_CLOSE_t50L_acc20", replace(esc, min_vol_accel_ratio=2.0)),
+        ("J18_ESC_CLOSE_t50L_acc15_pdr20", replace(esc, min_prev_day_range_pct=0.020)),
+        ("J19_ESC_CLOSE_t50L_acc15_pdr20_adt25", replace(esc, min_prev_day_range_pct=0.020, max_avg_daily_turnover_cr=25.0)),
+        ("J20_ESC_CLOSE_t50L_acc15_bv5d40_pdr20", replace(esc, min_bar_vol_pct_of_recent_daily=0.40, min_prev_day_range_pct=0.020)),
+        ("J21_ESC_CLOSE_t50L_acc20_bv5d40_pdr20", replace(esc, min_vol_accel_ratio=2.0, min_bar_vol_pct_of_recent_daily=0.40, min_prev_day_range_pct=0.020)),
+        ("J22_ESC_CLOSE_t50L_acc15_bv5d50_pdr20_r50", replace(esc, min_bar_vol_pct_of_recent_daily=0.50, min_prev_day_range_pct=0.020, max_risk_pct=0.050)),
+        ("J23_ESC_CLOSE_t1Cr_acc15", replace(esc, min_turnover=10_000_000.0)),
+        ("J24_ESC_CLOSE_t1Cr_acc15_pdr20", replace(esc, min_turnover=10_000_000.0, min_prev_day_range_pct=0.020)),
+        ("J25_ESC_CLOSE_t1Cr_acc20_pdr20", replace(esc, min_turnover=10_000_000.0, min_vol_accel_ratio=2.0, min_prev_day_range_pct=0.020)),
+        ("J26_ESC_CLOSE_t1Cr_acc15_pdr20_adt25", replace(esc, min_turnover=10_000_000.0, min_prev_day_range_pct=0.020, max_avg_daily_turnover_cr=25.0)),
+        ("J27_ESC_CLOSE_t50L_acc15_pr5_rv20_pdr20", replace(esc, prev_bar_min_rvol=5.0, rvol_threshold=20.0, min_prev_day_range_pct=0.020)),
+        ("J28_ESC_CLOSE_t50L_acc15_pr10_rv20_pdr20", replace(esc, prev_bar_min_rvol=10.0, rvol_threshold=20.0, min_prev_day_range_pct=0.020)),
+        ("J29_ESC_CLOSE_t50L_acc20_pr5_rv20_pdr20_r50", replace(esc, prev_bar_min_rvol=5.0, rvol_threshold=20.0, min_vol_accel_ratio=2.0, min_prev_day_range_pct=0.020, max_risk_pct=0.050)),
+        ("J30_ESC_CLOSE_t50L_acc15_fullDH15_pdr20", replace(esc, session_high_exclude_open_until=None, session_high_buffer_pct=0.015, breakout_buffer_pct=0.015, min_prev_day_range_pct=0.020)),
+        ("J31_ESC_CLOSE_t1Cr_acc15_fullDH15_pdr20", replace(esc, min_turnover=10_000_000.0, session_high_exclude_open_until=None, session_high_buffer_pct=0.015, breakout_buffer_pct=0.015, min_prev_day_range_pct=0.020)),
+        # Compare 2-bar escalation with confirm_high too
+        ("J32_ESC_CONF_t50L_acc15_pdr20", replace(esc, entry_mode="confirm_high", min_prev_day_range_pct=0.020)),
+        ("J33_ESC_CONF_t50L_acc15_bv5d40_pdr20", replace(esc, entry_mode="confirm_high", min_bar_vol_pct_of_recent_daily=0.40, min_prev_day_range_pct=0.020)),
+        ("J34_ESC_CONF_t1Cr_acc15_pdr20", replace(esc, entry_mode="confirm_high", min_turnover=10_000_000.0, min_prev_day_range_pct=0.020)),
+        ("J35_ESC_CONF_t50L_acc15_pr5_rv20_pdr20", replace(esc, entry_mode="confirm_high", prev_bar_min_rvol=5.0, rvol_threshold=20.0, min_prev_day_range_pct=0.020)),
     ]
 
     results = [
