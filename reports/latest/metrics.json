@@ -20,7 +20,7 @@
   "avg_loss_return": -0.01305894208366989,
   "total_gross_return": 0.6087908499597123,
   "total_net_return": 0.5727908499597123,
-  "compounded_net_return": 0.7432985384202629,
+  "compounded_net_return": 0.7432985384202627,
   "cost_drag_total": 0.03600000000000003,
   "median_net_return": 0.034918102004837456,
   "best_net_return": 0.08839745575930723,
@@ -599,10 +599,10 @@
       },
       {
         "date": "2026-12-21",
-        "bars": 34,
-        "daily_volume": 5043435.0,
+        "bars": 38,
+        "daily_volume": 5401576.0,
         "day_high": 30.979999542236328,
-        "day_close": 30.219999313354492,
+        "day_close": 30.030000686645508,
         "prior_5d_avg": 11011137.0,
         "prior_20d_avg": 4589264.0,
         "dry_ratio": 2.399325251282123
