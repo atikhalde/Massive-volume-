@@ -43,6 +43,7 @@ on:
           - "optimize"
           - "failed_audit"
           - "anti_failure_sweep"
+          - "diagnose_symbol"
       csv_path:
         description: "Optional repo CSV path (e.g. 5-year 5m broker CSV; skips Yahoo download when set)"
         required: false
@@ -160,10 +161,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      INPUT_SYMBOLS: ${{ inputs.symbols || 'ALL' }}
+      INPUT_SYMBOLS: ${{ inputs.symbols || 'WCIL' }}
       INPUT_INTERVAL: ${{ inputs.interval || '5m' }}
       INPUT_YEARS: ${{ inputs.years || '5' }}
-      INPUT_MODE: ${{ inputs.mode || 'backtest' }}
+      INPUT_MODE: ${{ inputs.mode || 'diagnose_symbol' }}
       INPUT_CSV_PATH: ${{ inputs.csv_path || '' }}
       INPUT_COMMIT_REPORT: ${{ github.event_name == 'pull_request' && 'false' || (inputs.commit_report != '' && inputs.commit_report || 'true') }}
       INPUT_RVOL: ${{ inputs.rvol || '15.0' }}
@@ -236,6 +237,16 @@ jobs:
               --timeframe "$INPUT_INTERVAL" \
               --out runs/engine/anti_failure_sweep.json
             ls -lh runs/engine/anti_failure_sweep.json
+          elif [ "$INPUT_MODE" = "diagnose_symbol" ]; then
+            volscan diagnose-symbol \
+              --csv runs/engine/ohlcv.csv \
+              --symbol "$INPUT_SYMBOLS" \
+              --date 2026-12-21 \
+              --start 11:45 \
+              --end 13:15 \
+              --timeframe "$INPUT_INTERVAL" \
+              --out runs/engine/symbol_diagnosis.json
+            ls -lh runs/engine/symbol_diagnosis.json
           elif [ "$INPUT_MODE" = "optimize" ]; then
             volscan optimize \
               --csv runs/engine/ohlcv.csv \
@@ -286,7 +297,10 @@ jobs:
           if [ -f runs/engine/anti_failure_sweep.json ]; then
             cp runs/engine/anti_failure_sweep.json reports/latest/anti_failure_sweep.json
           fi
-          if [ "$INPUT_MODE" != "failed_audit" ] && [ "$INPUT_MODE" != "anti_failure_sweep" ]; then
+          if [ -f runs/engine/symbol_diagnosis.json ]; then
+            cp runs/engine/symbol_diagnosis.json reports/latest/symbol_diagnosis.json
+          fi
+          if [ "$INPUT_MODE" != "failed_audit" ] && [ "$INPUT_MODE" != "anti_failure_sweep" ] && [ "$INPUT_MODE" != "diagnose_symbol" ]; then
             cp runs/engine/backtest_report.pdf reports/latest/backtest_report.pdf
             cp runs/engine/metrics.json reports/latest/metrics.json
             if [ -f runs/engine/early_edge_sweep.json ]; then
@@ -313,7 +327,7 @@ jobs:
           fi
 
       - name: Publish backtest report summary
-        if: env.INPUT_MODE != 'failed_audit' && env.INPUT_MODE != 'anti_failure_sweep'
+        if: env.INPUT_MODE != 'failed_audit' && env.INPUT_MODE != 'anti_failure_sweep' && env.INPUT_MODE != 'diagnose_symbol'
         run: |
           python - << 'PY'
           import json, os

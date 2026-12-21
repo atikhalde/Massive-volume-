@@ -435,6 +435,31 @@ def cmd_anti_failure_sweep(args) -> int:
     return 0
 
 
+def cmd_diagnose_symbol(args) -> int:
+    from .forensic import diagnose_symbol_session
+
+    bars = pd.read_csv(args.csv)
+    if args.timeframe:
+        if "timeframe" in bars.columns:
+            bars = bars[bars["timeframe"].astype(str) == args.timeframe]
+        else:
+            bars["timeframe"] = args.timeframe
+    res = diagnose_symbol_session(
+        bars,
+        symbol=args.symbol,
+        session_date=args.date,
+        start_slot=args.start,
+        end_slot=args.end,
+        out_json=args.out,
+    )
+    print(
+        f"Diagnosis for {res['symbol']} saved to {args.out} "
+        f"(in_nse_all={res.get('in_nse_all')}, rows={res.get('rows_loaded')}, "
+        f"last_session={res.get('last_session')}, audited={res.get('audited_session')})"
+    )
+    return 0
+
+
 def cmd_replay(args) -> int:
     provider = CsvReplayProvider(args.csv, delay_seconds=args.delay)
     frame = provider.load()
@@ -671,6 +696,16 @@ def build_parser() -> argparse.ArgumentParser:
     afsweep.add_argument("--timeframe", default="5m")
     afsweep.add_argument("--out", default="reports/latest/anti_failure_sweep.json")
     afsweep.set_defaults(func=cmd_anti_failure_sweep)
+
+    diag = sub.add_parser("diagnose-symbol", help="Per-bar, per-filter Track A & Track B audit for a specific symbol and session")
+    diag.add_argument("--csv", required=True, help="Historical OHLCV CSV path")
+    diag.add_argument("--symbol", required=True, help="NSE symbol (e.g. WCIL)")
+    diag.add_argument("--date", default=None, help="Target session YYYY-MM-DD (default: latest session)")
+    diag.add_argument("--start", default="11:45", help="Window start HH:MM (default 11:45)")
+    diag.add_argument("--end", default="13:15", help="Window end HH:MM (default 13:15)")
+    diag.add_argument("--timeframe", default="5m")
+    diag.add_argument("--out", default="reports/latest/symbol_diagnosis.json")
+    diag.set_defaults(func=cmd_diagnose_symbol)
 
     download = sub.add_parser("download-yahoo", help="Download Yahoo Finance history to CSV (backtest research only)")
     download.add_argument("--all-nse", action="store_true", help="Download all active NSE EQ symbols (official NSE EQUITY_L.csv with fallback)")
