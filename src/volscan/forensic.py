@@ -823,7 +823,7 @@ def _eval_early_variant(
                 "sym": str(row["symbol"]),
                 "sig": pd.Timestamp(row["signal_time"]).strftime("%m-%d %H:%M"),
                 "ent": pd.Timestamp(row["entry_time"]).strftime("%H:%M"),
-                "bars": int(row["bars_held"]),
+                "bars": int(row["holding_bars"]),
                 "net%": round(float(row["net_return"]) * 100, 2),
                 "mfe%": round(float(row["mfe_pct"]) * 100, 2),
                 "reason": str(row["exit_reason"]),
