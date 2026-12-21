@@ -12,6 +12,23 @@ Configurable 5-minute **Dual-Track NSE Massive-Volume Breakout Scanner** (Track 
 - **Track B Live Confirm-High Watcher:** For Track B (`core_confirm_high`) alerts, immediately sends the Buy-Stop setup at candle close AND polls live ticks every 2 seconds during the next 5m bar to fire an instant `✅ CORE CONFIRM-HIGH TRIGGERED` ping the moment price breaks above the signal candle's High.
 - **Persistent Deduplication & Daily Trade Cap:** Saves seen `(symbol, timeframe, timestamp)` keys to `runs/live_seen_alerts.json` (no duplicates across restarts) and enforces chronological `max_trades_per_day = 3` (override with `--no-daily-cap`).
 
+### Quick Start (GitHub Actions — Zero-Server Automated Live Scanner!)
+
+The repository includes **`.github/workflows/live_scanner.yml`** (`NSE Live Dual-Track Scanner (yfinance -> Telegram)`), which runs automatically every NSE trading day (Mon–Fri) in two seamless shifts aligned with the verified Dual-Track active windows:
+
+- **Morning Shift (`08:50 – 12:35 IST`, `cron: 20 3 * * 1-5`)**: Warms up all ~2,458 NSE EQ stocks via `yfinance` before `10:00 IST`, scans every 5-minute candle close (`+1s`, `+5s`, `+12s`, `+22s`) through `12:30 IST`, saves daily state to cache, and exits cleanly.
+- **Afternoon Shift (`13:05 – 14:40 IST`, `cron: 35 7 * * 1-5`)**: Restores Morning Shift deduplication & daily trade-cap state via `actions/cache`, warms up before `13:30 IST`, scans every 5m close through `14:30 IST`, and uploads `runs/live_alerts.jsonl` + Step Summary.
+
+**Setup (2 minutes):**
+1. Create a Telegram bot via `@BotFather` (copy the bot token) and message `@userinfobot` (copy your numeric chat ID), then send `/start` to your bot.
+2. In GitHub → **Settings → Secrets and variables → Actions → New repository secret**, add:
+   - `TELEGRAM_BOT_TOKEN`
+   - `TELEGRAM_CHAT_ID`
+3. Go to **Actions → NSE Live Dual-Track Scanner (yfinance -> Telegram) → Run workflow**:
+   - Choose `mode: test_telegram` to verify your Telegram bot instantly.
+   - Choose `mode: once` (with `tickers: ALL` or e.g. `SIGACHI,WCIL`) to run an immediate live test scan.
+   - Choose `mode: live_session` (or let the Mon–Fri schedule run automatically!).
+
 ### Quick Start (Local)
 
 ```bash

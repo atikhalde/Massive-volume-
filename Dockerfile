@@ -6,4 +6,4 @@ RUN pip install --no-cache-dir ".[yahoo]"
 COPY config ./config
 ENV PYTHONUNBUFFERED=1
 ENV TZ=Asia/Kolkata
-CMD ["volscan", "live-yahoo", "--tickers", "ALL", "--telegram"]
+CMD ["volscan", "live-yahoo", "--feed", "yfinance", "--tickers", "ALL", "--telegram"]

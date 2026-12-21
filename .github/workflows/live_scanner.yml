@@ -1,0 +1,267 @@
+name: NSE Live Dual-Track Scanner (yfinance -> Telegram)
+
+on:
+  schedule:
+    # Shift 1 (Morning NSE Window 10:00-12:30 IST): starts 08:50 IST (03:20 UTC) Mon-Fri, stops cleanly at 12:35 IST
+    - cron: '20 3 * * 1-5'
+    # Shift 2 (Afternoon NSE Window 13:30-14:30 IST): starts 13:05 IST (07:35 UTC) Mon-Fri, stops cleanly at 14:40 IST
+    - cron: '35 7 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Run mode: live_session (continuous 5m loop), once (single scan), or test_telegram (ping bot)'
+        required: false
+        default: 'live_session'
+        type: choice
+        options:
+          - live_session
+          - once
+          - test_telegram
+      tickers:
+        description: 'NSE symbols comma-separated, or ALL for full ~2,458 NSE EQ universe'
+        required: false
+        default: 'ALL'
+        type: string
+      feed:
+        description: 'Yahoo Finance datafeed backend'
+        required: false
+        default: 'yfinance'
+        type: choice
+        options:
+          - yfinance
+          - yahoo_v8
+      stop_after_ist:
+        description: 'Optional HH:MM IST stop cutoff (leave blank for automatic Morning 12:35 / Afternoon 14:40 shift)'
+        required: false
+        default: ''
+        type: string
+      max_runtime_minutes:
+        description: 'Hard runtime cap in minutes (must stay under 350 for GitHub Actions 6h job limit)'
+        required: false
+        default: '240'
+        type: string
+      dry_run:
+        description: 'Dry run (log alerts to console/artifact without sending Telegram messages)'
+        required: false
+        default: false
+        type: boolean
+      no_daily_cap:
+        description: 'Send all qualifying alerts even after max_trades_per_day (3) is reached'
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: nse-live-scanner
+  cancel-in-progress: false
+
+jobs:
+  live-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    env:
+      TZ: Asia/Kolkata
+      PYTHONUNBUFFERED: '1'
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install volscan with yfinance support
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e '.[yahoo]'
+
+      - name: Resolve IST shift parameters & validate Telegram secrets
+        id: cfg
+        shell: bash
+        run: |
+          IST_DATE=$(TZ=Asia/Kolkata date +%Y-%m-%d)
+          IST_HM=$(TZ=Asia/Kolkata date +%H:%M)
+          echo "ist_date=${IST_DATE}" >> "$GITHUB_OUTPUT"
+          echo "ist_start=${IST_HM}" >> "$GITHUB_OUTPUT"
+
+          MODE="${{ github.event.inputs.mode || 'live_session' }}"
+          TICKERS="${{ github.event.inputs.tickers || 'ALL' }}"
+          FEED="${{ github.event.inputs.feed || 'yfinance' }}"
+          DRY_RUN="${{ github.event.inputs.dry_run || 'false' }}"
+          NO_DAILY_CAP="${{ github.event.inputs.no_daily_cap || 'false' }}"
+          MAX_RUNTIME="${{ github.event.inputs.max_runtime_minutes || '240' }}"
+          STOP_AFTER="${{ github.event.inputs.stop_after_ist || '' }}"
+
+          if [ -z "$STOP_AFTER" ]; then
+            if [ "${{ github.event.schedule }}" = "20 3 * * 1-5" ] || [[ "$IST_HM" < "12:45" ]]; then
+              STOP_AFTER="12:35"
+            else
+              STOP_AFTER="14:40"
+            fi
+          fi
+
+          echo "mode=${MODE}" >> "$GITHUB_OUTPUT"
+          echo "tickers=${TICKERS}" >> "$GITHUB_OUTPUT"
+          echo "feed=${FEED}" >> "$GITHUB_OUTPUT"
+          echo "dry_run=${DRY_RUN}" >> "$GITHUB_OUTPUT"
+          echo "no_daily_cap=${NO_DAILY_CAP}" >> "$GITHUB_OUTPUT"
+          echo "max_runtime=${MAX_RUNTIME}" >> "$GITHUB_OUTPUT"
+          echo "stop_after=${STOP_AFTER}" >> "$GITHUB_OUTPUT"
+
+          echo "IST Date: ${IST_DATE} | Start: ${IST_HM} IST | Mode: ${MODE} | Feed: ${FEED} | Stop: ${STOP_AFTER} IST | Dry-Run: ${DRY_RUN}"
+
+          if [ "$DRY_RUN" != "true" ]; then
+            if [ -z "${TELEGRAM_BOT_TOKEN:-}" ] || [ -z "${TELEGRAM_CHAT_ID:-}" ]; then
+              echo "::error::Missing TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID GitHub Actions secret."
+              echo "Add both secrets in: Repository Settings -> Secrets and variables -> Actions -> New repository secret"
+              echo "  1. TELEGRAM_BOT_TOKEN (from @BotFather)"
+              echo "  2. TELEGRAM_CHAT_ID (from @userinfobot)"
+              exit 1
+            fi
+          fi
+
+      - name: Restore daily deduplication state (shared across Morning & Afternoon shifts)
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            runs/live_seen_alerts.json
+            runs/live_alerts.jsonl
+          key: live-scanner-state-${{ steps.cfg.outputs.ist_date }}-${{ github.run_id }}
+          restore-keys: |
+            live-scanner-state-${{ steps.cfg.outputs.ist_date }}-
+
+      - name: Run Live NSE Dual-Track Scanner (yfinance -> Telegram)
+        shell: bash
+        run: |
+          mkdir -p runs
+          MODE="${{ steps.cfg.outputs.mode }}"
+          FEED="${{ steps.cfg.outputs.feed }}"
+          TICKERS="${{ steps.cfg.outputs.tickers }}"
+          DRY_RUN="${{ steps.cfg.outputs.dry_run }}"
+          NO_DAILY_CAP="${{ steps.cfg.outputs.no_daily_cap }}"
+          STOP_AFTER="${{ steps.cfg.outputs.stop_after }}"
+          MAX_RUNTIME="${{ steps.cfg.outputs.max_runtime }}"
+
+          if [ "$MODE" = "test_telegram" ]; then
+            volscan live-yahoo --feed "$FEED" --test-telegram
+            exit 0
+          fi
+
+          ARGS=(
+            live-yahoo
+            --feed "$FEED"
+            --tickers "$TICKERS"
+            --batch-size 30
+            --workers 24
+            --state-file runs/live_seen_alerts.json
+            --alert-log runs/live_alerts.jsonl
+          )
+
+          if [ "$DRY_RUN" = "true" ]; then
+            ARGS+=(--dry-run)
+          else
+            ARGS+=(--telegram)
+          fi
+
+          if [ "$NO_DAILY_CAP" = "true" ]; then
+            ARGS+=(--no-daily-cap)
+          fi
+
+          if [ "$MODE" = "once" ]; then
+            ARGS+=(--once)
+          else
+            ARGS+=(--stop-after-ist "$STOP_AFTER" --max-runtime-minutes "$MAX_RUNTIME")
+          fi
+
+          echo "Executing: volscan ${ARGS[*]}"
+          volscan "${ARGS[@]}"
+
+      - name: Ensure state files exist before cache save
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p runs
+          [ -f runs/live_seen_alerts.json ] || echo '{"seen":[],"daily_counts":{}}' > runs/live_seen_alerts.json
+          touch runs/live_alerts.jsonl
+
+      - name: Save daily deduplication state for subsequent shift
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            runs/live_seen_alerts.json
+            runs/live_alerts.jsonl
+          key: live-scanner-state-${{ steps.cfg.outputs.ist_date }}-${{ github.run_id }}
+
+      - name: Write GitHub Step Summary
+        if: always()
+        shell: bash
+        env:
+          IST_DATE: ${{ steps.cfg.outputs.ist_date }}
+          IST_START: ${{ steps.cfg.outputs.ist_start }}
+          SCAN_MODE: ${{ steps.cfg.outputs.mode }}
+          SCAN_FEED: ${{ steps.cfg.outputs.feed }}
+          SCAN_TICKERS: ${{ steps.cfg.outputs.tickers }}
+          STOP_AFTER: ${{ steps.cfg.outputs.stop_after }}
+          DRY_RUN: ${{ steps.cfg.outputs.dry_run }}
+        run: |
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+
+          summary = Path(os.environ["GITHUB_STEP_SUMMARY"])
+          alerts_file = Path("runs/live_alerts.jsonl")
+          alerts = []
+          if alerts_file.exists():
+              for line in alerts_file.read_text(encoding="utf-8").splitlines():
+                  line = line.strip()
+                  if line:
+                      try:
+                          alerts.append(json.loads(line))
+                      except Exception:
+                          pass
+
+          lines = [
+              "## NSE Live Dual-Track Scanner Summary",
+              f"- **IST Date:** `{os.environ.get('IST_DATE', '')}`",
+              f"- **Mode:** `{os.environ.get('SCAN_MODE', '')}` | **Feed:** `{os.environ.get('SCAN_FEED', '')}` | **Tickers:** `{os.environ.get('SCAN_TICKERS', '')}`",
+              f"- **Shift Window:** Started `{os.environ.get('IST_START', '')} IST` → Cutoff `{os.environ.get('STOP_AFTER', '')} IST`",
+              f"- **Dry Run:** `{os.environ.get('DRY_RUN', '')}` | **Total Alerts Logged Today:** `{len(alerts)}`",
+              "",
+          ]
+          if alerts:
+              lines.append("| # | Candle (IST) | Symbol | Track | Entry | SL | Risk % | TP1 (1:2) | RVOL | Delay (s) |")
+              lines.append("|---|---|---|---|---:|---:|---:|---:|---:|---:|")
+              for a in alerts:
+                  entry = f"₹{a['entry_price']:.2f}" if a.get("entry_price") is not None else "-"
+                  sl = f"₹{a['stop_price']:.2f}" if a.get("stop_price") is not None else "-"
+                  rsk = f"{a['risk_pct']*100:.2f}%" if a.get("risk_pct") is not None else "-"
+                  tp1 = f"₹{a['tp1_price']:.2f}" if a.get("tp1_price") is not None else "-"
+                  rvol = f"{a['relative_volume']:.1f}x" if a.get("relative_volume") is not None else "-"
+                  lat = f"{a['latency_s']:.1f}s" if a.get("latency_s") is not None else "-"
+                  lines.append(
+                      f"| {a.get('daily_rank', '-')} | {a.get('timestamp', '-')} | **{a.get('symbol', '-')}** "
+                      f"| `{a.get('track', '-')}` | {entry} | {sl} | {rsk} | {tp1} | {rvol} | {lat} |"
+                  )
+          else:
+              lines.append("_No Dual-Track breakout entries fired during this shift._")
+
+          with summary.open("a", encoding="utf-8") as fh:
+              fh.write("\n".join(lines) + "\n")
+          PY
+
+      - name: Upload live scanner session artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-scanner-${{ steps.cfg.outputs.ist_date }}-${{ github.run_id }}
+          path: |
+            runs/live_seen_alerts.json
+            runs/live_alerts.jsonl
+          if-no-files-found: ignore
+          retention-days: 30

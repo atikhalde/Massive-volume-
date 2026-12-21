@@ -4,7 +4,7 @@ services:
     restart: unless-stopped
     env_file:
       - .env
-    command: ["volscan", "live-yahoo", "--tickers", "ALL", "--telegram", "--workers", "24"]
+    command: ["volscan", "live-yahoo", "--feed", "yfinance", "--tickers", "ALL", "--telegram", "--batch-size", "30"]
     volumes:
       - ./config:/app/config:ro
       - ./runs:/app/runs

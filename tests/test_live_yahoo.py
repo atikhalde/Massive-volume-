@@ -424,3 +424,83 @@ def test_live_track_a_early_2bar_close_parity():
     assert "Entry (Close):" in alert_text
     assert "Alert delay after candle close: 1.2s" in alert_text
 
+
+def test_yfinance_feed_microbatch_streaming_and_jsonl_alert_log(tmp_path: Path):
+    df_a, df_1d_a = _build_synthetic_22d_dataset("YFA")
+    df_b, df_1d_b = _build_synthetic_22d_dataset("YFB")
+    target_bar_ts = df_a["timestamp"].iloc[-1].to_pydatetime()
+    boundary_ist = target_bar_ts + timedelta(minutes=5)
+
+    def fake_batch_fetcher(symbols: list[str], *, interval: str = "5m", period: str = "1d"):
+        out = {}
+        for s in symbols:
+            if interval == "1d":
+                out[s] = df_1d_a if s == "YFA" else df_1d_b
+            elif period == "5d":
+                src = df_a if s == "YFA" else df_b
+                out[s] = src.iloc[:-1].copy()
+            else:
+                out[s] = (df_a if s == "YFA" else df_b).copy()
+        return out
+
+    mock_notifier = MagicMock(spec=TelegramNotifier)
+    alert_log = tmp_path / "alerts.jsonl"
+    scanner = YahooLiveScanner(
+        config=StrategyConfig(max_trades_per_day=3),
+        symbols=["YFA", "YFB"],
+        notifier=mock_notifier,
+        dry_run=False,
+        feed="yfinance",
+        batch_size=1,  # forces streaming across 2 micro-batches
+        confirm_watch=False,
+        state_path=tmp_path / "seen_yf.json",
+        alert_log_path=alert_log,
+        batch_fetcher=fake_batch_fetcher,
+        clock=lambda: boundary_ist + timedelta(seconds=1),
+    )
+    scanner.prepare_session(session_day=target_bar_ts.date())
+    assert scanner.eligible_symbols == ["YFA", "YFB"]
+
+    fired, pending = scanner.scan_once(expected_bar_ts=target_bar_ts, boundary_ist=boundary_ist)
+    assert [s.symbol for s in fired] == ["YFA", "YFB"]
+    assert pending == []
+    assert mock_notifier.send_async.call_count == 2
+
+    lines = [json.loads(line) for line in alert_log.read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert len(lines) == 2
+    assert {r["symbol"] for r in lines} == {"YFA", "YFB"}
+    assert all(r["daily_rank"] in (1, 2) for r in lines)
+
+
+def test_run_forever_respects_stop_after_ist_cleanly(tmp_path: Path):
+    # Weekday at 12:36 IST with stop_after_ist='12:35' -> exits immediately without hanging
+    mock_notifier = MagicMock(spec=TelegramNotifier)
+    scanner = YahooLiveScanner(
+        symbols=["TEST"],
+        notifier=mock_notifier,
+        feed="yfinance",
+        confirm_watch=False,
+        state_path=tmp_path / "s.json",
+        alert_log_path=tmp_path / "a.jsonl",
+        clock=lambda: datetime(2026, 12, 21, 12, 36, 0),  # Monday
+    )
+    scanner.run_forever(send_startup_ping=True, stop_after_ist="12:35")
+    assert scanner.session_cycles_run == 0
+    assert mock_notifier.send_async.call_count == 0
+
+
+def test_live_scanner_workflow_yaml_structure():
+    wf_path = Path(".github/workflows/live_scanner.yml")
+    assert wf_path.exists(), "Missing .github/workflows/live_scanner.yml"
+    text = wf_path.read_text(encoding="utf-8")
+    assert "TELEGRAM_BOT_TOKEN" in text
+    assert "TELEGRAM_CHAT_ID" in text
+    assert "live-yahoo" in text
+    assert "yfinance" in text
+    assert "20 3 * * 1-5" in text
+    assert "35 7 * * 1-5" in text
+    assert "actions/cache/restore@v4" in text
+    assert "actions/cache/save@v4" in text
+    assert "actions/upload-artifact@v4" in text
+
+

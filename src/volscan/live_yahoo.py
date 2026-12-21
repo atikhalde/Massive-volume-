@@ -20,9 +20,9 @@ import pandas as pd
 from .config import StrategyConfig, build_early_escalation_config
 from .models import Signal
 from .notifier import TelegramNotifier
-from .nse_universe import fetch_nse_all_symbols, load_symbols_file
+from .nse_universe import fetch_nse_all_symbols
 from .scanner import AlertDeduplicator, format_alert, format_confirm_high_trigger, scan_bars
-from .yahoo_data import to_yahoo_ticker
+from .yahoo_data import from_yahoo_ticker, normalize_history, to_yahoo_ticker
 
 log = logging.getLogger(__name__)
 
@@ -135,7 +135,7 @@ def fetch_yahoo_chart_bars(
     range_str: str = "1d",
     timeout: float = 6.0,
 ) -> tuple[pd.DataFrame, float | None]:
-    """Ultra-low-latency Yahoo Finance v8 JSON fetch with dual-host failover."""
+    """Low-latency Yahoo Finance v8 JSON fetch with dual-host failover."""
 
     ticker = to_yahoo_ticker(symbol)
     last_err: Exception | None = None
@@ -152,6 +152,87 @@ def fetch_yahoo_chart_bars(
             continue
     log.debug("Yahoo v8 fetch failed for %s (%s/%s): %s", symbol, range_str, interval, last_err)
     return pd.DataFrame(columns=BAR_COLUMNS), None
+
+
+def fetch_yfinance_batch(
+    symbols: list[str],
+    *,
+    interval: str = "5m",
+    period: str = "1d",
+) -> dict[str, pd.DataFrame]:
+    """Fetch a batch of NSE symbols via yfinance (handles Yahoo cookies, crumbs & TLS cleanly)."""
+
+    try:
+        import yfinance as yf
+    except ImportError as exc:
+        raise RuntimeError("yfinance is not installed. Run: pip install -e '.[yahoo]'") from exc
+
+    clean_syms = list(dict.fromkeys(str(s).strip().upper() for s in symbols if str(s).strip()))
+    if not clean_syms:
+        return {}
+
+    yahoo_tickers = [to_yahoo_ticker(s) for s in clean_syms]
+    out: dict[str, pd.DataFrame] = {}
+
+    if len(yahoo_tickers) == 1:
+        yt = yahoo_tickers[0]
+        sym = from_yahoo_ticker(yt)
+        try:
+            raw = yf.Ticker(yt).history(period=period, interval=interval, auto_adjust=False)
+            norm = normalize_history(raw, yt, interval)
+            if len(norm) > 0:
+                out[sym] = norm
+        except Exception as exc:
+            log.debug("yfinance single fetch failed for %s: %s", yt, exc)
+        return out
+
+    try:
+        raw = yf.download(
+            tickers=yahoo_tickers,
+            period=period,
+            interval=interval,
+            auto_adjust=False,
+            group_by="ticker",
+            threads=True,
+            progress=False,
+        )
+    except Exception as exc:
+        log.warning("yfinance batch download failed (%d syms, %s/%s): %s", len(yahoo_tickers), period, interval, exc)
+        return {}
+
+    if raw is None or len(raw) == 0:
+        return {}
+
+    if isinstance(raw.columns, pd.MultiIndex):
+        top_levels = set(raw.columns.get_level_values(0))
+        for yt in yahoo_tickers:
+            if yt not in top_levels:
+                continue
+            norm = normalize_history(raw[yt], yt, interval)
+            if len(norm) > 0:
+                out[from_yahoo_ticker(yt)] = norm
+    else:
+        norm = normalize_history(raw, yahoo_tickers[0], interval)
+        if len(norm) > 0:
+            out[from_yahoo_ticker(yahoo_tickers[0])] = norm
+
+    return out
+
+
+def fetch_yfinance_live_price(symbol: str) -> float | None:
+    """Fast single-symbol live price lookup using yfinance fast_info with v8 fallback."""
+
+    try:
+        import yfinance as yf
+
+        fi = yf.Ticker(to_yahoo_ticker(symbol)).fast_info
+        px = fi.get("lastPrice") or fi.get("last_price") or fi.get("regularMarketPrice")
+        if px is not None and float(px) > 0:
+            return float(px)
+    except Exception:
+        pass
+    _, live_px = fetch_yahoo_chart_bars(symbol, interval="1m", range_str="1d", timeout=4.0)
+    return live_px
 
 
 def filter_completed_bars(
@@ -319,17 +400,22 @@ def is_nse_market_hours(dt_ist: datetime) -> bool:
     return "09:15" <= hm <= "15:35"
 
 
+def _chunked(items: list[str], size: int) -> list[list[str]]:
+    step = max(1, int(size))
+    return [items[i : i + step] for i in range(0, len(items), step)]
+
+
 class YahooLiveScanner:
-    """Two-stage ultra-low-latency NSE Yahoo Finance Dual-Track scanner with instant Telegram alerts.
+    """Two-stage low-latency NSE Dual-Track scanner on yfinance / Yahoo Finance with instant Telegram alerts.
 
     Architecture:
     1. Stage 1 (Startup + 09:05 IST daily): fetches 2mo 1d history across all NSE EQ symbols
        (~2,458) and losslessly pre-filters to ~200-400 daily-eligible symbols while caching
        exact 20d/10d/5d completed-day stats for 100% backtest parity.
     2. Stage 2 (Startup + 09:05 IST daily): preloads 5d 5m intraday warmup bars into RAM.
-    3. Stage 3 (Every 5m close boundary +1s, +4s, +9s, +16s): polls eligible symbols in parallel
-       via Yahoo v8 JSON, evaluates each symbol the millisecond its response returns, and fires
-       Telegram asynchronously on a dedicated thread with zero batch-wait delay.
+    3. Stage 3 (Every 5m close boundary +1s, +5s, +12s, +22s): polls eligible symbols in parallel
+       micro-batches via yfinance (default, GitHub Actions resilient) or Yahoo v8 JSON, evaluates
+       each symbol as soon as its data arrives, and fires Telegram asynchronously with zero delay.
     """
 
     def __init__(
@@ -339,24 +425,35 @@ class YahooLiveScanner:
         symbols: list[str] | None = None,
         notifier: TelegramNotifier | None = None,
         dry_run: bool = False,
+        feed: str = "yfinance",
         workers: int = 24,
+        batch_size: int = 30,
         prefilter: bool = True,
         confirm_watch: bool = True,
         strict_daily_cap: bool = True,
         state_path: str | Path | None = "runs/live_seen_alerts.json",
-        fetcher: Callable[..., tuple[pd.DataFrame, float | None]] = fetch_yahoo_chart_bars,
+        alert_log_path: str | Path | None = "runs/live_alerts.jsonl",
+        fetcher: Callable[..., tuple[pd.DataFrame, float | None]] | None = None,
+        batch_fetcher: Callable[..., dict[str, pd.DataFrame]] = fetch_yfinance_batch,
+        price_fetcher: Callable[[str], float | None] = fetch_yfinance_live_price,
         clock: Callable[[], datetime] = now_ist,
     ) -> None:
         self.config = config or StrategyConfig()
         self.explicit_symbols = [s.upper().strip() for s in symbols] if symbols else None
         self.notifier = notifier
         self.dry_run = dry_run
+        # If caller explicitly supplies a per-symbol fetcher (e.g. unit tests), default to yahoo_v8 path
+        self.feed = "yahoo_v8" if (fetcher is not None and feed == "yfinance") else feed
         self.workers = max(1, int(workers))
+        self.batch_size = max(1, int(batch_size))
         self.prefilter = prefilter
         self.confirm_watch = confirm_watch
         self.strict_daily_cap = strict_daily_cap
         self.dedupe = AlertDeduplicator(state_path=state_path)
-        self.fetcher = fetcher
+        self.alert_log_path = Path(alert_log_path) if alert_log_path else None
+        self.fetcher = fetcher or fetch_yahoo_chart_bars
+        self.batch_fetcher = batch_fetcher
+        self.price_fetcher = price_fetcher
         self.clock = clock
 
         self.universe: list[str] = []
@@ -364,6 +461,8 @@ class YahooLiveScanner:
         self.daily_contexts: dict[str, dict[str, Any]] = {}
         self.buffers: dict[str, pd.DataFrame] = {}
         self.prepared_date: date | None = None
+        self.session_alerts_fired: int = 0
+        self.session_cycles_run: int = 0
         self._stop_event = threading.Event()
         self._alert_lock = threading.Lock()
         self._watch_threads: list[threading.Thread] = []
@@ -381,6 +480,54 @@ class YahooLiveScanner:
         log.info("Loaded %d NSE symbols from %s", len(self.universe), source)
         return self.universe
 
+    def _fetch_many(
+        self,
+        symbols: list[str],
+        *,
+        interval: str,
+        period: str,
+        yf_batch_size: int,
+        timeout: float = 8.0,
+    ) -> dict[str, pd.DataFrame]:
+        """Fetch OHLCV frames for many symbols using either yfinance batching or yahoo_v8 threads."""
+
+        if not symbols:
+            return {}
+
+        results: dict[str, pd.DataFrame] = {}
+        if self.feed == "yfinance":
+            chunks = _chunked(symbols, yf_batch_size)
+            for idx, chunk in enumerate(chunks, start=1):
+                if self._stop_event.is_set():
+                    break
+                got = self.batch_fetcher(chunk, interval=interval, period=period)
+                results.update(got)
+                if len(chunks) >= 8 and (idx % 5 == 0 or idx == len(chunks)):
+                    log.info(
+                        "yfinance %s/%s progress: batch %d/%d (%d symbols loaded)",
+                        period,
+                        interval,
+                        idx,
+                        len(chunks),
+                        len(results),
+                    )
+            return results
+
+        with ThreadPoolExecutor(max_workers=self.workers, thread_name_prefix="yh-fetch") as pool:
+            futs = {
+                pool.submit(self.fetcher, sym, interval=interval, range_str=period, timeout=timeout): sym
+                for sym in symbols
+            }
+            for fut in as_completed(futs):
+                sym = futs[fut]
+                try:
+                    df, _ = fut.result()
+                except Exception:
+                    continue
+                if df is not None and len(df) > 0:
+                    results[sym] = df
+        return results
+
     def prepare_session(self, session_day: date | None = None) -> int:
         """Run Stage 1 (daily pre-filter) + Stage 2 (5d 5m warmup) for today's session."""
 
@@ -390,31 +537,29 @@ class YahooLiveScanner:
             self.load_universe()
 
         log.info(
-            "Stage 1: Fetching 2mo daily context for %d symbols (workers=%d)...",
+            "Stage 1 [%s]: Fetching 2mo 1d context for %d symbols...",
+            self.feed,
             len(self.universe),
-            self.workers,
         )
+        daily_frames = self._fetch_many(
+            self.universe,
+            interval="1d",
+            period="2mo",
+            yf_batch_size=80,
+            timeout=8.0,
+        )
+
         daily_ctxs: dict[str, dict[str, Any]] = {}
         eligible: list[str] = []
-
-        with ThreadPoolExecutor(max_workers=self.workers, thread_name_prefix="yh-daily") as pool:
-            futs = {
-                pool.submit(self.fetcher, sym, interval="1d", range_str="2mo", timeout=8.0): sym
-                for sym in self.universe
-            }
-            for fut in as_completed(futs):
-                sym = futs[fut]
-                try:
-                    ddf, _ = fut.result()
-                except Exception:
-                    continue
-                ctx = compute_daily_context_from_daily_bars(ddf, today, self.config)
-                if ctx is not None:
-                    daily_ctxs[sym] = ctx
-                    if (not self.prefilter) or is_daily_eligible(ctx, self.config):
-                        eligible.append(sym)
-                elif not self.prefilter:
+        for sym in self.universe:
+            ddf = daily_frames.get(sym)
+            ctx = compute_daily_context_from_daily_bars(ddf, today, self.config) if ddf is not None else None
+            if ctx is not None:
+                daily_ctxs[sym] = ctx
+                if (not self.prefilter) or is_daily_eligible(ctx, self.config):
                     eligible.append(sym)
+            elif not self.prefilter:
+                eligible.append(sym)
 
         eligible.sort()
         self.daily_contexts = daily_ctxs
@@ -429,23 +574,20 @@ class YahooLiveScanner:
         )
 
         # Stage 2: Preload 5d 5m warmup bars ONLY for eligible symbols
-        log.info("Stage 2: Warming up 5d 5m intraday buffers for %d eligible symbols...", len(eligible))
+        log.info("Stage 2 [%s]: Warming up 5d 5m buffers for %d eligible symbols...", self.feed, len(eligible))
         cur_ist = self.clock()
+        warm_frames = self._fetch_many(
+            eligible,
+            interval="5m",
+            period="5d",
+            yf_batch_size=40,
+            timeout=8.0,
+        )
         new_buffers: dict[str, pd.DataFrame] = {}
-        with ThreadPoolExecutor(max_workers=self.workers, thread_name_prefix="yh-warm") as pool:
-            futs = {
-                pool.submit(self.fetcher, sym, interval="5m", range_str="5d", timeout=8.0): sym
-                for sym in eligible
-            }
-            for fut in as_completed(futs):
-                sym = futs[fut]
-                try:
-                    idf, _ = fut.result()
-                except Exception:
-                    continue
-                completed = filter_completed_bars(idf, cur_ist, interval_minutes=5)
-                if len(completed) > 0:
-                    new_buffers[sym] = completed
+        for sym, idf in warm_frames.items():
+            completed = filter_completed_bars(idf, cur_ist, interval_minutes=5)
+            if len(completed) > 0:
+                new_buffers[sym] = completed
 
         self.buffers = new_buffers
         self.prepared_date = today
@@ -457,8 +599,23 @@ class YahooLiveScanner:
         )
         return len(eligible)
 
+    def _append_alert_log(self, sig: Signal, rank: int, latency_s: float | None) -> None:
+        if not self.alert_log_path:
+            return
+        try:
+            self.alert_log_path.parent.mkdir(parents=True, exist_ok=True)
+            rec = sig.as_dict()
+            rec["timestamp"] = sig.timestamp.isoformat()
+            rec["daily_rank"] = rank
+            rec["latency_s"] = round(latency_s, 2) if latency_s is not None else None
+            rec["dispatched_at_ist"] = self.clock().isoformat()
+            with self.alert_log_path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(rec, default=str) + "\n")
+        except Exception as exc:
+            log.warning("Could not write alert log %s: %s", self.alert_log_path, exc)
+
     def _dispatch_signal(self, sig: Signal, boundary_ist: datetime | None = None) -> bool:
-        """Deduplicate, enforce daily cap, and dispatch Telegram alert immediately."""
+        """Deduplicate, enforce daily cap, log JSONL, and dispatch Telegram alert immediately."""
 
         session_str = sig.timestamp.strftime("%Y-%m-%d")
         with self._alert_lock:
@@ -477,10 +634,13 @@ class YahooLiveScanner:
                 )
                 return False
             rank = self.dedupe.record_daily_alert(session_str)
+            self.session_alerts_fired += 1
 
         latency_s: float | None = None
         if boundary_ist is not None:
             latency_s = max(0.0, (self.clock() - boundary_ist).total_seconds())
+
+        self._append_alert_log(sig, rank, latency_s)
 
         msg = format_alert(
             sig,
@@ -513,7 +673,7 @@ class YahooLiveScanner:
         deadline = sig.timestamp + timedelta(minutes=10)  # end of next 5m bar
         while not self._stop_event.is_set() and self.clock() < deadline:
             try:
-                _, live_px = self.fetcher(sig.symbol, interval="1m", range_str="1d", timeout=4.0)
+                live_px = self.price_fetcher(sig.symbol)
                 if live_px is not None and trigger_px < live_px <= trigger_px * 1.02:
                     msg = format_confirm_high_trigger(sig, live_px)
                     print("\n" + msg + "\n", flush=True)
@@ -524,6 +684,40 @@ class YahooLiveScanner:
                 pass
             self._stop_event.wait(2.0)
 
+    def _process_symbol_bars(
+        self,
+        sym: str,
+        raw_df: pd.DataFrame | None,
+        cur_ist: datetime,
+        expected_bar_ts: datetime | None,
+        boundary_ist: datetime | None,
+        fired: list[Signal],
+        pending: list[str],
+    ) -> None:
+        completed = filter_completed_bars(raw_df, cur_ist, interval_minutes=5) if (raw_df is not None and len(raw_df) > 0) else pd.DataFrame(columns=BAR_COLUMNS)
+        if len(completed) == 0:
+            if expected_bar_ts is not None:
+                pending.append(sym)
+            return
+
+        buf = merge_intraday_bars(self.buffers.get(sym), completed)
+        self.buffers[sym] = buf
+
+        latest_ts = pd.Timestamp(buf["timestamp"].iloc[-1]).to_pydatetime()
+        if expected_bar_ts is not None and latest_ts < expected_bar_ts:
+            pending.append(sym)
+            return
+
+        sigs = scan_bars(
+            buf,
+            self.config,
+            daily_context=self.daily_contexts.get(sym),
+            last_bar_only=True,
+        )
+        for sig in sigs:
+            if self._dispatch_signal(sig, boundary_ist=boundary_ist):
+                fired.append(sig)
+
     def scan_once(
         self,
         symbols: list[str] | None = None,
@@ -531,7 +725,7 @@ class YahooLiveScanner:
         expected_bar_ts: datetime | None = None,
         boundary_ist: datetime | None = None,
     ) -> tuple[list[Signal], list[str]]:
-        """Poll symbols in parallel, evaluate each as soon as it arrives, and fire alerts immediately.
+        """Poll symbols, evaluate each as soon as its data arrives, and fire Telegram alerts immediately.
 
         Returns (fired_signals, pending_symbols_missing_expected_bar).
         """
@@ -544,6 +738,25 @@ class YahooLiveScanner:
         fired: list[Signal] = []
         pending: list[str] = []
 
+        if self.feed == "yfinance":
+            # Micro-batch streaming via yfinance: evaluates & alerts immediately after each micro-batch!
+            chunks = _chunked(target_syms, self.batch_size)
+            for chunk in chunks:
+                if self._stop_event.is_set():
+                    break
+                batch_data = self.batch_fetcher(chunk, interval="5m", period="1d")
+                for sym in chunk:
+                    self._process_symbol_bars(
+                        sym,
+                        batch_data.get(sym),
+                        cur_ist,
+                        expected_bar_ts,
+                        boundary_ist,
+                        fired,
+                        pending,
+                    )
+            return fired, pending
+
         def _fetch_one(sym: str) -> tuple[str, pd.DataFrame]:
             df, _ = self.fetcher(sym, interval="5m", range_str="1d", timeout=5.0)
             return sym, df
@@ -555,35 +768,24 @@ class YahooLiveScanner:
                     sym, raw_df = fut.result()
                 except Exception:
                     continue
-                completed = filter_completed_bars(raw_df, cur_ist, interval_minutes=5)
-                if len(completed) == 0:
-                    if expected_bar_ts is not None:
-                        pending.append(sym)
-                    continue
-
-                buf = merge_intraday_bars(self.buffers.get(sym), completed)
-                self.buffers[sym] = buf
-
-                latest_ts = pd.Timestamp(buf["timestamp"].iloc[-1]).to_pydatetime()
-                if expected_bar_ts is not None and latest_ts < expected_bar_ts:
-                    pending.append(sym)
-                    continue
-
-                # Evaluate immediately on the just-completed candle
-                sigs = scan_bars(
-                    buf,
-                    self.config,
-                    daily_context=self.daily_contexts.get(sym),
-                    last_bar_only=True,
+                self._process_symbol_bars(
+                    sym,
+                    raw_df,
+                    cur_ist,
+                    expected_bar_ts,
+                    boundary_ist,
+                    fired,
+                    pending,
                 )
-                for sig in sigs:
-                    if self._dispatch_signal(sig, boundary_ist=boundary_ist):
-                        fired.append(sig)
 
         return fired, pending
 
-    def run_boundary_cycle(self, boundary_ist: datetime, retry_offsets_s: tuple[float, ...] = (1.0, 4.0, 9.0, 16.0)) -> list[Signal]:
-        """Run immediate +1s scan after a 5m close, then fast targeted retries for any Yahoo-lagging symbols."""
+    def run_boundary_cycle(
+        self,
+        boundary_ist: datetime,
+        retry_offsets_s: tuple[float, ...] = (1.0, 5.0, 12.0, 22.0),
+    ) -> list[Signal]:
+        """Run immediate +1s scan after a 5m close, then targeted retries for any Yahoo-lagging symbols."""
 
         expected_bar_ts = boundary_ist - timedelta(minutes=5)
         all_fired: list[Signal] = []
@@ -617,10 +819,38 @@ class YahooLiveScanner:
                 len(pending),
             )
 
+        self.session_cycles_run += 1
         return all_fired
 
-    def run_forever(self, send_startup_ping: bool = True) -> None:
-        """24/7 IST market-hours live loop synchronized to every 5m candle close (+1s)."""
+    def _should_stop_session(
+        self,
+        cur_ist: datetime,
+        started_monotonic: float,
+        stop_after_ist: str | None,
+        max_runtime_minutes: int | None,
+    ) -> str | None:
+        if stop_after_ist and cur_ist.strftime("%H:%M") >= stop_after_ist:
+            return f"reached --stop-after-ist {stop_after_ist} IST"
+        if max_runtime_minutes is not None and max_runtime_minutes > 0:
+            elapsed_min = (time.monotonic() - started_monotonic) / 60.0
+            if elapsed_min >= max_runtime_minutes:
+                return f"reached --max-runtime-minutes {max_runtime_minutes}m"
+        return None
+
+    def run_forever(
+        self,
+        send_startup_ping: bool = True,
+        *,
+        stop_after_ist: str | None = None,
+        max_runtime_minutes: int | None = None,
+    ) -> None:
+        """IST market-hours live loop synchronized to every 5m candle close (+1s).
+
+        When stop_after_ist or max_runtime_minutes is supplied (e.g. GitHub Actions shifts),
+        the scanner exits cleanly with code 0 after the shift window completes.
+        """
+
+        started_monotonic = time.monotonic()
 
         def _handle_sig(signum, _frame):
             log.info("Received signal %s; shutting down live scanner cleanly...", signum)
@@ -632,23 +862,42 @@ class YahooLiveScanner:
         except ValueError:
             pass  # Not on main thread
 
+        # If shift-bounded on a weekend, exit cleanly immediately.
+        cur0 = self.clock()
+        if (stop_after_ist or max_runtime_minutes) and cur0.weekday() >= 5:
+            log.info("Weekend (%s IST); exiting shift cleanly.", cur0.strftime("%Y-%m-%d %A"))
+            return
+
+        stop_reason = self._should_stop_session(cur0, started_monotonic, stop_after_ist, max_runtime_minutes)
+        if stop_reason:
+            log.info("Exiting before warmup: %s.", stop_reason)
+            return
+
         self.load_universe()
         self.prepare_session()
 
+        shift_note = f" | Stop: {stop_after_ist} IST" if stop_after_ist else ""
         startup_msg = (
-            f"🟢 NSE Massive-Volume Live Scanner ONLINE (Yahoo Finance 5m)\n"
+            f"🟢 NSE Massive-Volume Live Scanner ONLINE ({self.feed} 5m)\n"
             f"Universe: {len(self.universe)} NSE EQ -> {len(self.eligible_symbols)} daily-eligible today\n"
             f"Tracks: Track A (Early 2-Bar Close) + Track B (Core Confirm-High)\n"
             f"Window: {self.config.entry_start_time}-{self.config.entry_end_time} IST "
-            f"{'(no 12:30-13:30 lunch)' if self.config.skip_lunch_window else ''} | Max/day: {self.config.max_trades_per_day}\n"
+            f"{'(no 12:30-13:30 lunch)' if self.config.skip_lunch_window else ''} | "
+            f"Max/day: {self.config.max_trades_per_day}{shift_note}\n"
             f"Sync: Polling +1s after every 5m close with instant async Telegram dispatch."
         )
         print(startup_msg, flush=True)
         if send_startup_ping and self.notifier and not self.dry_run:
             self.notifier.send_async(startup_msg)
 
+        exit_reason = "shutdown signal"
         while not self._stop_event.is_set():
             cur = self.clock()
+            stop_reason = self._should_stop_session(cur, started_monotonic, stop_after_ist, max_runtime_minutes)
+            if stop_reason:
+                exit_reason = stop_reason
+                log.info("Session complete (%s).", stop_reason)
+                break
 
             # Refresh daily pre-filter every new trading morning around 09:05 IST
             if cur.weekday() < 5 and cur.date() != self.prepared_date and cur.strftime("%H:%M") >= "09:05":
@@ -665,6 +914,11 @@ class YahooLiveScanner:
                 continue
 
             boundary = next_5m_boundary(cur)
+            if stop_after_ist and boundary.strftime("%H:%M") > stop_after_ist:
+                exit_reason = f"next boundary {boundary.strftime('%H:%M')} > --stop-after-ist {stop_after_ist} IST"
+                log.info("Session complete (%s).", exit_reason)
+                break
+
             wait_s = (boundary - self.clock()).total_seconds()
             if wait_s > 0.2:
                 log.info(
@@ -682,6 +936,14 @@ class YahooLiveScanner:
             except Exception as exc:
                 log.error("Error in boundary scan cycle %s: %s", boundary.strftime("%H:%M"), exc)
                 self._stop_event.wait(5.0)
+
+        if (stop_after_ist or max_runtime_minutes) and send_startup_ping and self.notifier and not self.dry_run:
+            end_msg = (
+                f"🔵 NSE Live Scanner Shift Complete ({self.clock().strftime('%H:%M IST')})\n"
+                f"Reason: {exit_reason} | 5m Cycles: {self.session_cycles_run} | Alerts Fired: {self.session_alerts_fired}"
+            )
+            print(end_msg, flush=True)
+            self.notifier.send_async(end_msg)
 
         if self.notifier:
             self.notifier.close()
