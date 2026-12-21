@@ -54,6 +54,8 @@ def config_from_args(args) -> StrategyConfig:
         max_coil_spread_pct=(args.max_coil_spread / 100.0) if (args.max_coil_spread and args.max_coil_spread > 0) else None,
         max_prior_range_pct=(args.max_prior_range / 100.0) if (args.max_prior_range and args.max_prior_range > 0) else None,
         min_local_rvol=(args.min_local_rvol if (args.min_local_rvol and args.min_local_rvol > 0) else None),
+        min_prev_day_range_pct=(args.min_prev_day_range / 100.0) if (args.min_prev_day_range and args.min_prev_day_range > 0) else None,
+        enable_early_escalation_track=not args.no_early_track,
         entry_start_time=args.entry_start or None,
         entry_end_time=args.entry_end or None,
         skip_lunch_window=not args.include_lunch,
@@ -119,6 +121,8 @@ def add_strategy_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--max-coil-spread", type=float, default=0.8, help="Max prior-bar spread %% of (EMA9, EMA15, VWAP) (default 0.8%%; 0 to disable)")
     parser.add_argument("--max-prior-range", type=float, default=0.0, help="Optional max prior consolidation range %% (default 0 = disabled)")
     parser.add_argument("--min-local-rvol", type=float, default=0.0, help="Optional min volume vs prior 12-bar coil average (default 0 = disabled)")
+    parser.add_argument("--min-prev-day-range", type=float, default=2.0, help="Min prior-day (H-L)/C elasticity %% (default 2.0%%; 0 to disable)")
+    parser.add_argument("--no-early-track", action="store_true", help="Disable Track A (Early 2-Bar Coiled Escalation T0+1 CLOSE entry) and run Core only")
     parser.add_argument("--session-high-buffer", type=float, default=None, help="Optional Day High breakout buffer %% (default None = uses --breakout-buffer)")
     parser.add_argument("--max-day-high-ext", type=float, default=0.0, help="Optional max close extension above prior Day High %% (default 0 = disabled)")
     parser.add_argument("--entry-start", default="10:00", help="Earliest intraday entry HH:MM IST (default 10:00; empty to disable)")

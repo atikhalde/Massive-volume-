@@ -167,18 +167,22 @@ def add_features(bars: pd.DataFrame, config) -> pd.DataFrame:
     df["prior_atr"] = by_symbol["atr"].shift(1)
     df["atr_mult"] = (df["high"] - df["low"]) / df["prior_atr"].replace(0, np.nan)
 
-    # No-lookahead intraday session high before the current candle (optionally excluding opening noise bars)
-    ex_open_until = getattr(config, "session_high_exclude_open_until", None)
-    if ex_open_until:
-        sess_hi_src = df["high"].where(df["clock_slot"] >= str(ex_open_until), np.nan)
-        df["prior_session_high"] = sess_hi_src.groupby(
-            [df["symbol"], df["timeframe"], df["session"]], sort=False
-        ).transform(lambda s: s.shift(1).expanding().max())
-    else:
-        df["prior_session_high"] = df.groupby(session_keys, sort=False)["high"].transform(
-            lambda s: s.shift(1).expanding().max()
-        )
-    df["is_session_high_break"] = df["close"] > (df["prior_session_high"] * (1 + config.breakout_buffer_pct))
+    # No-lookahead intraday session highs before the current candle:
+    # always compute both full session high AND ex-open (09:30+) session high so dual-track runs in 1 pass.
+    ex_open_until = str(getattr(config, "session_high_exclude_open_until", None) or "09:30")
+    df["prior_session_high"] = df.groupby(session_keys, sort=False)["high"].transform(
+        lambda s: s.shift(1).expanding().max()
+    )
+    sess_hi_ex_src = df["high"].where(df["clock_slot"] >= ex_open_until, np.nan)
+    df["prior_session_high_ex_open"] = sess_hi_ex_src.groupby(
+        [df["symbol"], df["timeframe"], df["session"]], sort=False
+    ).transform(lambda s: s.shift(1).expanding().max())
+    active_sess_hi = (
+        df["prior_session_high_ex_open"]
+        if getattr(config, "session_high_exclude_open_until", None)
+        else df["prior_session_high"]
+    )
+    df["is_session_high_break"] = df["close"] > (active_sess_hi * (1 + config.breakout_buffer_pct))
 
     df["ema9"] = by_symbol["close"].transform(lambda s: s.ewm(span=9, adjust=False).mean())
     df["ema15"] = by_symbol["close"].transform(lambda s: s.ewm(span=15, adjust=False).mean())
@@ -414,7 +418,13 @@ def qualify_signals(features: pd.DataFrame, config) -> pd.Series:
     if getattr(config, "require_session_high_break", False):
         sh_buf = getattr(config, "session_high_buffer_pct", None)
         eff_sh_buf = config.breakout_buffer_pct if sh_buf is None else float(sh_buf)
-        sess_brk = features["prior_session_high"] * (1.0 + eff_sh_buf)
+        use_ex_open = bool(getattr(config, "session_high_exclude_open_until", None))
+        sh_col = (
+            "prior_session_high_ex_open"
+            if (use_ex_open and "prior_session_high_ex_open" in features.columns)
+            else "prior_session_high"
+        )
+        sess_brk = features[sh_col] * (1.0 + eff_sh_buf)
         valid &= (~is_intraday) | (sess_brk.notna() & features["close"].gt(sess_brk))
     if config.entry_start_time:
         valid &= (~is_intraday) | (features["clock_slot"] >= config.entry_start_time)

@@ -260,7 +260,6 @@ jobs:
               --pdf-out runs/engine/backtest_report.pdf
           fi
           ls -lh runs/engine/backtest_report.pdf runs/engine/metrics.json runs/engine/trades.csv
-          volscan early-edge-sweep --csv runs/engine/ohlcv.csv --timeframe "$INPUT_INTERVAL" --out runs/engine/early_edge_sweep.json
 
       - name: Save PDF report into repo (reports/latest/backtest_report.pdf)
         if: env.INPUT_COMMIT_REPORT == 'true'
@@ -322,7 +321,7 @@ jobs:
               f"| Expectancy / Trade | `{m['expectancy_r']:+.2f}R` (`{m['avg_net_return'] * 100:+.2f}%`) |",
               f"| Max Drawdown | `{m['max_drawdown'] * 100:.2f}%` |",
               f"| Avg MFE / MAE | `{m['avg_mfe_r']:+.2f}R` / `{m['avg_mae_r']:+.2f}R` (Capture `{m['capture_efficiency'] * 100:.1f}%`) |",
-              f"| SL / BE / Time-Stop / EMA Trail / EOD Exits | `{m['stop_exits']}` / `{m.get('be_exits', 0)}` / `{m.get('time_stop_exits', 0)}` / `{m['ema9_trail_exits']}` / `{m['eod_exits'] + m.get('end_of_data_exits', 0)}` |",
+              f"| SL / BE / Time-Stop / EMA Trail / EOD Exits | `{m['stop_exits']}` / `{m.get('be_stop_exits', 0)}` / `{m.get('time_stop_exits', 0)}` / `{m['ema9_trail_exits']}` / `{m['eod_exits'] + m.get('end_of_data_exits', 0)}` |",
               f"| SL Shakeouts (Hit TP1 Later) | `{m['stopped_then_tp1_count']}` (`{m['stopped_then_tp1_rate'] * 100:.1f}%` of SL exits) |",
               "",
           ]

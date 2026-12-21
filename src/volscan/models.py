@@ -13,6 +13,7 @@ class Signal:
     breakout_line: float
     vwap: float
     atr: float | None
+    track: str = "core_confirm_high"
 
     def as_dict(self) -> dict:
         return asdict(self)

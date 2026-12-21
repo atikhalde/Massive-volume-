@@ -836,7 +836,7 @@ def _eval_early_variant(
 def run_early_edge_sweep(bars: pd.DataFrame, out_json: str | Path) -> dict:
     """Round 3 Early-Ignition Background-Edge Sweep (I00-I35) on full NSE 5m universe."""
     total_symbols = int(bars["symbol"].astype(str).str.upper().str.strip().nunique())
-    h25 = StrategyConfig()
+    h25 = StrategyConfig(min_prev_day_range_pct=None, enable_early_escalation_track=False)
 
     # Base Early-Ignition Bar-#1 template (derived directly from 2,458-stock forensic findings)
     ebase = replace(

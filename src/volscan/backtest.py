@@ -5,7 +5,7 @@ import math
 import numpy as np
 import pandas as pd
 
-from .config import StrategyConfig
+from .config import StrategyConfig, build_early_escalation_config
 from .indicators import MULTIDAY_TIMEFRAMES, add_features, prepare_bars, qualify_signals
 
 SESSION_WINDOW_ORDER = [
@@ -60,6 +60,7 @@ TRADE_COLUMNS = [
     "mae_r",
     "stopped_then_tp1",
     "holding_bars",
+    "signal_track",
 ]
 
 
@@ -440,8 +441,18 @@ def run_backtest(
                 for _, r in dv.iterrows()
             ]
 
-        valid = qualify_signals(g, config)
-        is_sig = valid.to_numpy(dtype=bool)
+        early_cfg = (
+            build_early_escalation_config(config)
+            if getattr(config, "enable_early_escalation_track", False)
+            else None
+        )
+        core_sig = qualify_signals(g, config).to_numpy(dtype=bool)
+        if early_cfg is not None:
+            early_sig = qualify_signals(g, early_cfg).to_numpy(dtype=bool)
+            is_sig = core_sig | early_sig
+        else:
+            early_sig = np.zeros(n, dtype=bool)
+            is_sig = core_sig
         sig_count = int(is_sig.sum())
         total_signals += sig_count
         if sig_count == 0:
@@ -496,9 +507,14 @@ def run_backtest(
             sig_low = float(lows[i])
             sig_close = float(closes[i])
 
-            # Determine actual entry bar & fill price based on entry_mode (strictly no lookahead).
+            is_early_bar = bool(early_sig[i])
+            bar_entry_mode = "close" if is_early_bar else entry_mode
+            bar_max_risk = early_cfg.max_risk_pct if (is_early_bar and early_cfg is not None) else config.max_risk_pct
+            bar_track = "early_2bar_close" if is_early_bar else f"core_{entry_mode}"
+
+            # Determine actual entry bar & fill price based on bar_entry_mode (strictly no lookahead).
             entry_idx = i
-            if entry_mode == "confirm_high":
+            if bar_entry_mode == "confirm_high":
                 # Enter only if next bar breaks above signal candle high (confirms continuation).
                 if i + 1 >= horizon_end_idx:
                     continue
@@ -508,7 +524,7 @@ def run_backtest(
                     continue
                 entry_idx = i + 1
                 entry_price = max(nxt_op, sig_high)
-            elif entry_mode == "pullback_mid":
+            elif bar_entry_mode == "pullback_mid":
                 # Enter on a retest of signal candle midpoint within next 2 bars without breaking low.
                 mid_px = 0.5 * (sig_high + sig_low)
                 filled_idx = None
@@ -546,8 +562,8 @@ def run_backtest(
                 continue
             if (
                 getattr(config, "enforce_entry_risk_cap", False)
-                and config.max_risk_pct is not None
-                and (risk / entry_price) > config.max_risk_pct
+                and bar_max_risk is not None
+                and (risk / entry_price) > bar_max_risk
             ):
                 continue
 
@@ -716,6 +732,7 @@ def run_backtest(
                     "mae_r": mae_r,
                     "stopped_then_tp1": bool(stopped_then_tp1),
                     "holding_bars": int(exit_idx - entry_idx),
+                    "signal_track": bar_track,
                 }
             )
             next_available_idx = exit_idx + 1

@@ -1,11 +1,11 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 
 @dataclass(frozen=True)
 class StrategyConfig:
-    """Optimized SIGACHI-only fast 5-15 bar massive-volume breakout & execution parameters."""
+    """Dual-Track SIGACHI Massive-Volume Early-Ignition & Institutional Surge Engine."""
 
-    # Signal detection — Pure SIGACHI-Type Fast-Move Institutional Explosions (H25 Champion)
+    # Signal detection — Core Institutional Surge (K01: H25 + Prior-Day Range Elasticity >= 2.0%)
     rvol_threshold: float = 15.0           # Massive 5m volume surge (>= 15x SMA(50); UNCAPPED so 30x-100x SIGACHI blasts fire!)
     max_rvol: float | None = None          # Never cap massive volume (SIGACHI was 98.9x!)
     breakout_lookback: int = 12            # Prior 12 bars (1h on 5m) consolidation range
@@ -17,13 +17,14 @@ class StrategyConfig:
     dry_ratio_mode: str = "5d"             # '5d' (5d/20d) or 'min_3d_5d' (min of 3d/20d & 5d/20d)
     max_prior_vol_ratio: float | None = 0.65  # Prior 5d avg daily vol <= 65% of 20d avg (dead-quiet base before SIGACHI blast)
     min_bar_vol_pct_of_daily: float | None = None         # Optional: 5m bar vol >= X fraction of 20d avg FULL-DAY vol (e.g. 0.05 = 5%)
-    min_bar_vol_pct_of_recent_daily: float | None = None  # Optional: 5m bar vol >= X fraction of 5d avg FULL-DAY vol (e.g. 0.15 = 15%)
+    min_bar_vol_pct_of_recent_daily: float | None = None  # Optional: 5m bar vol >= X fraction of 5d avg FULL-DAY vol (e.g. 0.40 = 40%)
     max_avg_daily_turnover_cr: float | None = None        # Optional: cap normal 20d avg daily turnover in ₹ Cr (focus on thin/sleepy rockets)
     max_prior_5d_return_pct: float | None = None          # Optional: require prior 5-day return <= cap (e.g. 0.02 = quiet/pulled-back base)
-    min_prev_day_range_pct: float | None = None           # Optional: require prior day (H-L)/C >= floor (e.g. 0.02 = high-beta elasticity)
-    require_two_bar_escalation: bool = False              # Optional: 2-bar Coil->Ignition->Escalation (prev bar coil+rvol, cur bar vol accel & close>prev_high)
+    min_prev_day_range_pct: float | None = 0.020          # Prior-day (H-L)/C >= 2.0% (proven background elasticity filter: eliminates sluggish duds!)
+    require_two_bar_escalation: bool = False              # Single-track 2-bar Coil->Ignition->Escalation mode
     min_vol_accel_ratio: float = 1.5                      # When require_two_bar_escalation=True: cur vol >= X * prev vol
     prev_bar_min_rvol: float = 3.0                        # When require_two_bar_escalation=True: prev ignition bar rvol >= X
+    enable_early_escalation_track: bool = True            # Dual-track: also fire Track A (2-Bar Coiled Escalation at T0+1 CLOSE — 1 bar earlier!)
     min_close: float = 10.0                # Ignore sub-₹10 penny stocks
     min_volume: float = 0.0                # Liquidity enforced via min_turnover so ₹400+ stocks aren't penalized
     min_turnover: float = 10_000_000.0     # Minimum candle rupee turnover (₹1.0 Crore institutional surge)
@@ -77,6 +78,46 @@ class StrategyConfig:
     enforce_entry_risk_cap: bool = True    # Enforce actual (entry_price - stop_price)/entry_price <= max_risk_pct
     eod_time: str | None = None            # Optional HH:MM EOD exit cutoff (None = last bar of session)
     round_trip_cost_bps: float = 20.0
+
+
+def build_early_escalation_config(base: StrategyConfig) -> StrategyConfig:
+    """Build verified Track A (Early 2-Bar Coiled Escalation) config from a base StrategyConfig.
+
+    Fires at Bar T (T0+1) CLOSE — 1 full bar earlier than confirm_high — when:
+    - Bar T-1 emerged out of a razor-tight EMA9/EMA15/VWAP coil (<= 0.7%) with ignition RVOL >= 5x
+    - Bar T accelerates volume >= 1.5x over Bar T-1, closes above Bar T-1 high, clears ex-open Day High (+0.5%),
+      prints >= 40% of prior 5-day average FULL-DAY volume in a single 5m candle, with turnover >= ₹50L
+    - Background elasticity: prior-day range >= 2.0%, 3d/5d volume dryness <= 65%, sleepy stock (<= ₹25Cr/day avg)
+    """
+
+    return replace(
+        base,
+        enable_early_escalation_track=False,
+        require_two_bar_escalation=True,
+        prev_bar_min_rvol=5.0,
+        min_vol_accel_ratio=1.5,
+        rvol_threshold=max(15.0, base.rvol_threshold),
+        dry_ratio_mode="min_3d_5d",
+        max_prior_vol_ratio=0.65 if base.max_prior_vol_ratio is None else base.max_prior_vol_ratio,
+        min_turnover=min(5_000_000.0, base.min_turnover) if base.min_turnover > 0 else 5_000_000.0,
+        min_bar_vol_pct_of_recent_daily=0.40,
+        max_avg_daily_turnover_cr=25.0,
+        min_prev_day_range_pct=0.020 if base.min_prev_day_range_pct is None else base.min_prev_day_range_pct,
+        min_body_pct=0.015,
+        min_close_pos=0.65,
+        min_atr_mult=4.0,
+        breakout_buffer_pct=0.005,
+        require_session_high_break=True,
+        session_high_exclude_open_until="09:30",
+        session_high_buffer_pct=0.005,
+        require_ema_trend=True,
+        require_first_cross_all3=True,
+        first_cross_max_bars=4,
+        max_coil_spread_pct=0.007,
+        max_risk_pct=max(0.045, base.max_risk_pct),
+        enforce_entry_risk_cap=True,
+        entry_mode="close",
+    )
 
 
 @dataclass(frozen=True)
