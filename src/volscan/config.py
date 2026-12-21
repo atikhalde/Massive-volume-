@@ -86,7 +86,7 @@ def build_early_escalation_config(base: StrategyConfig) -> StrategyConfig:
     Fires at Bar T (T0+1) CLOSE — 1 full bar earlier than confirm_high — when:
     - Bar T-1 emerged out of a razor-tight EMA9/EMA15/VWAP coil (<= 0.7%) with ignition RVOL >= 5x
     - Bar T accelerates volume >= 1.5x over Bar T-1, closes above Bar T-1 high, clears ex-open Day High (+0.5%),
-      prints >= 40% of prior 5-day average FULL-DAY volume in a single 5m candle, with turnover >= ₹50L
+      prints >= 50% of prior 5-day average FULL-DAY volume in a single 5m candle, with turnover >= ₹50L & VWAP ext <= 6.5%
     - Background elasticity: prior-day range >= 2.0%, 3d/5d volume dryness <= 65%, sleepy stock (<= ₹25Cr/day avg)
     """
 
@@ -100,7 +100,7 @@ def build_early_escalation_config(base: StrategyConfig) -> StrategyConfig:
         dry_ratio_mode="min_3d_5d",
         max_prior_vol_ratio=0.65 if base.max_prior_vol_ratio is None else base.max_prior_vol_ratio,
         min_turnover=min(5_000_000.0, base.min_turnover) if base.min_turnover > 0 else 5_000_000.0,
-        min_bar_vol_pct_of_recent_daily=0.40,
+        min_bar_vol_pct_of_recent_daily=0.50,
         max_avg_daily_turnover_cr=25.0,
         min_prev_day_range_pct=0.020 if base.min_prev_day_range_pct is None else base.min_prev_day_range_pct,
         min_body_pct=0.015,
@@ -115,6 +115,7 @@ def build_early_escalation_config(base: StrategyConfig) -> StrategyConfig:
         first_cross_max_bars=4,
         max_coil_spread_pct=0.007,
         max_risk_pct=max(0.045, base.max_risk_pct),
+        max_vwap_ext_pct=0.065,
         enforce_entry_risk_cap=True,
         entry_mode="close",
     )

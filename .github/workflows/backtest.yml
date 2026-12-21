@@ -260,7 +260,6 @@ jobs:
               --pdf-out runs/engine/backtest_report.pdf
           fi
           ls -lh runs/engine/backtest_report.pdf runs/engine/metrics.json runs/engine/trades.csv
-          volscan early-edge-sweep --csv runs/engine/ohlcv.csv --timeframe "$INPUT_INTERVAL" --out runs/engine/early_edge_sweep.json
 
       - name: Save PDF report into repo (reports/latest/backtest_report.pdf)
         if: env.INPUT_COMMIT_REPORT == 'true'
