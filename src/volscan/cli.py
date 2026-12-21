@@ -414,6 +414,20 @@ def cmd_failed_trade_audit(args) -> int:
     return 0
 
 
+def cmd_anti_failure_sweep(args) -> int:
+    from .forensic import run_anti_failure_sweep
+
+    bars = pd.read_csv(args.csv)
+    if args.timeframe:
+        if "timeframe" in bars.columns:
+            bars = bars[bars["timeframe"].astype(str) == args.timeframe]
+        else:
+            bars["timeframe"] = args.timeframe
+    res = run_anti_failure_sweep(bars, args.out)
+    print(f"Anti-failure sweep saved to {args.out} ({len(res['variants'])} variants)")
+    return 0
+
+
 def cmd_replay(args) -> int:
     provider = CsvReplayProvider(args.csv, delay_seconds=args.delay)
     frame = provider.load()
@@ -644,6 +658,12 @@ def build_parser() -> argparse.ArgumentParser:
     faudit.add_argument("--timeframe", default="5m")
     faudit.add_argument("--out", default="reports/latest/failed_trade_audit.json")
     faudit.set_defaults(func=cmd_failed_trade_audit)
+
+    afsweep = sub.add_parser("anti-failure-sweep", help="Run Round 7 full-NSE ablation sweep of structurally causal anti-failure guards")
+    afsweep.add_argument("--csv", required=True, help="Historical OHLCV CSV path")
+    afsweep.add_argument("--timeframe", default="5m")
+    afsweep.add_argument("--out", default="reports/latest/anti_failure_sweep.json")
+    afsweep.set_defaults(func=cmd_anti_failure_sweep)
 
     download = sub.add_parser("download-yahoo", help="Download Yahoo Finance history to CSV (backtest research only)")
     download.add_argument("--all-nse", action="store_true", help="Download all active NSE EQ symbols (official NSE EQUITY_L.csv with fallback)")

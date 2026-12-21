@@ -31,10 +31,18 @@ class StrategyConfig:
     breakout_buffer_pct: float = 0.015     # Decisive breakout: close clears prior 12-bar high & Day High by >= 1.5%
     min_body_pct: float = 0.015            # Explosive green body: (close - open) / open >= 1.5%
     max_body_pct: float | None = None      # Do not cap explosive green breakout candles
+    min_body_to_range: float | None = None # Optional candle purity: (close - open)/(high - low) >= X (blocks climax spinning-tops)
     min_close_pos: float = 0.70            # Close in top 30% of candle (minimal upper wick)
     min_risk_pct: float = 0.010            # Min SL distance 1.0% (filters flat/tight chop)
     max_risk_pct: float = 0.032            # Max SL distance 3.2% (blocks wide >3.2% overextended top-tick chases)
     min_atr_mult: float = 5.0              # Sudden expansion >= 5x prior ATR out of quiet coil
+    min_prior_atr_pct: float | None = None # Optional min prior ATR as % of price (avoids dead illiquid ticks)
+    min_prior_10d_return_pct: float | None = None  # Optional multi-day trend guard: prior completed 10d return >= X (Core only)
+    require_daily_ema_uptrend: bool = False        # Optional multi-day trend guard: prior completed daily EMA10 >= EMA20 (Core only)
+    min_pos_in_20d_range: float | None = None      # Optional multi-day position guard: prior close in upper part of 20d range
+    max_local_rvol: float | None = None            # Optional cap on local_rvol vs prior 12 bars (blocks isolated lunch block prints)
+    require_prev_above_vwap: bool = False          # Optional Track A guard: Bar #1 already closed above session VWAP
+    require_prev_above_all3: bool = False          # Optional Track A guard: Bar #1 already closed above VWAP + EMA9 + EMA15
     require_session_high_break: bool = True  # Must break fresh intraday Day High (zero overhead supply)
     session_high_buffer_pct: float | None = None  # Defaults to breakout_buffer_pct (+1.5% clear Day High break)
     session_high_exclude_open_until: str | None = None  # Optional HH:MM (e.g. '09:30') to ignore opening-noise spike in Day High
@@ -116,6 +124,10 @@ def build_early_escalation_config(base: StrategyConfig) -> StrategyConfig:
         max_coil_spread_pct=0.007,
         max_risk_pct=max(0.045, base.max_risk_pct),
         max_vwap_ext_pct=0.065,
+        min_prior_10d_return_pct=None,
+        require_daily_ema_uptrend=False,
+        min_pos_in_20d_range=None,
+        max_local_rvol=None,
         enforce_entry_risk_cap=True,
         entry_mode="close",
     )

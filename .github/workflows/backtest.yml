@@ -42,6 +42,7 @@ on:
           - "backtest"
           - "optimize"
           - "failed_audit"
+          - "anti_failure_sweep"
       csv_path:
         description: "Optional repo CSV path (e.g. 5-year 5m broker CSV; skips Yahoo download when set)"
         required: false
@@ -159,10 +160,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      INPUT_SYMBOLS: ${{ inputs.symbols || 'LCCPROJECT,VARROC,SANGAMIND,LINDEINDIA,SURAKSHA,CENTENKA,RPSGVENT,NRAIL,OAL,SUVEN,SUBROS,JSWCEMENT,INDNIPPON,SPMLINFRA,AVANTEL,ARROWGREEN,CMLL,SIGACHI' }}
+      INPUT_SYMBOLS: ${{ inputs.symbols || 'ALL' }}
       INPUT_INTERVAL: ${{ inputs.interval || '5m' }}
       INPUT_YEARS: ${{ inputs.years || '5' }}
-      INPUT_MODE: ${{ inputs.mode || 'failed_audit' }}
+      INPUT_MODE: ${{ inputs.mode || 'anti_failure_sweep' }}
       INPUT_CSV_PATH: ${{ inputs.csv_path || '' }}
       INPUT_COMMIT_REPORT: ${{ github.event_name == 'pull_request' && 'false' || (inputs.commit_report != '' && inputs.commit_report || 'true') }}
       INPUT_RVOL: ${{ inputs.rvol || '15.0' }}
@@ -229,6 +230,12 @@ jobs:
               --timeframe "$INPUT_INTERVAL" \
               --out runs/engine/failed_trade_audit.json
             ls -lh runs/engine/failed_trade_audit.json
+          elif [ "$INPUT_MODE" = "anti_failure_sweep" ]; then
+            volscan anti-failure-sweep \
+              --csv runs/engine/ohlcv.csv \
+              --timeframe "$INPUT_INTERVAL" \
+              --out runs/engine/anti_failure_sweep.json
+            ls -lh runs/engine/anti_failure_sweep.json
           elif [ "$INPUT_MODE" = "optimize" ]; then
             volscan optimize \
               --csv runs/engine/ohlcv.csv \
@@ -276,7 +283,10 @@ jobs:
           if [ -f runs/engine/failed_trade_audit.json ]; then
             cp runs/engine/failed_trade_audit.json reports/latest/failed_trade_audit.json
           fi
-          if [ "$INPUT_MODE" != "failed_audit" ]; then
+          if [ -f runs/engine/anti_failure_sweep.json ]; then
+            cp runs/engine/anti_failure_sweep.json reports/latest/anti_failure_sweep.json
+          fi
+          if [ "$INPUT_MODE" != "failed_audit" ] && [ "$INPUT_MODE" != "anti_failure_sweep" ]; then
             cp runs/engine/backtest_report.pdf reports/latest/backtest_report.pdf
             cp runs/engine/metrics.json reports/latest/metrics.json
             if [ -f runs/engine/early_edge_sweep.json ]; then
@@ -303,7 +313,7 @@ jobs:
           fi
 
       - name: Publish backtest report summary
-        if: env.INPUT_MODE != 'failed_audit'
+        if: env.INPUT_MODE != 'failed_audit' && env.INPUT_MODE != 'anti_failure_sweep'
         run: |
           python - << 'PY'
           import json, os
