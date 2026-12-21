@@ -397,6 +397,23 @@ def cmd_early_edge_sweep(args) -> int:
     return 0
 
 
+def cmd_failed_trade_audit(args) -> int:
+    from .forensic import run_failed_trade_audit
+
+    bars = pd.read_csv(args.csv)
+    if args.timeframe:
+        if "timeframe" in bars.columns:
+            bars = bars[bars["timeframe"].astype(str) == args.timeframe]
+        else:
+            bars["timeframe"] = args.timeframe
+    res = run_failed_trade_audit(bars, args.out)
+    print(
+        f"Failed-trade audit saved to {args.out} ({res['total_trades']} trades: "
+        f"{res['negative_count']} negative, {res['non_tp1_count']} non-TP1, {res['winner_count']} TP1 winners)"
+    )
+    return 0
+
+
 def cmd_replay(args) -> int:
     provider = CsvReplayProvider(args.csv, delay_seconds=args.delay)
     frame = provider.load()
@@ -621,6 +638,12 @@ def build_parser() -> argparse.ArgumentParser:
     replay.add_argument("--telegram", action="store_true")
     add_strategy_args(replay)
     replay.set_defaults(func=cmd_replay)
+
+    faudit = sub.add_parser("failed-trade-audit", help="Run 75+ feature forensic audit comparing failed/negative trades vs TP1 winners")
+    faudit.add_argument("--csv", required=True, help="Historical OHLCV CSV path")
+    faudit.add_argument("--timeframe", default="5m")
+    faudit.add_argument("--out", default="reports/latest/failed_trade_audit.json")
+    faudit.set_defaults(func=cmd_failed_trade_audit)
 
     download = sub.add_parser("download-yahoo", help="Download Yahoo Finance history to CSV (backtest research only)")
     download.add_argument("--all-nse", action="store_true", help="Download all active NSE EQ symbols (official NSE EQUITY_L.csv with fallback)")
