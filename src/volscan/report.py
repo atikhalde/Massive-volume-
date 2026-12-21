@@ -48,8 +48,10 @@ def _fmt_pct(val: float | None, signed: bool = False) -> str:
 
 
 def _fmt_num(val: float | None, decimals: int = 2, suffix: str = "", signed: bool = False) -> str:
-    if val is None or (isinstance(val, float) and np.isnan(val)):
-        return "Inf" if val is None else "N/A"
+    if val is None or (isinstance(val, float) and np.isinf(val)):
+        return "Inf"
+    if isinstance(val, float) and np.isnan(val):
+        return "N/A"
     if signed:
         return f"{val:+.{decimals}f}{suffix}"
     return f"{val:.{decimals}f}{suffix}"
@@ -501,7 +503,8 @@ def generate_pdf_report(
     net_col = GREEN if metrics["total_net_return"] > 0 else (RED if metrics["total_net_return"] < 0 else NAVY)
     wr_col = GREEN if metrics["win_rate"] >= 0.5 else (AMBER if metrics["win_rate"] >= 0.35 else RED)
     tp1_col = GREEN if metrics["tp1_hit_rate"] >= 0.5 else (AMBER if metrics["tp1_hit_rate"] >= 0.3 else RED)
-    pf_val = _fmt_num(metrics["profit_factor"], 2) if metrics["profit_factor"] is not None else "Inf (0 loss)"
+    pf_raw = metrics["profit_factor"]
+    pf_val = "Inf (0 loss)" if (pf_raw is None or (isinstance(pf_raw, float) and np.isinf(pf_raw))) else _fmt_num(pf_raw, 2)
 
     card_w = CONTENT_WIDTH / 4.0
     comp_sub = (
@@ -561,9 +564,11 @@ def generate_pdf_report(
         else f"{config.entry_start_time or '09:15'} - {config.entry_end_time or '15:30'} IST"
     )
     body_cap = f"-{config.max_body_pct * 100:.1f}%" if getattr(config, "max_body_pct", None) else "+"
+    b2r_note = f", B/R>={config.min_body_to_range * 100:.0f}%" if getattr(config, "min_body_to_range", None) else ""
+    patr_note = f", pATR>={config.min_prior_atr_pct * 100:.2f}%" if getattr(config, "min_prior_atr_pct", None) else ""
     candle_label = (
-        f"Body {config.min_body_pct * 100:.1f}{body_cap}, Pos>={config.min_close_pos * 100:.0f}%, "
-        f"ATR>={config.min_atr_mult:g}x, SL {config.min_risk_pct * 100:.1f}-{config.max_risk_pct * 100:.1f}%"
+        f"Body {config.min_body_pct * 100:.1f}{body_cap}{b2r_note}, Pos>={config.min_close_pos * 100:.0f}%, "
+        f"ATR>={config.min_atr_mult:g}x{patr_note}, SL {config.min_risk_pct * 100:.1f}-{config.max_risk_pct * 100:.1f}%"
     )
     trend_parts = []
     if getattr(config, "require_first_cross_all3", False):
@@ -583,6 +588,8 @@ def generate_pdf_report(
         trend_parts.append(f"DayHi{dhi_cap}")
     if config.require_ema_trend:
         trend_parts.append("9>=20")
+    if getattr(config, "min_prior_10d_return_pct", None) is not None:
+        trend_parts.append(f"Core10d>={config.min_prior_10d_return_pct * 100:g}%")
     trend_label = "+".join(trend_parts) if trend_parts else "Disabled"
     base_mode = str(getattr(config, "volume_baseline_mode", "median"))
     rvol_range = (
@@ -653,7 +660,7 @@ def generate_pdf_report(
         ["Total Gross / Total Net Return", f"{_fmt_pct(metrics['total_gross_return'], True)} / {_fmt_pct(metrics['total_net_return'], True)}", "Compounded Net / Cost Drag", f"{_fmt_pct(metrics['compounded_net_return'], True)} / {_fmt_pct(metrics['cost_drag_total'])}"],
         ["Avg Net Return / Median Net", f"{_fmt_pct(metrics['avg_net_return'], True)} / {_fmt_pct(metrics['median_net_return'], True)}", "Avg Net R / Total Net R", f"{_fmt_num(metrics['avg_net_r'], 2, 'R', True)} / {_fmt_num(metrics['total_net_r'], 2, 'R', True)}"],
         ["Avg Win / Avg Loss (Net)", f"{_fmt_pct(metrics['avg_win_return'], True)} / {_fmt_pct(metrics['avg_loss_return'], True)}", "Best Trade / Worst Trade", f"{_fmt_pct(metrics['best_net_return'], True)} / {_fmt_pct(metrics['worst_net_return'], True)}"],
-        ["Max Drawdown (Seq. Equity)", _fmt_pct(metrics["max_drawdown"]), "Sharpe / Sortino (Per-Trade)", f"{metrics['sharpe_trade']:.2f} / {metrics['sortino_trade']:.2f}"],
+        ["Max Drawdown (Seq. Equity)", _fmt_pct(metrics["max_drawdown"]), "Sharpe / Sortino (Per-Trade)", f"{_fmt_num(metrics['sharpe_trade'], 2)} / {_fmt_num(metrics['sortino_trade'], 2)}"],
         ["Max Consec. Wins / Losses", f"{metrics['max_consecutive_wins']} / {metrics['max_consecutive_losses']}", "Avg Risk % / Avg Holding Bars", f"{_fmt_pct(metrics['avg_risk_pct'])} / {metrics['avg_holding_bars']:.1f}"],
         ["Avg MFE (% / R)", f"{_fmt_pct(metrics['avg_mfe_pct'], True)} / {_fmt_num(metrics['avg_mfe_r'], 2, 'R', True)}", "Avg MAE (% / R)", f"{_fmt_pct(metrics['avg_mae_pct'], True)} / {_fmt_num(metrics['avg_mae_r'], 2, 'R', True)}"],
         ["SL / Trail / TimeStop / EOD", f"{metrics['stop_exits']} / {metrics['ema9_trail_exits']} / {metrics.get('time_stop_exits', 0)} / {metrics['eod_exits']}", "SL Shakeouts (Hit TP1 Later)", f"{metrics['stopped_then_tp1_count']} ({_fmt_pct(metrics['stopped_then_tp1_rate'])})"],

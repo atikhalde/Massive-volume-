@@ -1,0 +1,845 @@
+{
+  "variants": [
+    {
+      "name": "F00_live_baseline",
+      "desc": "Current live Dual-Track baseline (main PR #15)",
+      "trades": 18,
+      "core_trades": 9,
+      "early_trades": 9,
+      "wins": 15,
+      "losses": 3,
+      "breakeven": 0,
+      "win_rate_pct": 83.33,
+      "tp1_rate_pct": 72.22,
+      "profit_factor": 15.62,
+      "pf_is_inf": false,
+      "total_net_pct": 57.28,
+      "compounded_net_pct": 74.33,
+      "avg_net_r": 1.287,
+      "avg_net_pct": 3.18,
+      "max_dd_pct": 3.43,
+      "gold_count": 6,
+      "gold_syms": [
+        "ARROWGREEN",
+        "CENTENKA",
+        "INDNIPPON",
+        "NRAIL",
+        "SIGACHI",
+        "SPMLINFRA"
+      ],
+      "negative_trades": [
+        "LCCPROJECT(-2.59%)",
+        "VARROC(-0.86%)",
+        "SANGAMIND(-0.47%)"
+      ],
+      "non_tp1_trades": [
+        "LINDEINDIA(+0.00%,be_stop)",
+        "LCCPROJECT(-2.59%,time_stop)",
+        "VARROC(-0.86%,time_stop)",
+        "SURAKSHA(+0.32%,time_stop)",
+        "SANGAMIND(-0.47%,time_stop)"
+      ],
+      "removed_vs_base": [],
+      "added_vs_base": []
+    },
+    {
+      "name": "F01_b2r_45",
+      "desc": "Both tracks: min_body_to_range=0.45",
+      "trades": 17,
+      "core_trades": 9,
+      "early_trades": 8,
+      "wins": 15,
+      "losses": 2,
+      "breakeven": 0,
+      "win_rate_pct": 88.24,
+      "tp1_rate_pct": 76.47,
+      "profit_factor": 46.11,
+      "pf_is_inf": false,
+      "total_net_pct": 59.87,
+      "compounded_net_pct": 78.97,
+      "avg_net_r": 1.399,
+      "avg_net_pct": 3.52,
+      "max_dd_pct": 0.86,
+      "gold_count": 6,
+      "gold_syms": [
+        "ARROWGREEN",
+        "CENTENKA",
+        "INDNIPPON",
+        "NRAIL",
+        "SIGACHI",
+        "SPMLINFRA"
+      ],
+      "negative_trades": [
+        "VARROC(-0.86%)",
+        "SANGAMIND(-0.47%)"
+      ],
+      "non_tp1_trades": [
+        "LINDEINDIA(+0.00%,be_stop)",
+        "VARROC(-0.86%,time_stop)",
+        "SURAKSHA(+0.32%,time_stop)",
+        "SANGAMIND(-0.47%,time_stop)"
+      ],
+      "removed_vs_base": [
+        "LCCPROJECT@2026-11-26 11:35(early)"
+      ],
+      "added_vs_base": []
+    },
+    {
+      "name": "F02_b2r_50",
+      "desc": "Both tracks: min_body_to_range=0.50 (natural 50% boundary)",
+      "trades": 17,
+      "core_trades": 9,
+      "early_trades": 8,
+      "wins": 15,
+      "losses": 2,
+      "breakeven": 0,
+      "win_rate_pct": 88.24,
+      "tp1_rate_pct": 76.47,
+      "profit_factor": 46.11,
+      "pf_is_inf": false,
+      "total_net_pct": 59.87,
+      "compounded_net_pct": 78.97,
+      "avg_net_r": 1.399,
+      "avg_net_pct": 3.52,
+      "max_dd_pct": 0.86,
+      "gold_count": 6,
+      "gold_syms": [
+        "ARROWGREEN",
+        "CENTENKA",
+        "INDNIPPON",
+        "NRAIL",
+        "SIGACHI",
+        "SPMLINFRA"
+      ],
+      "negative_trades": [
+        "VARROC(-0.86%)",
+        "SANGAMIND(-0.47%)"
+      ],
+      "non_tp1_trades": [
+        "LINDEINDIA(+0.00%,be_stop)",
+        "VARROC(-0.86%,time_stop)",
+        "SURAKSHA(+0.32%,time_stop)",
+        "SANGAMIND(-0.47%,time_stop)"
+      ],
+      "removed_vs_base": [
+        "LCCPROJECT@2026-11-26 11:35(early)"
+      ],
+      "added_vs_base": []
+    },
+    {
+      "name": "F03_b2r_55",
+      "desc": "Both tracks: min_body_to_range=0.55",
+      "trades": 17,
+      "core_trades": 9,
+      "early_trades": 8,
+      "wins": 15,
+      "losses": 2,
+      "breakeven": 0,
+      "win_rate_pct": 88.24,
+      "tp1_rate_pct": 76.47,
+      "profit_factor": 46.11,
+      "pf_is_inf": false,
+      "total_net_pct": 59.87,
+      "compounded_net_pct": 78.97,
+      "avg_net_r": 1.399,
+      "avg_net_pct": 3.52,
+      "max_dd_pct": 0.86,
+      "gold_count": 6,
+      "gold_syms": [
+        "ARROWGREEN",
+        "CENTENKA",
+        "INDNIPPON",
+        "NRAIL",
+        "SIGACHI",
+        "SPMLINFRA"
+      ],
+      "negative_trades": [
+        "VARROC(-0.86%)",
+        "SANGAMIND(-0.47%)"
+      ],
+      "non_tp1_trades": [
+        "LINDEINDIA(+0.00%,be_stop)",
+        "VARROC(-0.86%,time_stop)",
+        "SURAKSHA(+0.32%,time_stop)",
+        "SANGAMIND(-0.47%,time_stop)"
+      ],
+      "removed_vs_base": [
+        "LCCPROJECT@2026-11-26 11:35(early)"
+      ],
+      "added_vs_base": []
+    },
+    {
+      "name": "F04_early_prev_vwap",
+      "desc": "Track A: Bar #1 closed above session VWAP",
+      "trades": 18,
+      "core_trades": 9,
+      "early_trades": 9,
+      "wins": 15,
+      "losses": 3,
+      "breakeven": 0,
+      "win_rate_pct": 83.33,
+      "tp1_rate_pct": 72.22,
+      "profit_factor": 15.62,
+      "pf_is_inf": false,
+      "total_net_pct": 57.28,
+      "compounded_net_pct": 74.33,
+      "avg_net_r": 1.287,
+      "avg_net_pct": 3.18,
+      "max_dd_pct": 3.43,
+      "gold_count": 6,
+      "gold_syms": [
+        "ARROWGREEN",
+        "CENTENKA",
+        "INDNIPPON",
+        "NRAIL",
+        "SIGACHI",
+        "SPMLINFRA"
+      ],
+      "negative_trades": [
+        "LCCPROJECT(-2.59%)",
+        "VARROC(-0.86%)",
+        "SANGAMIND(-0.47%)"
+      ],
+      "non_tp1_trades": [
+        "LINDEINDIA(+0.00%,be_stop)",
+        "LCCPROJECT(-2.59%,time_stop)",
+        "VARROC(-0.86%,time_stop)",
+        "SURAKSHA(+0.32%,time_stop)",
+        "SANGAMIND(-0.47%,time_stop)"
+      ],
+      "removed_vs_base": [],
+      "added_vs_base": []
+    },
+    {
+      "name": "F05_early_prev_all3",
+      "desc": "Track A: Bar #1 closed above VWAP+EMA9+EMA15",
+      "trades": 18,
+      "core_trades": 9,
+      "early_trades": 9,
+      "wins": 15,
+      "losses": 3,
+      "breakeven": 0,
+      "win_rate_pct": 83.33,
+      "tp1_rate_pct": 72.22,
+      "profit_factor": 15.62,
+      "pf_is_inf": false,
+      "total_net_pct": 57.28,
+      "compounded_net_pct": 74.33,
+      "avg_net_r": 1.287,
+      "avg_net_pct": 3.18,
+      "max_dd_pct": 3.43,
+      "gold_count": 6,
+      "gold_syms": [
+        "ARROWGREEN",
+        "CENTENKA",
+        "INDNIPPON",
+        "NRAIL",
+        "SIGACHI",
+        "SPMLINFRA"
+      ],
+      "negative_trades": [
+        "LCCPROJECT(-2.59%)",
+        "VARROC(-0.86%)",
+        "SANGAMIND(-0.47%)"
+      ],
+      "non_tp1_trades": [
+        "LINDEINDIA(+0.00%,be_stop)",
+        "LCCPROJECT(-2.59%,time_stop)",
+        "VARROC(-0.86%,time_stop)",
+        "SURAKSHA(+0.32%,time_stop)",
+        "SANGAMIND(-0.47%,time_stop)"
+      ],
+      "removed_vs_base": [],
+      "added_vs_base": []
+    },
+    {
+      "name": "F06_patr_20",
+      "desc": "Both tracks: min_prior_atr_pct=0.20%",
+      "trades": 17,
+      "core_trades": 9,
+      "early_trades": 8,
+      "wins": 15,
+      "losses": 2,
+      "breakeven": 0,
+      "win_rate_pct": 88.24,
+      "tp1_rate_pct": 76.47,
+      "profit_factor": 17.73,
+      "pf_is_inf": false,
+      "total_net_pct": 57.75,
+      "compounded_net_pct": 75.15,
+      "avg_net_r": 1.377,
+      "avg_net_pct": 3.4,
+      "max_dd_pct": 3.43,
+      "gold_count": 6,
+      "gold_syms": [
+        "ARROWGREEN",
+        "CENTENKA",
+        "INDNIPPON",
+        "NRAIL",
+        "SIGACHI",
+        "SPMLINFRA"
+      ],
+      "negative_trades": [
+        "LCCPROJECT(-2.59%)",
+        "VARROC(-0.86%)"
+      ],
+      "non_tp1_trades": [
+        "LINDEINDIA(+0.00%,be_stop)",
+        "LCCPROJECT(-2.59%,time_stop)",
+        "VARROC(-0.86%,time_stop)",
+        "SURAKSHA(+0.32%,time_stop)"
+      ],
+      "removed_vs_base": [
+        "SANGAMIND@2026-12-18 12:20(early)"
+      ],
+      "added_vs_base": []
+    },
+    {
+      "name": "F07_core_ret10_m2",
+      "desc": "Track B Core: prior 10d return >= -2.0%",
+      "trades": 16,
+      "core_trades": 7,
+      "early_trades": 9,
+      "wins": 14,
+      "losses": 2,
+      "breakeven": 0,
+      "win_rate_pct": 87.5,
+      "tp1_rate_pct": 81.25,
+      "profit_factor": 19.91,
+      "pf_is_inf": false,
+      "total_net_pct": 57.82,
+      "compounded_net_pct": 75.28,
+      "avg_net_r": 1.47,
+      "avg_net_pct": 3.61,
+      "max_dd_pct": 2.59,
+      "gold_count": 6,
+      "gold_syms": [
+        "ARROWGREEN",
+        "CENTENKA",
+        "INDNIPPON",
+        "NRAIL",
+        "SIGACHI",
+        "SPMLINFRA"
+      ],
+      "negative_trades": [
+        "LCCPROJECT(-2.59%)",
+        "SANGAMIND(-0.47%)"
+      ],
+      "non_tp1_trades": [
+        "LINDEINDIA(+0.00%,be_stop)",
+        "LCCPROJECT(-2.59%,time_stop)",
+        "SANGAMIND(-0.47%,time_stop)"
+      ],
+      "removed_vs_base": [
+        "SURAKSHA@2026-12-17 13:50(core_)",
+        "VARROC@2026-11-30 11:40(core_)"
+      ],
+      "added_vs_base": []
+    },
+    {
+      "name": "F08_core_ret10_00",
+      "desc": "Track B Core: prior 10d return >= 0.0% (natural zero boundary)",
+      "trades": 16,
+      "core_trades": 7,
+      "early_trades": 9,
+      "wins": 14,
+      "losses": 2,
+      "breakeven": 0,
+      "win_rate_pct": 87.5,
+      "tp1_rate_pct": 81.25,
+      "profit_factor": 19.91,
+      "pf_is_inf": false,
+      "total_net_pct": 57.82,
+      "compounded_net_pct": 75.28,
+      "avg_net_r": 1.47,
+      "avg_net_pct": 3.61,
+      "max_dd_pct": 2.59,
+      "gold_count": 6,
+      "gold_syms": [
+        "ARROWGREEN",
+        "CENTENKA",
+        "INDNIPPON",
+        "NRAIL",
+        "SIGACHI",
+        "SPMLINFRA"
+      ],
+      "negative_trades": [
+        "LCCPROJECT(-2.59%)",
+        "SANGAMIND(-0.47%)"
+      ],
+      "non_tp1_trades": [
+        "LINDEINDIA(+0.00%,be_stop)",
+        "LCCPROJECT(-2.59%,time_stop)",
+        "SANGAMIND(-0.47%,time_stop)"
+      ],
+      "removed_vs_base": [
+        "SURAKSHA@2026-12-17 13:50(core_)",
+        "VARROC@2026-11-30 11:40(core_)"
+      ],
+      "added_vs_base": []
+    },
+    {
+      "name": "F09_core_ret10_p1",
+      "desc": "Track B Core: prior 10d return >= +1.0%",
+      "trades": 16,
+      "core_trades": 7,
+      "early_trades": 9,
+      "wins": 14,
+      "losses": 2,
+      "breakeven": 0,
+      "win_rate_pct": 87.5,
+      "tp1_rate_pct": 81.25,
+      "profit_factor": 19.91,
+      "pf_is_inf": false,
+      "total_net_pct": 57.82,
+      "compounded_net_pct": 75.28,
+      "avg_net_r": 1.47,
+      "avg_net_pct": 3.61,
+      "max_dd_pct": 2.59,
+      "gold_count": 6,
+      "gold_syms": [
+        "ARROWGREEN",
+        "CENTENKA",
+        "INDNIPPON",
+        "NRAIL",
+        "SIGACHI",
+        "SPMLINFRA"
+      ],
+      "negative_trades": [
+        "LCCPROJECT(-2.59%)",
+        "SANGAMIND(-0.47%)"
+      ],
+      "non_tp1_trades": [
+        "LINDEINDIA(+0.00%,be_stop)",
+        "LCCPROJECT(-2.59%,time_stop)",
+        "SANGAMIND(-0.47%,time_stop)"
+      ],
+      "removed_vs_base": [
+        "SURAKSHA@2026-12-17 13:50(core_)",
+        "VARROC@2026-11-30 11:40(core_)"
+      ],
+      "added_vs_base": []
+    },
+    {
+      "name": "F10_core_ema10gt20",
+      "desc": "Track B Core: daily EMA10 >= EMA20",
+      "trades": 16,
+      "core_trades": 7,
+      "early_trades": 9,
+      "wins": 14,
+      "losses": 2,
+      "breakeven": 0,
+      "win_rate_pct": 87.5,
+      "tp1_rate_pct": 81.25,
+      "profit_factor": 19.91,
+      "pf_is_inf": false,
+      "total_net_pct": 57.82,
+      "compounded_net_pct": 75.28,
+      "avg_net_r": 1.47,
+      "avg_net_pct": 3.61,
+      "max_dd_pct": 2.59,
+      "gold_count": 6,
+      "gold_syms": [
+        "ARROWGREEN",
+        "CENTENKA",
+        "INDNIPPON",
+        "NRAIL",
+        "SIGACHI",
+        "SPMLINFRA"
+      ],
+      "negative_trades": [
+        "LCCPROJECT(-2.59%)",
+        "SANGAMIND(-0.47%)"
+      ],
+      "non_tp1_trades": [
+        "LINDEINDIA(+0.00%,be_stop)",
+        "LCCPROJECT(-2.59%,time_stop)",
+        "SANGAMIND(-0.47%,time_stop)"
+      ],
+      "removed_vs_base": [
+        "SURAKSHA@2026-12-17 13:50(core_)",
+        "VARROC@2026-11-30 11:40(core_)"
+      ],
+      "added_vs_base": []
+    },
+    {
+      "name": "F11_core_pos20_58",
+      "desc": "Track B Core: pos_in_20d_range >= 0.58",
+      "trades": 12,
+      "core_trades": 2,
+      "early_trades": 10,
+      "wins": 10,
+      "losses": 2,
+      "breakeven": 0,
+      "win_rate_pct": 83.33,
+      "tp1_rate_pct": 75.0,
+      "profit_factor": 12.96,
+      "pf_is_inf": false,
+      "total_net_pct": 36.56,
+      "compounded_net_pct": 42.55,
+      "avg_net_r": 1.273,
+      "avg_net_pct": 3.05,
+      "max_dd_pct": 2.59,
+      "gold_count": 6,
+      "gold_syms": [
+        "ARROWGREEN",
+        "CENTENKA",
+        "INDNIPPON",
+        "NRAIL",
+        "SIGACHI",
+        "SPMLINFRA"
+      ],
+      "negative_trades": [
+        "LCCPROJECT(-2.59%)",
+        "SANGAMIND(-0.47%)"
+      ],
+      "non_tp1_trades": [
+        "LINDEINDIA(+0.00%,be_stop)",
+        "LCCPROJECT(-2.59%,time_stop)",
+        "SANGAMIND(-0.47%,time_stop)"
+      ],
+      "removed_vs_base": [
+        "AVANTEL@2026-11-11 12:15(core_)",
+        "CMLL@2026-12-10 11:40(core_)",
+        "RPSGVENT@2026-11-16 10:25(core_)",
+        "SUBROS@2026-11-18 14:20(core_)",
+        "SURAKSHA@2026-12-17 13:50(core_)",
+        "SUVEN@2026-12-11 10:05(core_)",
+        "VARROC@2026-11-30 11:40(core_)"
+      ],
+      "added_vs_base": [
+        "SUBROS@2026-11-18 14:25(early)"
+      ]
+    },
+    {
+      "name": "F12_core_max_lrvol50",
+      "desc": "Track B Core: max_local_rvol <= 50x",
+      "trades": 16,
+      "core_trades": 7,
+      "early_trades": 9,
+      "wins": 14,
+      "losses": 2,
+      "breakeven": 0,
+      "win_rate_pct": 87.5,
+      "tp1_rate_pct": 75.0,
+      "profit_factor": 19.34,
+      "pf_is_inf": false,
+      "total_net_pct": 56.08,
+      "compounded_net_pct": 72.29,
+      "avg_net_r": 1.418,
+      "avg_net_pct": 3.5,
+      "max_dd_pct": 2.59,
+      "gold_count": 6,
+      "gold_syms": [
+        "ARROWGREEN",
+        "CENTENKA",
+        "INDNIPPON",
+        "NRAIL",
+        "SIGACHI",
+        "SPMLINFRA"
+      ],
+      "negative_trades": [
+        "LCCPROJECT(-2.59%)",
+        "SANGAMIND(-0.47%)"
+      ],
+      "non_tp1_trades": [
+        "LINDEINDIA(+0.00%,be_stop)",
+        "LCCPROJECT(-2.59%,time_stop)",
+        "SURAKSHA(+0.32%,time_stop)",
+        "SANGAMIND(-0.47%,time_stop)"
+      ],
+      "removed_vs_base": [
+        "RPSGVENT@2026-11-16 10:25(core_)",
+        "VARROC@2026-11-30 11:40(core_)"
+      ],
+      "added_vs_base": []
+    },
+    {
+      "name": "F13_early_b2r50_prevAll3",
+      "desc": "b2r>=0.50 + Track A prev_above_all3",
+      "trades": 17,
+      "core_trades": 9,
+      "early_trades": 8,
+      "wins": 15,
+      "losses": 2,
+      "breakeven": 0,
+      "win_rate_pct": 88.24,
+      "tp1_rate_pct": 76.47,
+      "profit_factor": 46.11,
+      "pf_is_inf": false,
+      "total_net_pct": 59.87,
+      "compounded_net_pct": 78.97,
+      "avg_net_r": 1.399,
+      "avg_net_pct": 3.52,
+      "max_dd_pct": 0.86,
+      "gold_count": 6,
+      "gold_syms": [
+        "ARROWGREEN",
+        "CENTENKA",
+        "INDNIPPON",
+        "NRAIL",
+        "SIGACHI",
+        "SPMLINFRA"
+      ],
+      "negative_trades": [
+        "VARROC(-0.86%)",
+        "SANGAMIND(-0.47%)"
+      ],
+      "non_tp1_trades": [
+        "LINDEINDIA(+0.00%,be_stop)",
+        "VARROC(-0.86%,time_stop)",
+        "SURAKSHA(+0.32%,time_stop)",
+        "SANGAMIND(-0.47%,time_stop)"
+      ],
+      "removed_vs_base": [
+        "LCCPROJECT@2026-11-26 11:35(early)"
+      ],
+      "added_vs_base": []
+    },
+    {
+      "name": "F14_early_b2r50_prevVwap",
+      "desc": "b2r>=0.50 + Track A prev_above_vwap",
+      "trades": 17,
+      "core_trades": 9,
+      "early_trades": 8,
+      "wins": 15,
+      "losses": 2,
+      "breakeven": 0,
+      "win_rate_pct": 88.24,
+      "tp1_rate_pct": 76.47,
+      "profit_factor": 46.11,
+      "pf_is_inf": false,
+      "total_net_pct": 59.87,
+      "compounded_net_pct": 78.97,
+      "avg_net_r": 1.399,
+      "avg_net_pct": 3.52,
+      "max_dd_pct": 0.86,
+      "gold_count": 6,
+      "gold_syms": [
+        "ARROWGREEN",
+        "CENTENKA",
+        "INDNIPPON",
+        "NRAIL",
+        "SIGACHI",
+        "SPMLINFRA"
+      ],
+      "negative_trades": [
+        "VARROC(-0.86%)",
+        "SANGAMIND(-0.47%)"
+      ],
+      "non_tp1_trades": [
+        "LINDEINDIA(+0.00%,be_stop)",
+        "VARROC(-0.86%,time_stop)",
+        "SURAKSHA(+0.32%,time_stop)",
+        "SANGAMIND(-0.47%,time_stop)"
+      ],
+      "removed_vs_base": [
+        "LCCPROJECT@2026-11-26 11:35(early)"
+      ],
+      "added_vs_base": []
+    },
+    {
+      "name": "F15_full_b2r50_prevAll3_ret10_00",
+      "desc": "b2r>=0.50 + Track A prev_above_all3 + Core ret10d>=0%",
+      "trades": 15,
+      "core_trades": 7,
+      "early_trades": 8,
+      "wins": 14,
+      "losses": 1,
+      "breakeven": 0,
+      "win_rate_pct": 93.33,
+      "tp1_rate_pct": 86.67,
+      "profit_factor": 130.38,
+      "pf_is_inf": false,
+      "total_net_pct": 60.41,
+      "compounded_net_pct": 79.94,
+      "avg_net_r": 1.609,
+      "avg_net_pct": 4.03,
+      "max_dd_pct": 0.47,
+      "gold_count": 6,
+      "gold_syms": [
+        "ARROWGREEN",
+        "CENTENKA",
+        "INDNIPPON",
+        "NRAIL",
+        "SIGACHI",
+        "SPMLINFRA"
+      ],
+      "negative_trades": [
+        "SANGAMIND(-0.47%)"
+      ],
+      "non_tp1_trades": [
+        "LINDEINDIA(+0.00%,be_stop)",
+        "SANGAMIND(-0.47%,time_stop)"
+      ],
+      "removed_vs_base": [
+        "LCCPROJECT@2026-11-26 11:35(early)",
+        "SURAKSHA@2026-12-17 13:50(core_)",
+        "VARROC@2026-11-30 11:40(core_)"
+      ],
+      "added_vs_base": []
+    },
+    {
+      "name": "F16_full_b2r50_prevVwap_ret10_00",
+      "desc": "b2r>=0.50 + Track A prev_above_vwap + Core ret10d>=0%",
+      "trades": 15,
+      "core_trades": 7,
+      "early_trades": 8,
+      "wins": 14,
+      "losses": 1,
+      "breakeven": 0,
+      "win_rate_pct": 93.33,
+      "tp1_rate_pct": 86.67,
+      "profit_factor": 130.38,
+      "pf_is_inf": false,
+      "total_net_pct": 60.41,
+      "compounded_net_pct": 79.94,
+      "avg_net_r": 1.609,
+      "avg_net_pct": 4.03,
+      "max_dd_pct": 0.47,
+      "gold_count": 6,
+      "gold_syms": [
+        "ARROWGREEN",
+        "CENTENKA",
+        "INDNIPPON",
+        "NRAIL",
+        "SIGACHI",
+        "SPMLINFRA"
+      ],
+      "negative_trades": [
+        "SANGAMIND(-0.47%)"
+      ],
+      "non_tp1_trades": [
+        "LINDEINDIA(+0.00%,be_stop)",
+        "SANGAMIND(-0.47%,time_stop)"
+      ],
+      "removed_vs_base": [
+        "LCCPROJECT@2026-11-26 11:35(early)",
+        "SURAKSHA@2026-12-17 13:50(core_)",
+        "VARROC@2026-11-30 11:40(core_)"
+      ],
+      "added_vs_base": []
+    },
+    {
+      "name": "F17_full_b2r45_prevAll3_ret10_m2",
+      "desc": "Wide margin: b2r>=0.45 + Track A prev_above_all3 + Core ret10d>=-2%",
+      "trades": 15,
+      "core_trades": 7,
+      "early_trades": 8,
+      "wins": 14,
+      "losses": 1,
+      "breakeven": 0,
+      "win_rate_pct": 93.33,
+      "tp1_rate_pct": 86.67,
+      "profit_factor": 130.38,
+      "pf_is_inf": false,
+      "total_net_pct": 60.41,
+      "compounded_net_pct": 79.94,
+      "avg_net_r": 1.609,
+      "avg_net_pct": 4.03,
+      "max_dd_pct": 0.47,
+      "gold_count": 6,
+      "gold_syms": [
+        "ARROWGREEN",
+        "CENTENKA",
+        "INDNIPPON",
+        "NRAIL",
+        "SIGACHI",
+        "SPMLINFRA"
+      ],
+      "negative_trades": [
+        "SANGAMIND(-0.47%)"
+      ],
+      "non_tp1_trades": [
+        "LINDEINDIA(+0.00%,be_stop)",
+        "SANGAMIND(-0.47%,time_stop)"
+      ],
+      "removed_vs_base": [
+        "LCCPROJECT@2026-11-26 11:35(early)",
+        "SURAKSHA@2026-12-17 13:50(core_)",
+        "VARROC@2026-11-30 11:40(core_)"
+      ],
+      "added_vs_base": []
+    },
+    {
+      "name": "F18_full_b2r50_prevAll3_ema10gt20",
+      "desc": "b2r>=0.50 + Track A prev_above_all3 + Core daily EMA10>=EMA20",
+      "trades": 15,
+      "core_trades": 7,
+      "early_trades": 8,
+      "wins": 14,
+      "losses": 1,
+      "breakeven": 0,
+      "win_rate_pct": 93.33,
+      "tp1_rate_pct": 86.67,
+      "profit_factor": 130.38,
+      "pf_is_inf": false,
+      "total_net_pct": 60.41,
+      "compounded_net_pct": 79.94,
+      "avg_net_r": 1.609,
+      "avg_net_pct": 4.03,
+      "max_dd_pct": 0.47,
+      "gold_count": 6,
+      "gold_syms": [
+        "ARROWGREEN",
+        "CENTENKA",
+        "INDNIPPON",
+        "NRAIL",
+        "SIGACHI",
+        "SPMLINFRA"
+      ],
+      "negative_trades": [
+        "SANGAMIND(-0.47%)"
+      ],
+      "non_tp1_trades": [
+        "LINDEINDIA(+0.00%,be_stop)",
+        "SANGAMIND(-0.47%,time_stop)"
+      ],
+      "removed_vs_base": [
+        "LCCPROJECT@2026-11-26 11:35(early)",
+        "SURAKSHA@2026-12-17 13:50(core_)",
+        "VARROC@2026-11-30 11:40(core_)"
+      ],
+      "added_vs_base": []
+    },
+    {
+      "name": "F19_full_b2r50_prevAll3_ret10_00_patr20",
+      "desc": "F15 + min_prior_atr_pct=0.20%",
+      "trades": 14,
+      "core_trades": 7,
+      "early_trades": 7,
+      "wins": 14,
+      "losses": 0,
+      "breakeven": 0,
+      "win_rate_pct": 100.0,
+      "tp1_rate_pct": 92.86,
+      "profit_factor": null,
+      "pf_is_inf": false,
+      "total_net_pct": 60.87,
+      "compounded_net_pct": 80.78,
+      "avg_net_r": 1.741,
+      "avg_net_pct": 4.35,
+      "max_dd_pct": 0.0,
+      "gold_count": 6,
+      "gold_syms": [
+        "ARROWGREEN",
+        "CENTENKA",
+        "INDNIPPON",
+        "NRAIL",
+        "SIGACHI",
+        "SPMLINFRA"
+      ],
+      "negative_trades": [],
+      "non_tp1_trades": [
+        "LINDEINDIA(+0.00%,be_stop)"
+      ],
+      "removed_vs_base": [
+        "LCCPROJECT@2026-11-26 11:35(early)",
+        "SANGAMIND@2026-12-18 12:20(early)",
+        "SURAKSHA@2026-12-17 13:50(core_)",
+        "VARROC@2026-11-30 11:40(core_)"
+      ],
+      "added_vs_base": []
+    }
+  ]
+}

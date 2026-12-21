@@ -41,6 +41,8 @@ on:
         options:
           - "backtest"
           - "optimize"
+          - "failed_audit"
+          - "anti_failure_sweep"
       csv_path:
         description: "Optional repo CSV path (e.g. 5-year 5m broker CSV; skips Yahoo download when set)"
         required: false
@@ -222,7 +224,19 @@ jobs:
           if [ -n "$INPUT_MAX_PRIOR_VOL_RATIO" ]; then
             DRY_FLAG=(--max-prior-vol-ratio "$INPUT_MAX_PRIOR_VOL_RATIO")
           fi
-          if [ "$INPUT_MODE" = "optimize" ]; then
+          if [ "$INPUT_MODE" = "failed_audit" ]; then
+            volscan failed-trade-audit \
+              --csv runs/engine/ohlcv.csv \
+              --timeframe "$INPUT_INTERVAL" \
+              --out runs/engine/failed_trade_audit.json
+            ls -lh runs/engine/failed_trade_audit.json
+          elif [ "$INPUT_MODE" = "anti_failure_sweep" ]; then
+            volscan anti-failure-sweep \
+              --csv runs/engine/ohlcv.csv \
+              --timeframe "$INPUT_INTERVAL" \
+              --out runs/engine/anti_failure_sweep.json
+            ls -lh runs/engine/anti_failure_sweep.json
+          elif [ "$INPUT_MODE" = "optimize" ]; then
             volscan optimize \
               --csv runs/engine/ohlcv.csv \
               --timeframe "$INPUT_INTERVAL" \
@@ -239,6 +253,7 @@ jobs:
               --trail-ema-grid "$INPUT_TRAIL_EMA_GRID" \
               --out runs/engine \
               --pdf-out runs/engine/backtest_report.pdf
+            ls -lh runs/engine/backtest_report.pdf runs/engine/metrics.json runs/engine/trades.csv
           else
             volscan backtest \
               --csv runs/engine/ohlcv.csv \
@@ -258,31 +273,39 @@ jobs:
               --trail-ema "$INPUT_TRAIL_EMA" \
               --out runs/engine \
               --pdf-out runs/engine/backtest_report.pdf
+            ls -lh runs/engine/backtest_report.pdf runs/engine/metrics.json runs/engine/trades.csv
           fi
-          ls -lh runs/engine/backtest_report.pdf runs/engine/metrics.json runs/engine/trades.csv
 
       - name: Save PDF report into repo (reports/latest/backtest_report.pdf)
         if: env.INPUT_COMMIT_REPORT == 'true'
         run: |
           mkdir -p reports/latest
-          cp runs/engine/backtest_report.pdf reports/latest/backtest_report.pdf
-          cp runs/engine/metrics.json reports/latest/metrics.json
-          if [ -f runs/engine/early_edge_sweep.json ]; then
-            cp runs/engine/early_edge_sweep.json reports/latest/early_edge_sweep.json
+          if [ -f runs/engine/failed_trade_audit.json ]; then
+            cp runs/engine/failed_trade_audit.json reports/latest/failed_trade_audit.json
           fi
-          if [ -f runs/engine/optimization_results.csv ]; then
-            cp runs/engine/optimization_results.csv reports/latest/optimization_results.csv
+          if [ -f runs/engine/anti_failure_sweep.json ]; then
+            cp runs/engine/anti_failure_sweep.json reports/latest/anti_failure_sweep.json
           fi
-          # Include trades.csv in repo if <= 5 MB; larger logs remain in Actions Artifacts.
-          if [ -f runs/engine/trades.csv ] && [ "$(wc -c < runs/engine/trades.csv)" -le 5242880 ]; then
-            cp runs/engine/trades.csv reports/latest/trades.csv
+          if [ "$INPUT_MODE" != "failed_audit" ] && [ "$INPUT_MODE" != "anti_failure_sweep" ]; then
+            cp runs/engine/backtest_report.pdf reports/latest/backtest_report.pdf
+            cp runs/engine/metrics.json reports/latest/metrics.json
+            if [ -f runs/engine/early_edge_sweep.json ]; then
+              cp runs/engine/early_edge_sweep.json reports/latest/early_edge_sweep.json
+            fi
+            if [ -f runs/engine/optimization_results.csv ]; then
+              cp runs/engine/optimization_results.csv reports/latest/optimization_results.csv
+            fi
+            # Include trades.csv in repo if <= 5 MB; larger logs remain in Actions Artifacts.
+            if [ -f runs/engine/trades.csv ] && [ "$(wc -c < runs/engine/trades.csv)" -le 5242880 ]; then
+              cp runs/engine/trades.csv reports/latest/trades.csv
+            fi
           fi
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add reports/latest/
           if ! git diff --cached --quiet; then
-            git commit -m "Update latest ${INPUT_INTERVAL} backtest PDF report [skip ci]"
+            git commit -m "Update latest ${INPUT_INTERVAL} backtest report [skip ci]"
             git pull --rebase origin "${GITHUB_REF_NAME}" || true
             git push origin "HEAD:${GITHUB_REF_NAME}"
           else
@@ -290,6 +313,7 @@ jobs:
           fi
 
       - name: Publish backtest report summary
+        if: env.INPUT_MODE != 'failed_audit' && env.INPUT_MODE != 'anti_failure_sweep'
         run: |
           python - << 'PY'
           import json, os

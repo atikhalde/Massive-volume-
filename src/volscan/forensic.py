@@ -993,3 +993,277 @@ def run_early_edge_sweep(bars: pd.DataFrame, out_json: str | Path) -> dict:
     Path(out_json).write_text(json.dumps(out, indent=2))
     return out
 
+
+def run_failed_trade_audit(bars: pd.DataFrame, out_json: str | Path) -> dict:
+    """Deep 75+ feature forensic autopsy comparing failed/negative/stalled trades vs TP1 winners."""
+    cfg = StrategyConfig()
+    trades, metrics = run_backtest(bars, cfg)
+    df = enrich_forensic_features(bars, cfg)
+
+    gkeys = ["symbol", "timeframe"]
+    skeys = ["symbol", "timeframe", "session"]
+    by_s = df.groupby(gkeys, sort=False)
+    by_sess = df.groupby(skeys, sort=False)
+
+    extra: dict[str, pd.Series] = {}
+    rng = (df["high"] - df["low"]).replace(0, np.nan)
+    extra["upper_wick_pct"] = (df["high"] - np.maximum(df["open"], df["close"])) / rng
+    extra["lower_wick_pct"] = (np.minimum(df["open"], df["close"]) - df["low"]) / rng
+    prev_close = by_s["close"].shift(1)
+    extra["gap_from_prev_close_pct"] = (df["open"] - prev_close) / prev_close.replace(0, np.nan)
+    extra["open_vs_prev_high_pct"] = (df["open"] - df["prev_bar_high"]) / df["prev_bar_high"].replace(0, np.nan)
+    extra["prev_bar_body_pct"] = by_s["body_pct"].shift(1)
+    extra["prev_bar_close_pos"] = by_s["close_pos"].shift(1)
+    extra["prev_bar_atr_mult"] = by_s["atr_mult"].shift(1)
+    extra["prev_bar_turnover_cr"] = by_s["turnover_cr"].shift(1)
+    extra["prev_bar_open_vs_vwap_pct"] = by_s["open_vs_vwap_pct"].shift(1)
+    extra["prev_bar_close_vs_vwap_pct"] = by_s["close_vs_vwap_pct"].shift(1)
+    extra["prev_bar_range_pct"] = by_s["bar_range_pct"].shift(1)
+    extra["prev_bar_upper_wick_pct"] = by_s["upper_wick_pct"].shift(1) if "upper_wick_pct" in df.columns else extra["upper_wick_pct"].groupby([df["symbol"], df["timeframe"]], sort=False).shift(1)
+    extra["prev2_bar_rvol"] = by_s["rvol"].shift(2)
+    extra["prior_12bar_max_rvol"] = by_s["rvol"].transform(lambda s: s.shift(1).rolling(12, min_periods=1).max())
+    extra["prior_12bar_max_rvol_ex1"] = by_s["rvol"].transform(lambda s: s.shift(2).rolling(11, min_periods=1).max())
+    prior_sess_low = by_sess["low"].transform(lambda s: s.shift(1).expanding().min())
+    extra["move_from_day_low_pct"] = (df["close"] - prior_sess_low) / prior_sess_low.replace(0, np.nan)
+    extra["open_from_day_low_pct"] = (df["open"] - prior_sess_low) / prior_sess_low.replace(0, np.nan)
+    extra["close_vs_day_open_pct"] = (df["close"] - df["day_open"]) / df["day_open"].replace(0, np.nan)
+    extra["close_vs_prev_day_close_pct"] = (df["close"] - df["prev_day_close"]) / df["prev_day_close"].replace(0, np.nan)
+    pdr = (df["prev_day_high"] - df["prev_day_low"]).replace(0, np.nan)
+    extra["prev_day_close_pos"] = (df["prev_day_close"] - df["prev_day_low"]) / pdr
+    extra["dist_to_3d_high_pct"] = (df["close"] - df["prior_3d_high"]) / df["prior_3d_high"].replace(0, np.nan)
+    # Minutes until 12:30 lunch (positive if before 12:30, negative if afternoon)
+    extra["mins_before_lunch"] = (12 * 60 + 30) - (df["timestamp"].dt.hour * 60 + df["timestamp"].dt.minute)
+    # Session bar index (how many bars into the session)
+    extra["session_bar_num"] = by_sess.cumcount() + 1
+    df = pd.concat([df, pd.DataFrame(extra, index=df.index)], axis=1)
+
+    all_feat_cols = list(dict.fromkeys(
+        FEATURE_COLS
+        + [
+            "prev_coil_spread_pct", "prev_bar_rvol", "vol_accel_ratio",
+            "upper_wick_pct", "lower_wick_pct", "gap_from_prev_close_pct",
+            "open_vs_prev_high_pct", "prev_bar_body_pct", "prev_bar_close_pos",
+            "prev_bar_atr_mult", "prev_bar_turnover_cr", "prev_bar_open_vs_vwap_pct",
+            "prev_bar_close_vs_vwap_pct", "prev_bar_range_pct", "prev_bar_upper_wick_pct",
+            "prev2_bar_rvol", "prior_12bar_max_rvol", "prior_12bar_max_rvol_ex1",
+            "move_from_day_low_pct", "open_from_day_low_pct", "close_vs_day_open_pct",
+            "close_vs_prev_day_close_pct", "prev_day_close_pos", "dist_to_3d_high_pct",
+            "mins_before_lunch", "session_bar_num",
+        ]
+    ))
+
+    trade_records: list[dict] = []
+    for _, tr in trades.iterrows():
+        sym = str(tr["symbol"])
+        sig_ts = pd.Timestamp(tr["signal_time"])
+        sub = df[(df["symbol"] == sym) & (df["timestamp"] == sig_ts)]
+        if len(sub) == 0:
+            continue
+        r = sub.iloc[0]
+        g_sym = df[(df["symbol"] == sym) & (df["session"] == r["session"])].reset_index(drop=True)
+        pos_matches = g_sym.index[g_sym["timestamp"] == sig_ts].tolist()
+        traj: list[dict] = []
+        if pos_matches:
+            p0 = pos_matches[0]
+            for rel in range(-5, 13):
+                idx = p0 + rel
+                if 0 <= idx < len(g_sym):
+                    b = g_sym.iloc[idx]
+                    traj.append({
+                        "rel": rel,
+                        "slot": str(b["clock_slot"]),
+                        "O": round(float(b["open"]), 2),
+                        "H": round(float(b["high"]), 2),
+                        "L": round(float(b["low"]), 2),
+                        "C": round(float(b["close"]), 2),
+                        "vol": int(b["volume"]),
+                        "turn_L": round(float(b["turnover"]) / 1e5, 1),
+                        "rvol": _safe_float(b["rvol"], 1),
+                        "atr_x": _safe_float(b["atr_mult"], 1),
+                        "body%": _safe_float(float(b["body_pct"]) * 100, 2),
+                        "cpos": _safe_float(b["close_pos"], 2),
+                        "vwap%": _safe_float(float(b["close_vs_vwap_pct"]) * 100, 2),
+                        "coil%": _safe_float(float(b["coil_spread_pct"]) * 100, 2),
+                        "abv3": int(b["bars_above_all3"]),
+                    })
+
+        nr = float(tr["net_return"]) * 100
+        tp1 = bool(tr["tp1_hit"])
+        bucket = "NEGATIVE" if nr < 0 else ("STALLED_NO_TP1" if not tp1 else "TP1_WINNER")
+        feats = {c: _safe_float(r[c], 4) for c in all_feat_cols if c in df.columns}
+        trade_records.append({
+            "symbol": sym,
+            "session": str(tr["session"]),
+            "signal_track": str(tr.get("signal_track", "")),
+            "signal_slot": sig_ts.strftime("%H:%M"),
+            "entry_slot": pd.Timestamp(tr["entry_time"]).strftime("%H:%M"),
+            "entry_price": round(float(tr["entry_price"]), 2),
+            "net_return_pct": round(nr, 2),
+            "mfe_pct": round(float(tr["mfe_pct"]) * 100, 2),
+            "mae_pct": round(float(tr["mae_pct"]) * 100, 2),
+            "risk_pct": round(float(tr["risk_pct"]) * 100, 2),
+            "tp1_hit": tp1,
+            "holding_bars": int(tr["holding_bars"]),
+            "exit_reason": str(tr["exit_reason"]),
+            "bucket": bucket,
+            "features": feats,
+            "trajectory": traj,
+        })
+
+    def _rank_separators(neg_rows: list[dict], win_rows: list[dict]) -> list[dict]:
+        ranked: list[dict] = []
+        for col in all_feat_cols:
+            nv = [t["features"].get(col) for t in neg_rows if t["features"].get(col) is not None]
+            wv = [t["features"].get(col) for t in win_rows if t["features"].get(col) is not None]
+            if len(nv) < 2 or len(wv) < 3:
+                continue
+            # Exact Mann-Whitney AUC
+            wins_gt = sum(1.0 if w > n else (0.5 if w == n else 0.0) for w in wv for n in nv)
+            auc = wins_gt / (len(wv) * len(nv))
+            sep = abs(auc - 0.5) * 2.0  # 0.0 = random, 1.0 = PERFECT 100% separation!
+            ranked.append({
+                "feature": col,
+                "sep": round(sep, 3),
+                "auc": round(auc, 3),
+                "direction": "HIGHER_WINS" if auc >= 0.5 else "LOWER_WINS",
+                "fail_min": round(min(nv), 4),
+                "fail_med": round(float(np.median(nv)), 4),
+                "fail_max": round(max(nv), 4),
+                "win_min": round(min(wv), 4),
+                "win_med": round(float(np.median(wv)), 4),
+                "win_max": round(max(wv), 4),
+            })
+        ranked.sort(key=lambda x: x["sep"], reverse=True)
+        return ranked
+
+    neg_all = [t for t in trade_records if t["bucket"] == "NEGATIVE"]
+    non_tp1 = [t for t in trade_records if t["bucket"] != "TP1_WINNER"]
+    winners = [t for t in trade_records if t["bucket"] == "TP1_WINNER"]
+
+    early_fail = [t for t in non_tp1 if t["signal_track"] == "early_2bar_close"]
+    early_win = [t for t in winners if t["signal_track"] == "early_2bar_close"]
+    core_fail = [t for t in non_tp1 if t["signal_track"] != "early_2bar_close"]
+    core_win = [t for t in winners if t["signal_track"] != "early_2bar_close"]
+
+    out = {
+        "total_trades": len(trade_records),
+        "negative_count": len(neg_all),
+        "non_tp1_count": len(non_tp1),
+        "winner_count": len(winners),
+        "separators_negative_vs_winners": _rank_separators(neg_all, winners)[:30],
+        "separators_non_tp1_vs_winners": _rank_separators(non_tp1, winners)[:30],
+        "separators_early_track": _rank_separators(early_fail, early_win)[:25],
+        "separators_core_track": _rank_separators(core_fail, core_win)[:25],
+        "trades": trade_records,
+    }
+    Path(out_json).parent.mkdir(parents=True, exist_ok=True)
+    Path(out_json).write_text(json.dumps(out, indent=2))
+    return out
+
+
+def run_anti_failure_sweep(
+    bars: pd.DataFrame,
+    out_json: str | Path,
+) -> dict:
+    """Round 7 full-NSE ablation sweep testing structurally causal anti-failure guards."""
+
+    import math
+
+    base = StrategyConfig()
+    feat = add_features(bars, base)
+    groups = [
+        (sym, tf, g.reset_index(drop=True))
+        for (sym, tf), g in feat.groupby(["symbol", "timeframe"], sort=False)
+    ]
+
+    gold_syms = {"INDNIPPON", "ARROWGREEN", "CENTENKA", "NRAIL", "SPMLINFRA", "SIGACHI"}
+
+    variants: list[tuple[str, str, StrategyConfig]] = [
+        ("F00_live_baseline", "Current live Dual-Track baseline (main PR #15)", base),
+        ("F01_b2r_45", "Both tracks: min_body_to_range=0.45", replace(base, min_body_to_range=0.45)),
+        ("F02_b2r_50", "Both tracks: min_body_to_range=0.50 (natural 50% boundary)", replace(base, min_body_to_range=0.50)),
+        ("F03_b2r_55", "Both tracks: min_body_to_range=0.55", replace(base, min_body_to_range=0.55)),
+        ("F04_early_prev_vwap", "Track A: Bar #1 closed above session VWAP", replace(base, require_prev_above_vwap=True)),
+        ("F05_early_prev_all3", "Track A: Bar #1 closed above VWAP+EMA9+EMA15", replace(base, require_prev_above_all3=True)),
+        ("F06_patr_20", "Both tracks: min_prior_atr_pct=0.20%", replace(base, min_prior_atr_pct=0.0020)),
+        ("F07_core_ret10_m2", "Track B Core: prior 10d return >= -2.0%", replace(base, min_prior_10d_return_pct=-0.02)),
+        ("F08_core_ret10_00", "Track B Core: prior 10d return >= 0.0% (natural zero boundary)", replace(base, min_prior_10d_return_pct=0.00)),
+        ("F09_core_ret10_p1", "Track B Core: prior 10d return >= +1.0%", replace(base, min_prior_10d_return_pct=0.01)),
+        ("F10_core_ema10gt20", "Track B Core: daily EMA10 >= EMA20", replace(base, require_daily_ema_uptrend=True)),
+        ("F11_core_pos20_58", "Track B Core: pos_in_20d_range >= 0.58", replace(base, min_pos_in_20d_range=0.58)),
+        ("F12_core_max_lrvol50", "Track B Core: max_local_rvol <= 50x", replace(base, max_local_rvol=50.0)),
+        ("F13_early_b2r50_prevAll3", "b2r>=0.50 + Track A prev_above_all3", replace(base, min_body_to_range=0.50, require_prev_above_all3=True)),
+        ("F14_early_b2r50_prevVwap", "b2r>=0.50 + Track A prev_above_vwap", replace(base, min_body_to_range=0.50, require_prev_above_vwap=True)),
+        ("F15_full_b2r50_prevAll3_ret10_00", "b2r>=0.50 + Track A prev_above_all3 + Core ret10d>=0%", replace(base, min_body_to_range=0.50, require_prev_above_all3=True, min_prior_10d_return_pct=0.00)),
+        ("F16_full_b2r50_prevVwap_ret10_00", "b2r>=0.50 + Track A prev_above_vwap + Core ret10d>=0%", replace(base, min_body_to_range=0.50, require_prev_above_vwap=True, min_prior_10d_return_pct=0.00)),
+        ("F17_full_b2r45_prevAll3_ret10_m2", "Wide margin: b2r>=0.45 + Track A prev_above_all3 + Core ret10d>=-2%", replace(base, min_body_to_range=0.45, require_prev_above_all3=True, min_prior_10d_return_pct=-0.02)),
+        ("F18_full_b2r50_prevAll3_ema10gt20", "b2r>=0.50 + Track A prev_above_all3 + Core daily EMA10>=EMA20", replace(base, min_body_to_range=0.50, require_prev_above_all3=True, require_daily_ema_uptrend=True)),
+        ("F19_full_b2r50_prevAll3_ret10_00_patr20", "F15 + min_prior_atr_pct=0.20%", replace(base, min_body_to_range=0.50, require_prev_above_all3=True, min_prior_10d_return_pct=0.00, min_prior_atr_pct=0.0020)),
+    ]
+
+    base_keys: set[str] | None = None
+    results: list[dict] = []
+    for name, desc, cfg in variants:
+        tr, m = run_backtest(bars, cfg, precomputed_groups=groups)
+        keys = set()
+        neg_list = []
+        non_tp1_list = []
+        core_n = 0
+        early_n = 0
+        golds_hit: list[str] = []
+        if len(tr):
+            for _, row in tr.iterrows():
+                k = f"{row['symbol']}@{str(row['signal_time'])[:16]}({row['signal_track'][:5]})"
+                keys.add(k)
+                if str(row["signal_track"]).startswith("early"):
+                    early_n += 1
+                else:
+                    core_n += 1
+                if str(row["symbol"]) in gold_syms and str(row["symbol"]) not in golds_hit:
+                    golds_hit.append(str(row["symbol"]))
+                if float(row["net_return"]) < 0:
+                    neg_list.append(f"{row['symbol']}({float(row['net_return'])*100:+.2f}%)")
+                if not bool(row["tp1_hit"]):
+                    non_tp1_list.append(f"{row['symbol']}({float(row['net_return'])*100:+.2f}%,{row['exit_reason']})")
+
+        if base_keys is None:
+            base_keys = keys
+            removed = []
+            added = []
+        else:
+            removed = sorted(base_keys - keys)
+            added = sorted(keys - base_keys)
+
+        pf = m["profit_factor"]
+        results.append({
+            "name": name,
+            "desc": desc,
+            "trades": int(m["trades"]),
+            "core_trades": core_n,
+            "early_trades": early_n,
+            "wins": int(m["wins"]),
+            "losses": int(m["losses"]),
+            "breakeven": int(m["breakeven"]),
+            "win_rate_pct": round(float(m["win_rate"]) * 100.0, 2),
+            "tp1_rate_pct": round(float(m["tp1_hit_rate"]) * 100.0, 2),
+            "profit_factor": None if (pf is None or not math.isfinite(pf)) else round(float(pf), 2),
+            "pf_is_inf": bool(pf is not None and math.isinf(pf)),
+            "total_net_pct": round(float(m["total_net_return"]) * 100.0, 2),
+            "compounded_net_pct": None if m["compounded_net_return"] is None else round(float(m["compounded_net_return"]) * 100.0, 2),
+            "avg_net_r": round(float(m["avg_net_r"]), 3),
+            "avg_net_pct": round(float(m["avg_net_return"]) * 100.0, 2),
+            "max_dd_pct": round(float(m["max_drawdown"]) * 100.0, 2),
+            "gold_count": len(golds_hit),
+            "gold_syms": sorted(golds_hit),
+            "negative_trades": neg_list,
+            "non_tp1_trades": non_tp1_list,
+            "removed_vs_base": removed,
+            "added_vs_base": added,
+        })
+
+    out = {"variants": results}
+    Path(out_json).parent.mkdir(parents=True, exist_ok=True)
+    Path(out_json).write_text(json.dumps(out, indent=2))
+    return out
+
+

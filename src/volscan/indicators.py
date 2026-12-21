@@ -109,7 +109,15 @@ def add_features(bars: pd.DataFrame, config) -> pd.DataFrame:
     )
     prev_d_close = by_sym_day["session_close"].shift(1)
     prev_6d_close = by_sym_day["session_close"].shift(6)
+    prev_11d_close = by_sym_day["session_close"].shift(11)
     daily_vol["prior_5d_return_pct"] = (prev_d_close - prev_6d_close) / prev_6d_close.replace(0, np.nan)
+    daily_vol["prior_10d_return_pct"] = (prev_d_close - prev_11d_close) / prev_11d_close.replace(0, np.nan)
+    d_ema10 = by_sym_day["session_close"].transform(lambda s: s.shift(1).ewm(span=10, adjust=False).mean())
+    d_ema20 = by_sym_day["session_close"].transform(lambda s: s.shift(1).ewm(span=20, adjust=False).mean())
+    daily_vol["daily_ema10_above_20"] = d_ema10.ge(d_ema20)
+    prior_20d_hi = by_sym_day["session_high"].transform(lambda s: s.shift(1).rolling(20, min_periods=10).max())
+    prior_20d_lo = by_sym_day["session_low"].transform(lambda s: s.shift(1).rolling(20, min_periods=10).min())
+    daily_vol["pos_in_20d_range"] = (prev_d_close - prior_20d_lo) / (prior_20d_hi - prior_20d_lo).replace(0, np.nan)
     df = df.merge(
         daily_vol[
             [
@@ -122,6 +130,9 @@ def add_features(bars: pd.DataFrame, config) -> pd.DataFrame:
                 "prior_vol_dry_ratio_3d",
                 "avg_daily_turnover_cr",
                 "prior_5d_return_pct",
+                "prior_10d_return_pct",
+                "daily_ema10_above_20",
+                "pos_in_20d_range",
                 "prev_day_range_pct",
             ]
         ],
@@ -135,6 +146,7 @@ def add_features(bars: pd.DataFrame, config) -> pd.DataFrame:
     # Candle expansion & quality metrics (prevents flat dojis and upper-wick fakeouts)
     candle_range = (df["high"] - df["low"]).replace(0, np.nan)
     df["body_pct"] = (df["close"] - df["open"]) / df["open"]
+    df["body_to_range"] = (df["close"] - df["open"]) / candle_range
     df["close_pos"] = (df["close"] - df["low"]) / candle_range
     sl_buf = float(getattr(config, "sl_buffer_pct", 0.0002))
     df["candle_risk_pct"] = (df["close"] - df["low"] * (1.0 - sl_buf)) / df["close"]
@@ -165,6 +177,7 @@ def add_features(bars: pd.DataFrame, config) -> pd.DataFrame:
         lambda s: s.rolling(config.atr_period, min_periods=max(2, config.atr_period // 2)).mean()
     )
     df["prior_atr"] = by_symbol["atr"].shift(1)
+    df["prior_atr_pct"] = df["prior_atr"] / prev_close.replace(0, np.nan)
     df["atr_mult"] = (df["high"] - df["low"]) / df["prior_atr"].replace(0, np.nan)
 
     # No-lookahead intraday session highs before the current candle:
@@ -206,8 +219,11 @@ def add_features(bars: pd.DataFrame, config) -> pd.DataFrame:
     df["ema_trend_ok"] = df["above_ema9_ema15"] & (df["ema9"] >= df["ema20"])
 
     # No-lookahead First-Cross & Tight-Coil compression features
+    prev_above_vwap = by_symbol["above_vwap"].shift(1).fillna(False).astype(bool)
     prev_above_all3 = by_symbol["above_all3"].shift(1).fillna(False).astype(bool)
     prev2_above_all3 = by_symbol["above_all3"].shift(2).fillna(False).astype(bool)
+    df["prev_above_vwap"] = prev_above_vwap
+    df["prev_above_all3"] = prev_above_all3
     df["first_cross_all3"] = df["above_all3"] & (~prev_above_all3)
     df["first2_cross_all3"] = df["above_all3"] & ((~prev_above_all3) | (~prev2_above_all3))
 
@@ -340,6 +356,10 @@ def qualify_signals(features: pd.DataFrame, config) -> pd.Series:
             & features["prev_bar_high"].notna()
             & features["close"].gt(features["prev_bar_high"])
         )
+        if getattr(config, "require_prev_above_vwap", False) and "prev_above_vwap" in features.columns:
+            valid &= features["prev_above_vwap"].fillna(False)
+        if getattr(config, "require_prev_above_all3", False) and "prev_above_all3" in features.columns:
+            valid &= features["prev_above_all3"].fillna(False)
     if max_coil is not None and max_coil > 0:
         is_intraday_coil = ~features["timeframe"].astype(str).str.lower().isin(MULTIDAY_TIMEFRAMES)
         coil_col = "prev_coil_spread_pct" if (two_bar and "prev_coil_spread_pct" in features.columns) else "coil_spread_pct"
@@ -350,12 +370,18 @@ def qualify_signals(features: pd.DataFrame, config) -> pd.Series:
     min_lrvol = getattr(config, "min_local_rvol", None)
     if min_lrvol is not None and min_lrvol > 0:
         valid &= features["local_rvol"].notna() & features["local_rvol"].ge(min_lrvol)
+    max_lrvol = getattr(config, "max_local_rvol", None)
+    if max_lrvol is not None and max_lrvol > 0 and "local_rvol" in features.columns:
+        valid &= features["local_rvol"].notna() & features["local_rvol"].le(max_lrvol)
     if config.min_volume > 0:
         valid &= features["volume"].ge(config.min_volume)
     if config.min_turnover > 0:
         valid &= features["turnover"].ge(config.min_turnover)
     if config.min_body_pct > 0:
         valid &= features["body_pct"].ge(config.min_body_pct)
+    min_b2r = getattr(config, "min_body_to_range", None)
+    if min_b2r is not None and min_b2r > 0 and "body_to_range" in features.columns:
+        valid &= features["body_to_range"].notna() & features["body_to_range"].ge(min_b2r)
     if config.min_close_pos > 0:
         valid &= features["close_pos"].notna() & features["close_pos"].ge(config.min_close_pos)
     if config.min_risk_pct > 0:
@@ -364,6 +390,9 @@ def qualify_signals(features: pd.DataFrame, config) -> pd.Series:
         valid &= features["candle_risk_pct"].le(config.max_risk_pct)
     if getattr(config, "min_atr_mult", 0.0) > 0:
         valid &= features["atr_mult"].notna() & features["atr_mult"].ge(config.min_atr_mult)
+    min_patr = getattr(config, "min_prior_atr_pct", None)
+    if min_patr is not None and min_patr > 0 and "prior_atr_pct" in features.columns:
+        valid &= features["prior_atr_pct"].notna() & features["prior_atr_pct"].ge(min_patr)
     if config.require_above_vwap:
         valid &= features["above_vwap"]
     if getattr(config, "require_above_ema9_ema15", True):
@@ -401,6 +430,15 @@ def qualify_signals(features: pd.DataFrame, config) -> pd.Series:
         valid &= (~has_multiday_hist) | (
             features["prior_5d_return_pct"].notna() & features["prior_5d_return_pct"].le(max_p5r)
         )
+    has_12d_hist = session_count >= 12
+    min_p10r = getattr(config, "min_prior_10d_return_pct", None)
+    if min_p10r is not None and "prior_10d_return_pct" in features.columns:
+        valid &= (~has_12d_hist) | features["prior_10d_return_pct"].isna() | features["prior_10d_return_pct"].ge(min_p10r)
+    if getattr(config, "require_daily_ema_uptrend", False) and "daily_ema10_above_20" in features.columns:
+        valid &= (~has_12d_hist) | features["daily_ema10_above_20"].fillna(True)
+    min_pos20 = getattr(config, "min_pos_in_20d_range", None)
+    if min_pos20 is not None and "pos_in_20d_range" in features.columns:
+        valid &= (~has_12d_hist) | features["pos_in_20d_range"].isna() | features["pos_in_20d_range"].ge(min_pos20)
     min_pdr = getattr(config, "min_prev_day_range_pct", None)
     if min_pdr is not None and min_pdr > 0 and "prev_day_range_pct" in features.columns:
         valid &= (~has_multiday_hist) | (
