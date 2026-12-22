@@ -1,0 +1,4 @@
+# Permanently excluded NSE symbols (one symbol per line, # comments ignored).
+# Non-intraday T2T/BE/BZ, ASM/GSM/ESM surveillance, and 2%/5% circuit-band stocks are already
+# excluded automatically via NSE sec_list.csv + Dhan scrip master. Add any custom manual
+# exclusions below if you want the scanner & future algo to skip them permanently.

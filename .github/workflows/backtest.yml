@@ -98,6 +98,11 @@ on:
         required: false
         default: "0.02"
         type: string
+      max_sl:
+        description: "Hybrid SL cap %: keep structural candle_low when <= cap, cap oversized bars at cap (default 2.5; 0 to disable)"
+        required: false
+        default: "2.5"
+        type: string
       tp1_rr:
         description: "TP1 risk-to-reward multiple (default 2.0 for 1:2)"
         required: false
@@ -175,6 +180,7 @@ jobs:
       INPUT_MIN_BODY: ${{ inputs.min_body || '1.5' }}
       INPUT_MIN_ATR_MULT: ${{ inputs.min_atr_mult || '5.0' }}
       INPUT_SL_BUFFER: ${{ inputs.sl_buffer || '0.02' }}
+      INPUT_MAX_SL: ${{ inputs.max_sl || '2.5' }}
       INPUT_TP1_RR: ${{ inputs.tp1_rr || '2.0' }}
       INPUT_TP1_PARTIAL: ${{ inputs.tp1_partial || '0.0' }}
       INPUT_ENTRY_MODE: ${{ inputs.entry_mode || 'confirm_high' }}
@@ -279,6 +285,7 @@ jobs:
               --min-body "$INPUT_MIN_BODY" \
               --min-atr-mult "$INPUT_MIN_ATR_MULT" \
               --sl-buffer "$INPUT_SL_BUFFER" \
+              --max-sl "$INPUT_MAX_SL" \
               --tp1-rr "$INPUT_TP1_RR" \
               --tp1-partial "$INPUT_TP1_PARTIAL" \
               --trail-ema "$INPUT_TRAIL_EMA" \

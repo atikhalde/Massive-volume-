@@ -21,7 +21,7 @@ import pandas as pd
 from .config import StrategyConfig, build_early_escalation_config
 from .models import Signal
 from .notifier import TelegramNotifier
-from .nse_universe import fetch_nse_all_symbols
+from .nse_universe import InstrumentMeta, fetch_nse_all_symbols, fetch_nse_intraday_universe
 from .scanner import AlertDeduplicator, format_alert, format_confirm_high_trigger, scan_bars
 from .yahoo_data import from_yahoo_ticker, normalize_history, to_yahoo_ticker
 
@@ -325,6 +325,7 @@ def compute_daily_context_from_daily_bars(
     return {
         "history_days": n + 1,  # completed days + today's live session
         "last_close": last_close,
+        "prev_day_close": last_close,
         "recent_daily_vol": rec_5d,
         "baseline_daily_vol": base_20d,
         "prior_vol_dry_ratio": dry_5d,
@@ -344,9 +345,16 @@ def is_daily_eligible(ctx: dict[str, Any] | None, config: StrategyConfig) -> boo
     if ctx is None:
         return False
 
-    # Allow 20% headroom in case a ₹8.50 stock gaps above ₹10 today.
+    # Allow 20% headroom in case a stock slightly below min_close gaps above it today.
     if ctx["last_close"] < config.min_close * 0.80:
         return False
+
+    # Minimum 20d avg daily turnover liquidity guard (eliminates dead illiquid microcaps losslessly).
+    min_adt = getattr(config, "min_avg_daily_turnover_cr", None)
+    if min_adt is not None and min_adt > 0:
+        adt = ctx.get("avg_daily_turnover_cr")
+        if adt is None or adt < min_adt:
+            return False
 
     early_cfg = build_early_escalation_config(config) if config.enable_early_escalation_track else None
 
@@ -509,6 +517,7 @@ class YahooLiveScanner:
         self.clock = clock
 
         self.universe: list[str] = []
+        self.instrument_meta: dict[str, InstrumentMeta] = {}
         self.eligible_symbols: list[str] = []
         self.hot_symbols: set[str] = set()
         self.daily_contexts: dict[str, dict[str, Any]] = {}
@@ -528,8 +537,17 @@ class YahooLiveScanner:
             self.universe = list(dict.fromkeys(self.explicit_symbols))
             log.info("Loaded %d explicit symbols", len(self.universe))
             return self.universe
-        syms, source = fetch_nse_all_symbols(fallback_file="config/symbols.txt")
-        self.universe = syms
+        if getattr(self.config, "intraday_only_universe", True):
+            syms, meta, source = fetch_nse_intraday_universe(
+                fallback_file="config/symbols.txt",
+                min_price_band_pct=float(getattr(self.config, "min_circuit_band_pct", 10.0)),
+            )
+            self.universe = syms
+            self.instrument_meta = meta
+        else:
+            syms, source = fetch_nse_all_symbols(fallback_file="config/symbols.txt", intraday_only=False)
+            self.universe = syms
+            self.instrument_meta = {}
         log.info("Loaded %d NSE symbols from %s", len(self.universe), source)
         return self.universe
 
@@ -813,12 +831,16 @@ class YahooLiveScanner:
 
         is_forming_bar = include_forming and (cur_ist - latest_ts).total_seconds() < 300.0
         running_elapsed_s = max(0.0, (cur_ist - latest_ts).total_seconds()) if is_forming_bar else None
+        meta = self.instrument_meta.get(sym)
 
         sigs = scan_bars(
             eval_buf,
             self.config,
             daily_context=self.daily_contexts.get(sym),
             last_bar_only=True,
+            is_forming=is_forming_bar,
+            tick_size=meta.tick_size if meta else None,
+            security_id=meta.security_id if meta else None,
         )
         for sig in sigs:
             if self._dispatch_signal(sig, boundary_ist=boundary_ist, running_elapsed_s=running_elapsed_s):
@@ -1034,10 +1056,20 @@ class YahooLiveScanner:
             if self.live_intrabar
             else "Completed-candle +0.3s close sync (hot symbols first)"
         )
+        sl_cap_note = (
+            f"Hybrid {self.config.max_sl_pct * 100:.1f}% SL Cap"
+            if self.config.max_sl_pct
+            else "Candle-Low SL"
+        )
+        uni_note = (
+            f"Intraday-Only NSE EQ (>={self.config.min_circuit_band_pct:g}% band, no T2T/ASM/GSM)"
+            if getattr(self.config, "intraday_only_universe", True)
+            else "NSE EQ"
+        )
         startup_msg = (
             f"🟢 NSE Massive-Volume Live Scanner ONLINE ({self.feed} 5m)\n"
-            f"Universe: {len(self.universe)} NSE EQ -> {len(self.eligible_symbols)} daily-eligible today\n"
-            f"Tracks: Track A (Early 2-Bar Close) + Track B (Core Confirm-High)\n"
+            f"Universe: {len(self.universe)} {uni_note} -> {len(self.eligible_symbols)} daily-eligible today\n"
+            f"Tracks: Track A (Early 2-Bar Close) + Track B (Core Confirm-High) | {sl_cap_note} | EOD {self.config.eod_time or '15:10'}\n"
             f"Window: {self.config.entry_start_time}-{self.config.entry_end_time} IST "
             f"{'(no 12:30-13:30 lunch)' if self.config.skip_lunch_window else ''} | "
             f"Max/day: {self.config.max_trades_per_day}{shift_note}\n"

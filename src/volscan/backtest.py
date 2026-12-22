@@ -7,6 +7,7 @@ import pandas as pd
 
 from .config import StrategyConfig, build_early_escalation_config
 from .indicators import MULTIDAY_TIMEFRAMES, add_features, prepare_bars, qualify_signals
+from .risk import compute_trade_plan
 
 SESSION_WINDOW_ORDER = [
     "09:15-10:15 (Open)",
@@ -32,7 +33,9 @@ TRADE_COLUMNS = [
     "exit_time",
     "entry_price",
     "entry_candle_low",
+    "raw_stop_price",
     "stop_price",
+    "sl_capped",
     "risk",
     "risk_pct",
     "tp1_price",
@@ -173,6 +176,7 @@ def compute_metrics(
             "max_consecutive_losses": 0,
             "avg_holding_bars": 0.0,
             "avg_risk_pct": 0.0,
+            "sl_capped_trades": 0,
             "avg_mfe_pct": 0.0,
             "avg_mae_pct": 0.0,
             "avg_mfe_r": 0.0,
@@ -320,6 +324,7 @@ def compute_metrics(
         "max_consecutive_losses": _max_streak(loss_mask.tolist()),
         "avg_holding_bars": float(df["holding_bars"].mean()),
         "avg_risk_pct": float(df["risk_pct"].mean()),
+        "sl_capped_trades": int(df["sl_capped"].sum()) if "sl_capped" in df.columns else 0,
         "avg_mfe_pct": avg_mfe,
         "avg_mae_pct": float(df["mae_pct"].mean()),
         "avg_mfe_r": float(df["mfe_r"].mean()),
@@ -544,31 +549,39 @@ def run_backtest(
             if entry_idx >= horizon_end_idx:
                 continue
 
-            # Determine initial SL reference based on sl_mode.
-            if sl_mode == "candle_mid":
-                sl_ref = 0.5 * (sig_high + sig_low)
-            elif sl_mode == "swing_low_3":
-                sl_ref = min(sig_low, float(swing_lows_3[i]))
-            elif sl_mode == "vwap" and not math.isnan(vwaps[i]) and float(vwaps[i]) < entry_price:
-                sl_ref = min(sig_low, float(vwaps[i]))
-            elif sl_mode == "ema9" and not math.isnan(ema9s[i]) and float(ema9s[i]) < entry_price:
-                sl_ref = max(sig_low, float(ema9s[i]))
-            else:
-                sl_ref = sig_low
+            # Compute unified entry/SL/TP1/BE plan (including Hybrid SL cap) via shared risk module.
             entry_low = sig_low
-            stop_price = sl_ref * (1.0 - config.sl_buffer_pct)
-            risk = entry_price - stop_price
-            if entry_price <= 0 or risk <= 0:
+            plan = compute_trade_plan(
+                entry_price=entry_price,
+                sig_high=sig_high,
+                sig_low=sig_low,
+                sl_mode=sl_mode,
+                sl_buffer_pct=config.sl_buffer_pct,
+                max_sl_pct=getattr(config, "max_sl_pct", None),
+                tp1_rr=config.tp1_rr,
+                be_trigger_r=be_trigger_r,
+                max_entry_slippage_pct=getattr(config, "max_entry_slippage_pct", 0.0035),
+                swing_low_3=float(swing_lows_3[i]),
+                vwap=float(vwaps[i]),
+                ema9=float(ema9s[i]),
+            )
+            if plan is None:
                 continue
+            # Check raw structural extension against bar_max_risk so anti-chase guard stays strict
+            # even when Hybrid max_sl_pct caps the execution SL.
             if (
                 getattr(config, "enforce_entry_risk_cap", False)
                 and bar_max_risk is not None
-                and (risk / entry_price) > bar_max_risk
+                and plan.raw_risk_pct > bar_max_risk
             ):
                 continue
 
-            tp1_price = entry_price + config.tp1_rr * risk
-            be_price = (entry_price + float(be_trigger_r) * risk) if be_trigger_r is not None else None
+            raw_stop_price = plan.raw_stop_price
+            stop_price = plan.stop_price
+            sl_capped = plan.sl_capped
+            risk = plan.risk
+            tp1_price = plan.tp1_price
+            be_price = plan.be_price
             be_stop_level = entry_price * (1.0 + cost_frac)
             trail_arm_price = (entry_price + float(trail_trigger_r) * risk) if trail_trigger_r is not None else None
             mom_timeout = getattr(config, "momentum_timeout_bars", None)
@@ -591,6 +604,7 @@ def run_backtest(
             min_low = entry_price
 
             for j in range(entry_idx + 1, horizon_end_idx + 1):
+                op = float(opens[j])
                 hi = float(highs[j])
                 lo = float(lows[j])
                 cl = float(closes[j])
@@ -600,9 +614,10 @@ def run_backtest(
                 min_low = min(min_low, lo)
 
                 # 1) Hard stop-loss check first (conservative if SL and TP1 both touched in bar j).
+                #    Model realistic gap-down fills: if bar j opens below active_stop, fill at open.
                 if lo <= active_stop:
                     exit_idx = j
-                    runner_exit_price = active_stop
+                    runner_exit_price = min(op, active_stop) if op > 0 else active_stop
                     if be_armed or (tp1_hit and config.move_sl_to_breakeven_after_tp1):
                         exit_reason = "be_stop"
                     elif tp1_hit:
@@ -704,7 +719,9 @@ def run_backtest(
                     "exit_time": exit_ts,
                     "entry_price": entry_price,
                     "entry_candle_low": entry_low,
+                    "raw_stop_price": raw_stop_price,
                     "stop_price": stop_price,
+                    "sl_capped": bool(sl_capped),
                     "risk": risk,
                     "risk_pct": risk / entry_price,
                     "tp1_price": tp1_price,

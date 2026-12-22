@@ -12,10 +12,12 @@ import pandas as pd
 from .config import StrategyConfig, build_early_escalation_config
 from .indicators import add_features, prepare_bars, qualify_signals
 from .models import Signal
+from .risk import compute_trade_plan
 
 log = logging.getLogger(__name__)
 
 _DAILY_CONTEXT_COLS = (
+    "prev_day_close",
     "recent_daily_vol",
     "baseline_daily_vol",
     "prior_vol_dry_ratio",
@@ -62,6 +64,9 @@ def _apply_daily_context(features: pd.DataFrame, daily_context: dict[str, Any]) 
     if "recent_daily_vol" in out.columns:
         rec_v = pd.to_numeric(out["recent_daily_vol"], errors="coerce").replace(0, np.nan)
         out["bar_vol_pct_of_recent_daily"] = out["volume"] / rec_v
+    if "prev_day_close" in out.columns:
+        prev_c = pd.to_numeric(out["prev_day_close"], errors="coerce").replace(0, np.nan)
+        out["day_gain_from_prev_close_pct"] = (out["close"] - prev_c) / prev_c
     return out
 
 
@@ -71,8 +76,11 @@ def scan_bars(
     *,
     daily_context: dict[str, Any] | None = None,
     last_bar_only: bool = False,
+    is_forming: bool = False,
+    tick_size: float | None = None,
+    security_id: str | None = None,
 ) -> list[Signal]:
-    """Return signals for qualifying completed candles. No signal uses an unfinished bar."""
+    """Return signals for qualifying candles (exact backtest parity via shared risk module)."""
 
     config = config or StrategyConfig()
     prepared = prepare_bars(bars)
@@ -118,20 +126,30 @@ def scan_bars(
         # - Track A (early_2bar_close): immediate entry at completed signal candle CLOSE
         # - Track B (core_confirm_high): buy-stop entry when next 5m bar breaks signal candle HIGH
         entry_px = sig_close if (is_early or config.entry_mode != "confirm_high") else sig_high
-        stop_px = sig_low * (1.0 - sl_buf)
-        risk = entry_px - stop_px
-        if risk <= 0 or entry_px <= 0:
+        vwap_val = float(row["vwap"])
+        plan = compute_trade_plan(
+            entry_price=entry_px,
+            sig_high=sig_high,
+            sig_low=sig_low,
+            sl_mode=getattr(config, "sl_mode", "candle_low"),
+            sl_buffer_pct=sl_buf,
+            max_sl_pct=getattr(config, "max_sl_pct", None),
+            tp1_rr=tp1_rr,
+            be_trigger_r=be_r,
+            max_entry_slippage_pct=getattr(config, "max_entry_slippage_pct", 0.0035),
+            swing_low_3=_opt_float(row.get("swing_low_3")),
+            vwap=vwap_val,
+            ema9=_opt_float(row.get("ema9")),
+            tick_size=tick_size,
+        )
+        if plan is None:
             continue
-        risk_pct = risk / entry_px
 
-        # Exact parity with backtest.py enforce_entry_risk_cap
+        # Exact parity with backtest.py enforce_entry_risk_cap (checked against raw structural extension)
         if getattr(config, "enforce_entry_risk_cap", True) and active_cfg.max_risk_pct > 0:
-            if risk_pct > active_cfg.max_risk_pct:
+            if plan.raw_risk_pct > active_cfg.max_risk_pct:
                 continue
 
-        tp1_px = entry_px + tp1_rr * risk
-        be_px = (entry_px + float(be_r) * risk) if (be_r is not None and be_r > 0) else None
-        vwap_val = float(row["vwap"])
         vwap_ext = ((sig_close - vwap_val) / vwap_val) if vwap_val > 0 else None
 
         dry_5 = _opt_float(row.get("prior_vol_dry_ratio"))
@@ -156,21 +174,28 @@ def scan_bars(
                 open=sig_open,
                 high=sig_high,
                 low=sig_low,
-                entry_price=entry_px,
-                stop_price=stop_px,
-                tp1_price=tp1_px,
-                be_price=be_px,
-                risk_pct=risk_pct,
+                entry_price=plan.entry_price,
+                limit_entry_price=plan.limit_entry_price,
+                stop_price=plan.stop_price,
+                raw_stop_price=plan.raw_stop_price,
+                sl_capped=plan.sl_capped,
+                tp1_price=plan.tp1_price,
+                be_price=plan.be_price,
+                risk_pct=plan.risk_pct,
                 turnover_cr=_opt_float(row.get("turnover")) / 1e7 if _opt_float(row.get("turnover")) is not None else None,
                 body_pct=_opt_float(row.get("body_pct")),
                 body_to_range=_opt_float(row.get("body_to_range")),
                 atr_mult=_opt_float(row.get("atr_mult")),
                 vwap_ext_pct=vwap_ext,
+                day_gain_pct=_opt_float(row.get("day_gain_from_prev_close_pct")),
                 dry_ratio=eff_dry,
                 bar_vol_pct_of_5d_daily=_opt_float(row.get("bar_vol_pct_of_recent_daily")),
                 prev_day_range_pct=_opt_float(row.get("prev_day_range_pct")),
                 prior_10d_return_pct=_opt_float(row.get("prior_10d_return_pct")),
                 ema9=_opt_float(row.get("ema9")),
+                is_forming=bool(is_forming),
+                tick_size=tick_size,
+                security_id=security_id,
             )
         )
     return signals
@@ -221,12 +246,20 @@ def format_alert(
             entry_lbl = "Live Entry" if is_early else "Live Price / Buy-Stop (>High)"
         else:
             entry_lbl = "Entry (Close)" if is_early else "Buy-Stop Trigger (>High)"
-        rsk_s = f" ({signal.risk_pct * 100:.2f}%)" if signal.risk_pct is not None else ""
-        lines.append(f"{entry_lbl}: ₹{signal.entry_price:.2f}")
+        lim_s = (
+            f" | Limit Cap: ₹{signal.limit_entry_price:.2f}"
+            if signal.limit_entry_price is not None and signal.limit_entry_price > signal.entry_price
+            else ""
+        )
+        if signal.sl_capped and signal.raw_stop_price is not None:
+            rsk_s = f" ({signal.risk_pct * 100:.2f}% cap | Low ₹{signal.raw_stop_price:.2f})" if signal.risk_pct is not None else f" (cap | Low ₹{signal.raw_stop_price:.2f})"
+        else:
+            rsk_s = f" ({signal.risk_pct * 100:.2f}%)" if signal.risk_pct is not None else ""
+        lines.append(f"{entry_lbl}: ₹{signal.entry_price:.2f}{lim_s}")
         lines.append(f"Stop Loss: ₹{signal.stop_price:.2f}{rsk_s}")
         be_s = f" | BE @ +1R: ₹{signal.be_price:.2f}" if signal.be_price is not None else ""
         lines.append(f"TP1 (1:2): ₹{signal.tp1_price:.2f}{be_s}")
-        lines.append("Exit Plan: Move SL->BE @ +1R | After TP1 trail 100% on 5m Close < EMA9 | 12-bar timeout if <+1R")
+        lines.append("Exit Plan: Move SL->BE @ +1R | After TP1 trail 100% on 5m Close < EMA9 | 12-bar timeout | 15:10 EOD")
     else:
         lines.append(f"Close: ₹{signal.close:.2f}")
 

@@ -1,0 +1,390 @@
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from unittest.mock import patch
+
+import pandas as pd
+import pytest
+
+from volscan.backtest import run_backtest
+from volscan.config import StrategyConfig
+from volscan.nse_universe import (
+    fetch_nse_intraday_universe,
+    parse_dhan_scrip_master_csv,
+    parse_nse_equity_csv,
+    parse_nse_sec_list_csv,
+)
+from volscan.risk import (
+    AlgoSafetyConfig,
+    check_algo_entry_allowed,
+    compute_position_size,
+    compute_trade_plan,
+    round_to_tick,
+)
+from volscan.scanner import format_alert, scan_bars
+
+
+def _make_big_candle_session(
+    *,
+    entry_close: float = 103.0,
+    sig_low: float = 99.8,
+    sig_high: float = 103.2,
+    post_bars: list[tuple[float, float, float, float, int]] | None = None,
+    start_dt: datetime = datetime(2026, 12, 18, 10, 0),
+) -> pd.DataFrame:
+    rows = []
+    for i in range(15):
+        rows.append(
+            {
+                "timestamp": start_dt + timedelta(minutes=5 * i),
+                "symbol": "BIGC",
+                "timeframe": "5m",
+                "open": 100.0,
+                "high": 100.15,
+                "low": 99.85,
+                "close": 100.0,
+                "volume": 3000,
+            }
+        )
+    # Oversized breakout candle (e.g. close=103.0, low=99.8 -> raw risk ~3.13% > 2.5% Hybrid cap!)
+    rows.append(
+        {
+            "timestamp": start_dt + timedelta(minutes=5 * 15),
+            "symbol": "BIGC",
+            "timeframe": "5m",
+            "open": 100.05,
+            "high": sig_high,
+            "low": sig_low,
+            "close": entry_close,
+            "volume": 150000,
+        }
+    )
+    post = post_bars or [
+        (entry_close, entry_close + 6.0, entry_close - 0.5, entry_close + 5.5, 15000),
+        (entry_close + 5.5, entry_close + 7.0, entry_close + 5.0, entry_close + 6.5, 12000),
+    ]
+    for k, (o, h, l, c, v) in enumerate(post, start=16):
+        rows.append(
+            {
+                "timestamp": start_dt + timedelta(minutes=5 * k),
+                "symbol": "BIGC",
+                "timeframe": "5m",
+                "open": o,
+                "high": h,
+                "low": l,
+                "close": c,
+                "volume": v,
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def test_hybrid_2_5_pct_sl_cap_unit_and_bharatcoal_example():
+    # Normal candle (<= 2.5%): exact structural candle_low preserved, sl_capped=False
+    normal = compute_trade_plan(
+        entry_price=28.43,
+        sig_high=28.50,
+        sig_low=27.85,
+        sl_buffer_pct=0.0002,
+        max_sl_pct=0.025,
+        tp1_rr=2.0,
+        be_trigger_r=1.0,
+    )
+    assert normal is not None
+    assert normal.sl_capped is False
+    assert normal.stop_price == pytest.approx(27.85 * 0.9998)
+    assert normal.raw_stop_price == pytest.approx(normal.stop_price)
+    assert normal.risk_pct < 0.025
+
+    # Oversized BHARATCOAL candle (Entry 28.70, Low 27.64 -> 3.71% raw risk) -> capped cleanly at 2.5%
+    bharat = compute_trade_plan(
+        entry_price=28.70,
+        sig_high=28.75,
+        sig_low=27.64,
+        sl_buffer_pct=0.0002,
+        max_sl_pct=0.025,
+        tp1_rr=2.0,
+        be_trigger_r=1.0,
+        tick_size=0.05,
+    )
+    assert bharat is not None
+    assert bharat.sl_capped is True
+    assert bharat.raw_stop_price == pytest.approx(27.60)  # floor(27.634472, 0.05)
+    assert bharat.stop_price == pytest.approx(27.95)      # floor(28.70 * 0.975 = 27.9825, 0.05)
+    assert bharat.limit_entry_price == pytest.approx(28.85)  # ceil(28.70 * 1.0035, 0.05)
+    assert bharat.tp1_price == pytest.approx(30.20)
+    assert bharat.be_price == pytest.approx(29.45)
+
+
+def test_hybrid_sl_cap_parity_between_backtest_scanner_and_telegram_alert():
+    bars = _make_big_candle_session(entry_close=103.0, sig_low=99.8, sig_high=103.2)
+    cfg = StrategyConfig(
+        entry_mode="close",
+        max_risk_pct=0.035,
+        max_sl_pct=0.025,
+        enable_early_escalation_track=False,
+    )
+    trades, metrics = run_backtest(bars, cfg)
+    sigs = scan_bars(bars, cfg)
+
+    assert len(trades) == 1
+    assert len(sigs) == 1
+    tr = trades.iloc[0]
+    sig = sigs[0]
+
+    assert bool(tr["sl_capped"]) is True
+    assert sig.sl_capped is True
+    assert tr["stop_price"] == pytest.approx(103.0 * (1.0 - 0.025))
+    assert sig.stop_price == pytest.approx(tr["stop_price"])
+    assert sig.raw_stop_price == pytest.approx(tr["raw_stop_price"])
+    assert sig.tp1_price == pytest.approx(tr["tp1_price"])
+    assert metrics["sl_capped_trades"] == 1
+
+    alert_txt = format_alert(sig)
+    assert "2.50% cap | Low ₹" in alert_txt
+    assert "Limit Cap: ₹" in alert_txt
+    assert "15:10 EOD" in alert_txt
+
+
+def test_backtest_models_realistic_gap_down_stop_fill():
+    # Entry=102.0, SL=99.98. Next bar GAPS DOWN open=98.50 (below SL 99.98) -> fill MUST be 98.50, not 99.98!
+    bars = _make_big_candle_session(
+        entry_close=102.0,
+        sig_low=100.0,
+        sig_high=102.2,
+        post_bars=[
+            (98.50, 99.20, 98.10, 98.80, 15000),
+            (98.80, 99.50, 98.60, 99.10, 10000),
+        ],
+    )
+    cfg = StrategyConfig(entry_mode="close", enable_early_escalation_track=False)
+    trades, _ = run_backtest(bars, cfg)
+    assert len(trades) == 1
+    assert trades.iloc[0]["exit_reason"] == "stop"
+    assert trades.iloc[0]["exit_price"] == pytest.approx(98.50)
+
+
+def test_mandatory_15_10_ist_eod_square_off_before_dhan_rms():
+    # Signal at 14:15, stays open past 15:10 -> MUST exit at 15:10 candle close (not 15:25!)
+    start_dt = datetime(2026, 12, 18, 13, 0)  # bar 15 = 14:15
+    # 14 post bars: 14:20 .. 15:25 (bar index 11 is 15:10)
+    post_bars = []
+    for k in range(14):
+        px = 104.5 + k * 0.2
+        post_bars.append((px, px + 0.3, px - 0.1, px + 0.1, 8000))
+    # First bar breaks above TP1 (106.04) so momentum timeout never triggers; stays above EMA9 until EOD
+    post_bars[0] = (102.5, 107.0, 102.2, 106.5, 15000)
+    for k in range(1, 14):
+        px = 106.5 + k * 0.3
+        post_bars[k] = (px, px + 0.4, px - 0.1, px + 0.2, 9000)
+
+    bars = _make_big_candle_session(
+        entry_close=102.0,
+        sig_low=100.0,
+        sig_high=102.2,
+        post_bars=post_bars,
+        start_dt=start_dt,
+    )
+    cfg = StrategyConfig(entry_mode="close", enable_early_escalation_track=False)
+    assert cfg.eod_time == "15:10"
+    trades, _ = run_backtest(bars, cfg)
+    assert len(trades) == 1
+    assert trades.iloc[0]["exit_reason"] == "eod"
+    assert pd.Timestamp(trades.iloc[0]["exit_time"]).strftime("%H:%M") == "15:10"
+
+
+def test_parse_nse_and_dhan_eliminates_non_intraday_t2t_asm_gsm_and_tight_bands():
+    eq_csv = "\n".join(
+        [
+            "SYMBOL,NAME OF COMPANY,SERIES,MARKET LOT",
+            "RELIANCE,Reliance Industries Limited,EQ,1",
+            "SIGACHI,Sigachi Industries Limited,EQ,1",
+            "T2TSTOCK,Trade To Trade Ltd,BE,1",
+            "SMESTOCK,SME Micro Corp,EQ,2000",
+            "NIFTYBEES,Nippon India ETF Nifty 50 BeES,EQ,1",
+            "XYZ-RE,XYZ Rights Entitlement,EQ,1",
+            "SGBFEB32,Sovereign Gold Bond 2032,EQ,1",
+            "BAND5,Five Percent Band Ltd,EQ,1",
+            "ASMSTOCK,ASM Surveillance Ltd,EQ,1",
+            "NOMIS,No Intraday Margin Ltd,EQ,1",
+        ]
+    )
+    eq_syms = parse_nse_equity_csv(eq_csv, strict_equity_only=True)
+    assert "RELIANCE" in eq_syms
+    assert "SIGACHI" in eq_syms
+    assert "T2TSTOCK" not in eq_syms
+    assert "SMESTOCK" not in eq_syms
+    assert "NIFTYBEES" not in eq_syms
+    assert "XYZ-RE" not in eq_syms
+    assert "SGBFEB32" not in eq_syms
+
+    sec_csv = "\n".join(
+        [
+            "Symbol,Series,Security Name,Band",
+            "RELIANCE,EQ,Reliance Industries,No Band",
+            "SIGACHI,EQ,Sigachi Industries,20",
+            "BAND10,EQ,Ten Percent Band,10",
+            "BAND5,EQ,Five Percent Band,5",
+            "BAND2,EQ,Two Percent Band,2",
+            "LIVEBE,BE,Shifted To BE Today,5",
+            "ASMSTOCK,EQ,ASM Surveillance Ltd,20",
+            "NOMIS,EQ,No Intraday Margin Ltd,20",
+        ]
+    )
+    allowed, bands, rejected = parse_nse_sec_list_csv(sec_csv, min_price_band_pct=10.0)
+    assert {"RELIANCE", "SIGACHI", "BAND10"}.issubset(allowed)
+    assert bands["RELIANCE"] is None
+    assert bands["SIGACHI"] == 20.0
+    assert "BAND5" not in allowed and "tight_circuit_band:5%" == rejected["BAND5"]
+    assert "BAND2" not in allowed
+    assert "LIVEBE" not in allowed and "non_eq_series:BE" == rejected["LIVEBE"]
+
+    # Build a synthetic Dhan detailed CSV with >= 50 intraday-enabled rows so CO/BO enforcement activates
+    dhan_header = (
+        "EXCH_ID,SEGMENT,SECURITY_ID,INSTRUMENT,SERIES,SEM_TRADING_SYMBOL,LOT_SIZE,TICK_SIZE,"
+        "ASM_GSM_FLAG,ASM_GSM_CATEGORY,BUY_SELL_INDICATOR,BRACKET_FLAG,COVER_FLAG,BUY_CO_MIN_MARGIN_PER"
+    )
+    dhan_rows = [
+        dhan_header,
+        "NSE,E,2885,EQUITY,EQ,RELIANCE,1,0.05,N,NA,A,Y,Y,20",
+        "NSE,E,6720,EQUITY,EQ,SIGACHI,1,0.01,N,NA,A,Y,Y,25",
+        "NSE,E,9001,EQUITY,EQ,ASMSTOCK,1,0.05,Y,ASM4,A,Y,Y,20",
+        "NSE,E,9002,EQUITY,EQ,NOMIS,1,0.05,N,NA,A,N,N,0",
+        "NSE,E,9003,EQUITY,BE,BESTK,1,0.05,N,NA,A,Y,Y,20",
+        "NSE,E,9004,EQUITY,EQ,RESTRICT,1,0.05,N,NA,N,Y,Y,20",
+    ]
+    for idx in range(55):
+        dhan_rows.append(f"NSE,E,{10000 + idx},EQUITY,EQ,LIQ{idx},1,0.05,N,NA,A,Y,Y,20")
+
+    dhan_meta, dhan_rej = parse_dhan_scrip_master_csv("\n".join(dhan_rows))
+    assert "RELIANCE" in dhan_meta and dhan_meta["RELIANCE"].security_id == "2885"
+    assert "SIGACHI" in dhan_meta and dhan_meta["SIGACHI"].tick_size == pytest.approx(0.01)
+    assert "ASMSTOCK" not in dhan_meta and "surveillance" in dhan_rej["ASMSTOCK"]
+    assert "NOMIS" not in dhan_meta and dhan_rej["NOMIS"] == "dhan_intraday_disabled"
+    assert "BESTK" not in dhan_meta
+    assert "RESTRICT" not in dhan_meta
+
+
+def test_fetch_nse_intraday_universe_intersects_sources_and_respects_blocklist(tmp_path: Path):
+    eq_rows = ["SYMBOL,NAME OF COMPANY,SERIES,MARKET LOT"] + [
+        f"SYM{i},Company {i} Ltd,EQ,1" for i in range(120)
+    ]
+    sec_rows = ["Symbol,Series,Band"] + [
+        f"SYM{i},{'BE' if i == 1 else 'EQ'},{'5' if i == 2 else '20'}" for i in range(120)
+    ]
+    dhan_rows = [
+        "EXCH_ID,SEGMENT,SECURITY_ID,INSTRUMENT,SERIES,SEM_TRADING_SYMBOL,LOT_SIZE,TICK_SIZE,"
+        "ASM_GSM_FLAG,ASM_GSM_CATEGORY,BUY_SELL_INDICATOR,BRACKET_FLAG,COVER_FLAG,BUY_CO_MIN_MARGIN_PER"
+    ] + [
+        f"NSE,E,{5000 + i},EQUITY,EQ,SYM{i},1,0.05,{'Y' if i == 3 else 'N'},NA,A,"
+        f"{'N' if i == 4 else 'Y'},{'N' if i == 4 else 'Y'},{'0' if i == 4 else '20'}"
+        for i in range(120)
+    ]
+
+    blocked_file = tmp_path / "blocked.txt"
+    blocked_file.write_text("# custom blocklist\nSYM5\n", encoding="utf-8")
+
+    def fake_download(urls, timeout=25, attempts=3):
+        u = urls[0]
+        if "EQUITY_L" in u:
+            return "\n".join(eq_rows)
+        if "sec_list" in u:
+            return "\n".join(sec_rows)
+        return "\n".join(dhan_rows)
+
+    with patch("volscan.nse_universe._download_text", side_effect=fake_download):
+        syms, meta, desc = fetch_nse_intraday_universe(
+            blocked_file=blocked_file,
+            cache_dir=tmp_path / "cache",
+            min_price_band_pct=10.0,
+        )
+
+    assert len(syms) == 115  # 120 minus SYM1(BE), SYM2(5% band), SYM3(ASM), SYM4(no MIS), SYM5(blocked)
+    for excluded in ("SYM1", "SYM2", "SYM3", "SYM4", "SYM5"):
+        assert excluded not in syms
+    assert "SYM0" in syms and meta["SYM0"].security_id == "5000" and meta["SYM0"].price_band_pct == 20.0
+    assert "intraday-safe EQ" in desc
+
+
+def test_algo_risk_primitives_tick_rounding_sizing_and_guardrails():
+    # Exact Decimal tick rounding (no float drift)
+    assert round_to_tick(27.9825, 0.05, "floor") == 27.95
+    assert round_to_tick(27.9825, 0.05, "ceil") == 28.0
+    assert round_to_tick(28.431, 0.01, "nearest") == 28.43
+
+    # Fixed-risk position sizing: ₹1,00,000 capital, 1% risk (₹1,000), entry ₹100, SL ₹97.50 (risk ₹2.50/sh) -> 400 shares,
+    # capped by max_position_pct=0.25 (₹25,000 notional -> 250 shares)
+    pos = compute_position_size(
+        capital=100_000.0,
+        risk_per_trade_pct=0.01,
+        entry_price=100.0,
+        stop_price=97.5,
+        max_position_pct=0.25,
+    )
+    assert pos.quantity == 250
+    assert pos.notional == pytest.approx(25_000.0)
+    assert pos.risk_rupees == pytest.approx(625.0)
+
+    # Guardrails block every dangerous live algo state
+    safety = AlgoSafetyConfig()
+    assert check_algo_entry_allowed(
+        is_forming=True, open_positions=0, realized_daily_pnl_pct=0.0, current_hm_ist="11:15", safety=safety
+    )[0] is False
+    assert check_algo_entry_allowed(
+        is_forming=False, open_positions=3, realized_daily_pnl_pct=0.0, current_hm_ist="11:15", safety=safety
+    )[0] is False
+    assert check_algo_entry_allowed(
+        is_forming=False, open_positions=0, realized_daily_pnl_pct=-0.031, current_hm_ist="11:15", safety=safety
+    )[0] is False
+    assert check_algo_entry_allowed(
+        is_forming=False, open_positions=0, realized_daily_pnl_pct=0.0, current_hm_ist="15:10", safety=safety
+    )[0] is False
+    # 17.5% gain on a 20% band (>= 85% of circuit band) -> blocked!
+    assert check_algo_entry_allowed(
+        is_forming=False,
+        open_positions=0,
+        realized_daily_pnl_pct=0.0,
+        current_hm_ist="11:15",
+        day_gain_pct=0.175,
+        price_band_pct=20.0,
+        safety=safety,
+    )[0] is False
+    # Clean confirmed entry inside window & away from circuit -> allowed!
+    assert check_algo_entry_allowed(
+        is_forming=False,
+        open_positions=1,
+        realized_daily_pnl_pct=0.01,
+        current_hm_ist="11:15",
+        day_gain_pct=0.05,
+        price_band_pct=20.0,
+        safety=safety,
+    ) == (True, "ok")
+
+
+def test_min_close_20_and_near_circuit_14_pct_guard_in_scanner():
+    # Sub-₹20 penny stock must be rejected under default StrategyConfig (min_close=20.0)
+    penny = _make_big_candle_session(entry_close=15.30, sig_low=14.95, sig_high=15.35)
+    penny.loc[penny.index[:15], ["open", "high", "low", "close"]] = [15.0, 15.03, 14.97, 15.0]
+    penny.loc[penny.index[15], "open"] = 15.01
+    penny.loc[penny.index[15], "volume"] = 800000
+    assert scan_bars(penny, StrategyConfig(entry_mode="close", enable_early_escalation_track=False)) == []
+
+    # Stock already up +16% vs prior day's close (> 14% near-circuit cap) must be rejected!
+    normal = _make_big_candle_session(entry_close=102.0, sig_low=100.0, sig_high=102.2)
+    # Give it 2 sessions via daily_context with prev_day_close = 87.5 -> +16.57% gain!
+    sigs = scan_bars(
+        normal,
+        StrategyConfig(entry_mode="close", enable_early_escalation_track=False),
+        daily_context={"history_days": 20, "prev_day_close": 87.5, "prior_vol_dry_ratio": 0.4, "prev_day_range_pct": 0.03, "avg_daily_turnover_cr": 5.0},
+    )
+    assert sigs == []
+
+    # Same stock up only +5% vs prior day's close (prev_day_close = 97.0) -> fires cleanly!
+    sigs_ok = scan_bars(
+        normal,
+        StrategyConfig(entry_mode="close", enable_early_escalation_track=False),
+        daily_context={"history_days": 20, "prev_day_close": 97.0, "prior_vol_dry_ratio": 0.4, "prev_day_range_pct": 0.03, "avg_daily_turnover_cr": 5.0},
+    )
+    assert len(sigs_ok) == 1
+    assert sigs_ok[0].day_gain_pct == pytest.approx((102.0 - 97.0) / 97.0)
