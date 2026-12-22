@@ -304,6 +304,7 @@ def test_live_scanner_streaming_dispatch_retry_dedupe_and_daily_cap(tmp_path: Pa
     # Verify rich alert payload content
     sent_text = mock_notifier.send_async.call_args_list[0].args[0]
     assert "FAST" in sent_text
+    assert f"Alert Sent: {(boundary_ist + timedelta(seconds=1)).strftime('%Y-%m-%d %H:%M:%S IST')}" in sent_text
     assert "Stop Loss:" in sent_text
     assert "TP1 (1:2):" in sent_text
     assert "TradingView" in sent_text or "tradingview.com/chart/?symbol=NSE:FAST" in sent_text
@@ -349,8 +350,13 @@ def test_telegram_notifier_retries_transient_timeout():
 def test_format_confirm_high_trigger():
     df_5m, _ = _build_synthetic_22d_dataset("TRIG")
     sig = scan_bars(df_5m, StrategyConfig(), last_bar_only=True)[0]
-    msg = format_confirm_high_trigger(sig, live_price=(sig.entry_price or sig.close) + 0.5)
+    msg = format_confirm_high_trigger(
+        sig,
+        live_price=(sig.entry_price or sig.close) + 0.5,
+        sent_at=datetime(2026, 12, 22, 11, 21, 14),
+    )
     assert "CORE CONFIRM-HIGH TRIGGERED: TRIG" in msg
+    assert "Alert Sent: 2026-12-22 11:21:14 IST" in msg
     assert "TP1 (1:2):" in msg
 
 
@@ -712,6 +718,7 @@ def test_running_candle_intrabar_alert_fires_early_and_never_duplicates_at_close
     msg = mock_notifier.send_async.call_args_list[0].args[0]
     assert "RUNNING CANDLE BREAKOUT" in msg
     assert "RUNNING 2m05s / 5m00s" in msg
+    assert f"Alert Sent: {(bar_start + timedelta(seconds=125)).strftime('%Y-%m-%d %H:%M:%S IST')}" in msg
     assert "Early live alert: 175s BEFORE candle close" in msg
 
     # 3. At candle close (+0.3s after 11:15:00): MUST NOT send a duplicate alert!
