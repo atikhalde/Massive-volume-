@@ -250,6 +250,26 @@ def filter_completed_bars(
     return out.reset_index(drop=True)
 
 
+def filter_bars_for_scan(
+    bars: pd.DataFrame,
+    current_ist: datetime,
+    interval_minutes: int = 5,
+    *,
+    include_forming: bool = False,
+    min_forming_elapsed_s: float = 60.0,
+) -> pd.DataFrame:
+    """Return bars eligible for evaluation: completed only, or completed + sufficiently-formed running bar."""
+
+    if len(bars) == 0:
+        return bars
+    if not include_forming:
+        return filter_completed_bars(bars, current_ist, interval_minutes=interval_minutes)
+    # Keep all completed bars PLUS the running bar once at least min_forming_elapsed_s has elapsed.
+    max_start = current_ist - timedelta(seconds=max(0.0, float(min_forming_elapsed_s)))
+    out = bars[bars["timestamp"] <= max_start].copy()
+    return out.reset_index(drop=True)
+
+
 def compute_daily_context_from_daily_bars(
     daily_bars: pd.DataFrame,
     today: date,
@@ -453,7 +473,10 @@ class YahooLiveScanner:
         dry_run: bool = False,
         feed: str = "yfinance",
         workers: int = 24,
-        batch_size: int = 30,
+        batch_size: int = 80,
+        live_intrabar: bool = True,
+        intrabar_offsets_s: tuple[float, ...] = (65.0, 125.0, 185.0, 245.0, 285.0),
+        min_forming_elapsed_s: float = 60.0,
         prefilter: bool = True,
         confirm_watch: bool = True,
         strict_daily_cap: bool = True,
@@ -472,6 +495,9 @@ class YahooLiveScanner:
         self.feed = "yahoo_v8" if (fetcher is not None and feed == "yfinance") else feed
         self.workers = max(1, int(workers))
         self.batch_size = max(1, int(batch_size))
+        self.live_intrabar = bool(live_intrabar)
+        self.intrabar_offsets_s = tuple(sorted(float(x) for x in intrabar_offsets_s if 10.0 <= float(x) <= 295.0))
+        self.min_forming_elapsed_s = max(0.0, float(min_forming_elapsed_s))
         self.prefilter = prefilter
         self.confirm_watch = confirm_watch
         self.strict_daily_cap = strict_daily_cap
@@ -484,6 +510,7 @@ class YahooLiveScanner:
 
         self.universe: list[str] = []
         self.eligible_symbols: list[str] = []
+        self.hot_symbols: set[str] = set()
         self.daily_contexts: dict[str, dict[str, Any]] = {}
         self.buffers: dict[str, pd.DataFrame] = {}
         self.prepared_date: date | None = None
@@ -640,7 +667,13 @@ class YahooLiveScanner:
         except Exception as exc:
             log.warning("Could not write alert log %s: %s", self.alert_log_path, exc)
 
-    def _dispatch_signal(self, sig: Signal, boundary_ist: datetime | None = None) -> bool:
+    def _dispatch_signal(
+        self,
+        sig: Signal,
+        boundary_ist: datetime | None = None,
+        *,
+        running_elapsed_s: float | None = None,
+    ) -> bool:
         """Deduplicate, enforce daily cap, log JSONL, and dispatch Telegram alert immediately."""
 
         session_str = sig.timestamp.strftime("%Y-%m-%d")
@@ -663,7 +696,9 @@ class YahooLiveScanner:
             self.session_alerts_fired += 1
 
         latency_s: float | None = None
-        if boundary_ist is not None:
+        if running_elapsed_s is not None:
+            latency_s = -max(0.0, 300.0 - float(running_elapsed_s))
+        elif boundary_ist is not None:
             latency_s = max(0.0, (self.clock() - boundary_ist).total_seconds())
 
         self._append_alert_log(sig, rank, latency_s)
@@ -672,7 +707,8 @@ class YahooLiveScanner:
             sig,
             daily_rank=rank,
             max_trades_per_day=self.config.max_trades_per_day,
-            latency_s=latency_s,
+            latency_s=latency_s if running_elapsed_s is None else None,
+            running_elapsed_s=running_elapsed_s,
         )
         print("\n" + msg + "\n", flush=True)
 
@@ -712,6 +748,19 @@ class YahooLiveScanner:
                 pass
             self._stop_event.wait(2.0)
 
+    def _update_hot_status(self, sym: str, eval_buf: pd.DataFrame) -> None:
+        """Promote stocks showing >=2.5x surge volume on the latest bar into hot_symbols for Chunk #1 polling."""
+
+        if len(eval_buf) < 6:
+            return
+        vols = eval_buf["volume"].to_numpy(dtype=float)
+        cur_v = vols[-1]
+        base_v = float(np.mean(vols[-13:-1])) if len(vols) >= 13 else float(np.mean(vols[:-1]))
+        if base_v > 0 and cur_v >= 2.5 * base_v:
+            self.hot_symbols.add(sym)
+        else:
+            self.hot_symbols.discard(sym)
+
     def _process_symbol_bars(
         self,
         sym: str,
@@ -721,30 +770,69 @@ class YahooLiveScanner:
         boundary_ist: datetime | None,
         fired: list[Signal],
         pending: list[str],
+        *,
+        include_forming: bool = False,
     ) -> None:
-        completed = filter_completed_bars(raw_df, cur_ist, interval_minutes=5) if (raw_df is not None and len(raw_df) > 0) else pd.DataFrame(columns=BAR_COLUMNS)
-        if len(completed) == 0:
+        if raw_df is None or len(raw_df) == 0:
             if expected_bar_ts is not None:
                 pending.append(sym)
             return
 
-        buf = merge_intraday_bars(self.buffers.get(sym), completed)
-        self.buffers[sym] = buf
+        # Commit ONLY strictly completed bars to immutable RAM buffer so half-formed candles never corrupt history.
+        completed = filter_completed_bars(raw_df, cur_ist, interval_minutes=5)
+        if len(completed) > 0:
+            self.buffers[sym] = merge_intraday_bars(self.buffers.get(sym), completed)
 
-        latest_ts = pd.Timestamp(buf["timestamp"].iloc[-1]).to_pydatetime()
+        if include_forming:
+            scan_df = filter_bars_for_scan(
+                raw_df,
+                cur_ist,
+                interval_minutes=5,
+                include_forming=True,
+                min_forming_elapsed_s=self.min_forming_elapsed_s,
+            )
+            if len(scan_df) == 0:
+                return
+            eval_buf = merge_intraday_bars(self.buffers.get(sym), scan_df)
+        else:
+            if len(completed) == 0:
+                if expected_bar_ts is not None:
+                    pending.append(sym)
+                return
+            eval_buf = self.buffers[sym]
+
+        latest_ts = pd.Timestamp(eval_buf["timestamp"].iloc[-1]).to_pydatetime()
         if expected_bar_ts is not None and latest_ts < expected_bar_ts:
-            pending.append(sym)
+            if not include_forming:
+                pending.append(sym)
             return
 
+        self._update_hot_status(sym, eval_buf)
+
+        is_forming_bar = include_forming and (cur_ist - latest_ts).total_seconds() < 300.0
+        running_elapsed_s = max(0.0, (cur_ist - latest_ts).total_seconds()) if is_forming_bar else None
+
         sigs = scan_bars(
-            buf,
+            eval_buf,
             self.config,
             daily_context=self.daily_contexts.get(sym),
             last_bar_only=True,
         )
         for sig in sigs:
-            if self._dispatch_signal(sig, boundary_ist=boundary_ist):
+            if self._dispatch_signal(sig, boundary_ist=boundary_ist, running_elapsed_s=running_elapsed_s):
                 fired.append(sig)
+
+    def _prioritized_chunks(self, target_syms: list[str]) -> list[list[str]]:
+        """Put hot surging symbols into tiny fast Chunk #1 (~0.5s), then batch remaining symbols."""
+
+        hot = [s for s in target_syms if s in self.hot_symbols]
+        cold = [s for s in target_syms if s not in self.hot_symbols]
+        chunks: list[list[str]] = []
+        if hot:
+            chunks.extend(_chunked(hot, min(25, self.batch_size)))
+        if cold:
+            chunks.extend(_chunked(cold, self.batch_size))
+        return chunks
 
     def scan_once(
         self,
@@ -752,8 +840,9 @@ class YahooLiveScanner:
         *,
         expected_bar_ts: datetime | None = None,
         boundary_ist: datetime | None = None,
+        include_forming: bool = False,
     ) -> tuple[list[Signal], list[str]]:
-        """Poll symbols, evaluate each as soon as its data arrives, and fire Telegram alerts immediately.
+        """Poll symbols (hot surging symbols first!), evaluate immediately, and fire Telegram alerts.
 
         Returns (fired_signals, pending_symbols_missing_expected_bar).
         """
@@ -767,8 +856,7 @@ class YahooLiveScanner:
         pending: list[str] = []
 
         if self.feed == "yfinance":
-            # Micro-batch streaming via yfinance: evaluates & alerts immediately after each micro-batch!
-            chunks = _chunked(target_syms, self.batch_size)
+            chunks = self._prioritized_chunks(target_syms)
             for chunk in chunks:
                 if self._stop_event.is_set():
                     break
@@ -782,15 +870,19 @@ class YahooLiveScanner:
                         boundary_ist,
                         fired,
                         pending,
+                        include_forming=include_forming,
                     )
             return fired, pending
+
+        # Prioritize hot symbols first for yahoo_v8 thread pool too
+        ordered_syms = [s for s in target_syms if s in self.hot_symbols] + [s for s in target_syms if s not in self.hot_symbols]
 
         def _fetch_one(sym: str) -> tuple[str, pd.DataFrame]:
             df, _ = self.fetcher(sym, interval="5m", range_str="1d", timeout=5.0)
             return sym, df
 
         with ThreadPoolExecutor(max_workers=self.workers, thread_name_prefix="yh-poll") as pool:
-            futs = [pool.submit(_fetch_one, sym) for sym in target_syms]
+            futs = [pool.submit(_fetch_one, sym) for sym in ordered_syms]
             for fut in as_completed(futs):
                 try:
                     sym, raw_df = fut.result()
@@ -804,6 +896,7 @@ class YahooLiveScanner:
                     boundary_ist,
                     fired,
                     pending,
+                    include_forming=include_forming,
                 )
 
         return fired, pending
@@ -811,9 +904,9 @@ class YahooLiveScanner:
     def run_boundary_cycle(
         self,
         boundary_ist: datetime,
-        retry_offsets_s: tuple[float, ...] = (1.0, 5.0, 12.0, 22.0),
+        retry_offsets_s: tuple[float, ...] = (0.3, 2.5, 6.0, 12.0),
     ) -> list[Signal]:
-        """Run immediate +1s scan after a 5m close, then targeted retries for any Yahoo-lagging symbols."""
+        """Run immediate +0.3s close scan (hot symbols first!), then fast retries for Yahoo-lagging symbols."""
 
         expected_bar_ts = boundary_ist - timedelta(minutes=5)
         all_fired: list[Signal] = []
@@ -834,17 +927,19 @@ class YahooLiveScanner:
                 pending,
                 expected_bar_ts=expected_bar_ts,
                 boundary_ist=boundary_ist,
+                include_forming=False,
             )
             all_fired.extend(fired)
             elapsed = time.monotonic() - t_start
             log.info(
-                "Candle %s pass #%d (+%.1fs): scanned in %.2fs | alerts=%d | pending=%d",
+                "Candle %s close pass #%d (+%.1fs): scanned in %.2fs | alerts=%d | pending=%d | hot=%d",
                 expected_bar_ts.strftime("%H:%M"),
                 pass_idx,
                 (self.clock() - boundary_ist).total_seconds(),
                 elapsed,
                 len(fired),
                 len(pending),
+                len(self.hot_symbols),
             )
 
         self.session_cycles_run += 1
@@ -932,6 +1027,11 @@ class YahooLiveScanner:
         self.prepare_session()
 
         shift_note = f" | Stop: {stop_after_ist} IST" if stop_after_ist else ""
+        mode_note = (
+            f"Running-candle intrabar alerts ON (+{int(self.min_forming_elapsed_s)}s into bar) + +0.3s close sync"
+            if self.live_intrabar
+            else "Completed-candle +0.3s close sync (hot symbols first)"
+        )
         startup_msg = (
             f"🟢 NSE Massive-Volume Live Scanner ONLINE ({self.feed} 5m)\n"
             f"Universe: {len(self.universe)} NSE EQ -> {len(self.eligible_symbols)} daily-eligible today\n"
@@ -939,7 +1039,7 @@ class YahooLiveScanner:
             f"Window: {self.config.entry_start_time}-{self.config.entry_end_time} IST "
             f"{'(no 12:30-13:30 lunch)' if self.config.skip_lunch_window else ''} | "
             f"Max/day: {self.config.max_trades_per_day}{shift_note}\n"
-            f"Sync: Polling +1s after every 5m close with instant async Telegram dispatch."
+            f"Latency: {mode_note} with instant async Telegram dispatch."
         )
         print(startup_msg, flush=True)
         if send_startup_ping and self.notifier and not self.dry_run:
@@ -999,20 +1099,61 @@ class YahooLiveScanner:
                 break
 
             expected_bar_ts = boundary - timedelta(minutes=5)
+            is_active_bar = is_bar_in_active_entry_window(expected_bar_ts, self.config)
+
+            # Live running-candle intrabar scans: catches explosive breakouts BEFORE candle close!
+            if is_active_bar and self.live_intrabar and self.intrabar_offsets_s:
+                for offset_s in self.intrabar_offsets_s:
+                    if self._stop_event.is_set():
+                        break
+                    checkpoint = expected_bar_ts + timedelta(seconds=offset_s)
+                    # Leave >=8s buffer before close so +0.3s close pass fires right on time
+                    if checkpoint > boundary - timedelta(seconds=8):
+                        continue
+                    now_t = self.clock()
+                    if checkpoint <= now_t - timedelta(seconds=5):
+                        continue
+                    wait_cp = (checkpoint - now_t).total_seconds()
+                    if wait_cp > 0.2:
+                        self._stop_event.wait(wait_cp)
+                    if self._stop_event.is_set():
+                        break
+                    try:
+                        t_ib = time.monotonic()
+                        fired_ib, _ = self.scan_once(
+                            expected_bar_ts=expected_bar_ts,
+                            boundary_ist=boundary,
+                            include_forming=True,
+                        )
+                        log.info(
+                            "Running candle %s (+%ds): scanned in %.2fs | live_alerts=%d | hot=%d",
+                            expected_bar_ts.strftime("%H:%M"),
+                            int(offset_s),
+                            time.monotonic() - t_ib,
+                            len(fired_ib),
+                            len(self.hot_symbols),
+                        )
+                    except Exception as exc:
+                        log.warning("Intrabar scan error (%s +%ds): %s", expected_bar_ts.strftime("%H:%M"), int(offset_s), exc)
+
+            if self._stop_event.is_set():
+                break
+
             wait_s = (boundary - self.clock()).total_seconds()
             if wait_s > 0.2:
                 log.info(
-                    "Waiting %.1fs for %s IST candle close (%d eligible symbols)...",
+                    "Waiting %.1fs for %s IST candle close (%d eligible, %d hot)...",
                     wait_s,
                     boundary.strftime("%H:%M"),
                     len(self.eligible_symbols),
+                    len(self.hot_symbols),
                 )
                 self._stop_event.wait(wait_s)
             if self._stop_event.is_set():
                 break
 
             # Save Yahoo API budget outside configured entry window (e.g. 09:15-09:55 opening noise or 12:30-13:25 lunch)
-            if not is_bar_in_active_entry_window(expected_bar_ts, self.config):
+            if not is_active_bar:
                 log.info(
                     "Candle %s IST outside active window (%s-%s%s); skipping poll.",
                     expected_bar_ts.strftime("%H:%M"),

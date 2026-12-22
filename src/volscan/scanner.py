@@ -182,10 +182,22 @@ def format_alert(
     daily_rank: int | None = None,
     max_trades_per_day: int | None = None,
     latency_s: float | None = None,
+    running_elapsed_s: float | None = None,
 ) -> str:
     ts = signal.timestamp.strftime("%Y-%m-%d %H:%M")
     is_early = signal.track == "early_2bar_close"
-    tag = "⚡ EARLY 2-BAR CLOSE (ENTER NOW)" if is_early else "🚀 CORE SURGE (BUY-STOP > HIGH)"
+    is_running = running_elapsed_s is not None
+    if is_running:
+        tag = "⚡ EARLY 2-BAR LIVE (ENTER NOW)" if is_early else "🚀 CORE SURGE LIVE (RUNNING CANDLE)"
+        header = f"🔥 RUNNING CANDLE BREAKOUT [{tag}]"
+        el = max(0, int(round(running_elapsed_s)))
+        rem = max(0, 300 - el)
+        candle_line = f"Candle: {ts} IST (RUNNING {el // 60}m{el % 60:02d}s / 5m00s | closes in {rem // 60}m{rem % 60:02d}s)"
+    else:
+        tag = "⚡ EARLY 2-BAR CLOSE (ENTER NOW)" if is_early else "🚀 CORE SURGE (BUY-STOP > HIGH)"
+        header = f"📈 NSE MASSIVE VOLUME BREAKOUT [{tag}]"
+        candle_line = f"Candle: {ts} IST"
+
     rank_str = (
         f" | Trade #{daily_rank}/{max_trades_per_day}"
         if (daily_rank is not None and max_trades_per_day)
@@ -193,13 +205,16 @@ def format_alert(
     )
 
     lines = [
-        f"📈 NSE MASSIVE VOLUME BREAKOUT [{tag}]",
+        header,
         f"Symbol: {signal.symbol} ({signal.timeframe}){rank_str}",
-        f"Candle: {ts} IST",
+        candle_line,
     ]
 
     if signal.entry_price is not None and signal.stop_price is not None and signal.tp1_price is not None:
-        entry_lbl = "Entry (Close)" if is_early else "Buy-Stop Trigger (>High)"
+        if is_running:
+            entry_lbl = "Live Entry" if is_early else "Live Price / Buy-Stop (>High)"
+        else:
+            entry_lbl = "Entry (Close)" if is_early else "Buy-Stop Trigger (>High)"
         rsk_s = f" ({signal.risk_pct * 100:.2f}%)" if signal.risk_pct is not None else ""
         lines.append(f"{entry_lbl}: ₹{signal.entry_price:.2f}")
         lines.append(f"Stop Loss: ₹{signal.stop_price:.2f}{rsk_s}")
@@ -231,7 +246,10 @@ def format_alert(
     lines.append(" | ".join(ctx_parts))
 
     lines.append(f"Chart: https://www.tradingview.com/chart/?symbol=NSE:{signal.symbol}")
-    if latency_s is not None:
+    if is_running:
+        rem = max(0, 300 - max(0, int(round(running_elapsed_s))))
+        lines.append(f"Early live alert: {rem}s BEFORE candle close")
+    elif latency_s is not None:
         lines.append(f"Alert delay after candle close: {latency_s:.1f}s")
     lines.append("Alert only—not an order or a recommendation.")
     return "\n".join(lines)

@@ -50,6 +50,11 @@ on:
         required: false
         default: false
         type: boolean
+      live_intrabar:
+        description: 'Alert immediately on the running 5m entry candle before close (recommended)'
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: read
@@ -131,6 +136,7 @@ jobs:
           FEED="${{ github.event.inputs.feed || 'yfinance' }}"
           DRY_RUN="${{ github.event.inputs.dry_run || 'false' }}"
           NO_DAILY_CAP="${{ github.event.inputs.no_daily_cap || 'false' }}"
+          LIVE_INTRABAR="${{ github.event.inputs.live_intrabar == '' && 'true' || github.event.inputs.live_intrabar }}"
           MAX_RUNTIME="${{ github.event.inputs.max_runtime_minutes || '240' }}"
           STOP_AFTER="${{ github.event.inputs.stop_after_ist || '' }}"
 
@@ -147,6 +153,7 @@ jobs:
           echo "feed=${FEED}" >> "$GITHUB_OUTPUT"
           echo "dry_run=${DRY_RUN}" >> "$GITHUB_OUTPUT"
           echo "no_daily_cap=${NO_DAILY_CAP}" >> "$GITHUB_OUTPUT"
+          echo "live_intrabar=${LIVE_INTRABAR}" >> "$GITHUB_OUTPUT"
           echo "max_runtime=${MAX_RUNTIME}" >> "$GITHUB_OUTPUT"
           echo "stop_after=${STOP_AFTER}" >> "$GITHUB_OUTPUT"
 
@@ -183,6 +190,7 @@ jobs:
           TICKERS="${{ steps.cfg.outputs.tickers }}"
           DRY_RUN="${{ steps.cfg.outputs.dry_run }}"
           NO_DAILY_CAP="${{ steps.cfg.outputs.no_daily_cap }}"
+          LIVE_INTRABAR="${{ steps.cfg.outputs.live_intrabar }}"
           STOP_AFTER="${{ steps.cfg.outputs.stop_after }}"
           MAX_RUNTIME="${{ steps.cfg.outputs.max_runtime }}"
 
@@ -195,11 +203,15 @@ jobs:
             live-yahoo
             --feed "$FEED"
             --tickers "$TICKERS"
-            --batch-size 50
+            --batch-size 80
             --workers 24
             --state-file runs/live_seen_alerts.json
             --alert-log runs/live_alerts.jsonl
           )
+
+          if [ "$LIVE_INTRABAR" = "false" ]; then
+            ARGS+=(--no-live-intrabar)
+          fi
 
           if [ "$DRY_RUN" = "true" ]; then
             ARGS+=(--dry-run)
