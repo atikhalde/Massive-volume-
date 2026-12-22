@@ -638,10 +638,15 @@ def generate_pdf_report(
         if getattr(config, "max_trades_per_day", None)
         else ""
     )
+    sl_cap_note = (
+        f" (capped <= {config.max_sl_pct * 100:.1f}%)"
+        if getattr(config, "max_sl_pct", None)
+        else ""
+    )
     cfg_rows = [
         ["Rule / Parameter", "Setting", "Rule / Parameter", "Setting"],
         ["Entry Rule", entry_mode_lbl, "Volume / Dryness", rvol_label],
-        ["Stop Loss (SL)", f"Signal {getattr(config, 'sl_mode', 'candle_low')} - {config.sl_buffer_pct * 100:.2f}%", "Min Turnover / Vol", turnover_label],
+        ["Stop Loss (SL)", f"Signal {getattr(config, 'sl_mode', 'candle_low')} - {config.sl_buffer_pct * 100:.2f}%{sl_cap_note}", "Min Turnover / Vol", turnover_label],
         ["TP1 & Runner", tp1_lbl, "Breakout & Coil", f"{config.breakout_lookback}b (+{config.breakout_buffer_pct * 100:.1f}%{coil_note}{vwap_cap_note})"],
         ["Trailing Target", trail_mode, "Candle Quality", candle_label],
         ["Fast-Move / EOD", f"{timeout_lbl} | EOD {eod_label}", "Trend & Window", f"{trend_label} | {window_label}{cap_lbl}"],

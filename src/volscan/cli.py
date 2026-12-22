@@ -37,6 +37,10 @@ def config_from_args(args) -> StrategyConfig:
         min_close=args.min_price,
         min_volume=args.min_volume,
         min_turnover=args.min_turnover,
+        min_avg_daily_turnover_cr=(args.min_avg_daily_turnover if (args.min_avg_daily_turnover and args.min_avg_daily_turnover > 0) else None),
+        max_day_gain_from_prev_close_pct=round(args.max_day_gain / 100.0, 8) if (args.max_day_gain and args.max_day_gain > 0) else None,
+        intraday_only_universe=not args.include_non_intraday,
+        min_circuit_band_pct=args.min_circuit_band,
         breakout_buffer_pct=args.breakout_buffer / 100.0,
         min_body_pct=args.min_body / 100.0,
         max_body_pct=(args.max_body / 100.0) if (args.max_body and args.max_body > 0) else None,
@@ -68,6 +72,8 @@ def config_from_args(args) -> StrategyConfig:
         entry_mode=args.entry_mode,
         sl_mode=args.sl_mode,
         sl_buffer_pct=args.sl_buffer / 100.0,
+        max_sl_pct=round(args.max_sl / 100.0, 8) if (args.max_sl and args.max_sl > 0) else None,
+        max_entry_slippage_pct=round(max(0.0, args.max_entry_slippage / 100.0), 8),
         tp1_rr=args.tp1_rr,
         tp1_partial_pct=args.tp1_partial,
         trail_ema_period=args.trail_ema,
@@ -80,7 +86,7 @@ def config_from_args(args) -> StrategyConfig:
         max_hold_bars=(args.max_hold_bars if (args.max_hold_bars and args.max_hold_bars > 0) else None),
         max_trades_per_day=(args.max_trades_per_day if (args.max_trades_per_day and args.max_trades_per_day > 0) else None),
         enforce_entry_risk_cap=not args.no_enforce_entry_risk_cap,
-        eod_time=args.eod_time,
+        eod_time=(args.eod_time or None),
         round_trip_cost_bps=args.cost_bps,
     )
 
@@ -104,9 +110,13 @@ def add_strategy_args(parser: argparse.ArgumentParser) -> None:
         default=0.65,
         help="Dry-base filter: prior dry-days avg daily vol <= ratio * 20d avg (default 0.65; 0 to disable)",
     )
-    parser.add_argument("--min-price", type=float, default=10.0, help="Ignore prices below this value (default ₹10)")
+    parser.add_argument("--min-price", type=float, default=20.0, help="Ignore prices below this value (default ₹20; avoids wide tick-spread penny traps)")
     parser.add_argument("--min-volume", type=float, default=0.0, help="Min candle share volume (default 0; liquidity enforced via --min-turnover)")
     parser.add_argument("--min-turnover", type=float, default=10000000.0, help="Min candle rupee turnover (default ₹1.0 Crore)")
+    parser.add_argument("--min-avg-daily-turnover", type=float, default=0.50, help="Min 20d avg daily turnover in ₹ Cr (default 0.50 Cr; 0 to disable)")
+    parser.add_argument("--max-day-gain", type=float, default=14.0, help="Max intraday gain %% vs prior completed close (default 14.0%%; avoids upper-circuit MIS blocks; 0 to disable)")
+    parser.add_argument("--min-circuit-band", type=float, default=10.0, help="Min NSE daily price band %% for intraday universe (default 10.0%%; drops 2%% & 5%% band stocks)")
+    parser.add_argument("--include-non-intraday", action="store_true", help="Include non-intraday/T2T/ASM/tight-band stocks in universe (not recommended for algo)")
     parser.add_argument("--breakout-buffer", type=float, default=1.5, help="Breakout margin in percent (default 1.5%%)")
     parser.add_argument("--min-body", type=float, default=1.5, help="Min explosive green candle body %% (default 1.5%%)")
     parser.add_argument("--max-body", type=float, default=0.0, help="Optional max candle body %% cap (default 0 = disabled)")
@@ -155,6 +165,18 @@ def add_strategy_args(parser: argparse.ArgumentParser) -> None:
         type=float,
         default=0.02,
         help="Stop-loss buffer below entry candle low in percent (default 0.02%%)",
+    )
+    parser.add_argument(
+        "--max-sl",
+        type=float,
+        default=2.5,
+        help="Hybrid SL cap in percent: keep structural candle_low when <= cap, smoothly cap oversized candles at cap (default 2.5%%; 0 to disable)",
+    )
+    parser.add_argument(
+        "--max-entry-slippage",
+        type=float,
+        default=0.35,
+        help="Protective buy-limit cap %% above signal entry price for live orders/alerts (default 0.35%%)",
     )
     parser.add_argument(
         "--tp1-rr",
@@ -227,8 +249,8 @@ def add_strategy_args(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument(
         "--eod-time",
-        default=None,
-        help="Optional HH:MM EOD exit cutoff (defaults to last bar of each session)",
+        default="15:10",
+        help="Mandatory intraday EOD exit HH:MM IST (default 15:10, 5m before Dhan 15:15 RMS square-off & NSE CAS; empty to use last bar)",
     )
     parser.add_argument("--cost-bps", type=float, default=20.0, help="Round-trip costs in basis points")
 
@@ -495,7 +517,9 @@ def cmd_download_yahoo(args) -> int:
     tickers: list[str] = []
     if args.all_nse or (args.tickers and args.tickers.strip().upper() == "ALL"):
         all_syms, source = fetch_nse_all_symbols(
-            fallback_file=args.symbols_file or "config/symbols.txt"
+            fallback_file=args.symbols_file or "config/symbols.txt",
+            intraday_only=not args.include_non_intraday,
+            min_price_band_pct=args.min_circuit_band,
         )
         print(f"Loaded NSE universe from {source}", flush=True)
         tickers.extend(all_syms)
@@ -774,9 +798,11 @@ def build_parser() -> argparse.ArgumentParser:
     diag.set_defaults(func=cmd_diagnose_symbol)
 
     download = sub.add_parser("download-yahoo", help="Download Yahoo Finance history to CSV (backtest research only)")
-    download.add_argument("--all-nse", action="store_true", help="Download all active NSE EQ symbols (official NSE EQUITY_L.csv with fallback)")
-    download.add_argument("--tickers", default="", help="Comma-separated NSE symbols, or 'ALL' for full NSE universe")
+    download.add_argument("--all-nse", action="store_true", help="Download intraday-supported NSE EQ symbols (excludes T2T/BE/BZ/ASM/GSM/2-5%% bands)")
+    download.add_argument("--tickers", default="", help="Comma-separated NSE symbols, or 'ALL' for full intraday-safe NSE universe")
     download.add_argument("--symbols-file", default=None, help="Optional file with one NSE symbol per line")
+    download.add_argument("--min-circuit-band", type=float, default=10.0, help="Min NSE daily price band %% (default 10.0%%; drops 2%% & 5%% circuit stocks)")
+    download.add_argument("--include-non-intraday", action="store_true", help="Include non-intraday/T2T/ASM/tight-band stocks in download")
     download.add_argument("--max-symbols", type=int, default=0, help="Optional cap on number of symbols (0 = no cap)")
     download.add_argument("--batch-size", type=int, default=0, help="Yahoo download batch size (0 = auto: 40 intraday, 80 daily)")
     download.add_argument("--years", type=float, default=None, help="Lookback years from today (e.g. 5 for 5-year 1d history)")

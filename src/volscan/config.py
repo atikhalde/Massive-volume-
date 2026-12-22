@@ -25,9 +25,13 @@ class StrategyConfig:
     min_vol_accel_ratio: float = 1.5                      # When require_two_bar_escalation=True: cur vol >= X * prev vol
     prev_bar_min_rvol: float = 3.0                        # When require_two_bar_escalation=True: prev ignition bar rvol >= X
     enable_early_escalation_track: bool = True            # Dual-track: also fire Track A (2-Bar Coiled Escalation at T0+1 CLOSE — 1 bar earlier!)
-    min_close: float = 10.0                # Ignore sub-₹10 penny stocks
+    min_close: float = 20.0                # Ignore sub-₹20 penny stocks (avoids wide tick-spread slippage > 0.25%/tick)
     min_volume: float = 0.0                # Liquidity enforced via min_turnover so ₹400+ stocks aren't penalized
     min_turnover: float = 10_000_000.0     # Minimum candle rupee turnover (₹1.0 Crore institutional surge)
+    min_avg_daily_turnover_cr: float | None = 0.50  # Min 20d avg daily turnover ₹0.50 Cr (blocks dead illiquid microcaps)
+    max_day_gain_from_prev_close_pct: float | None = 0.14  # Block entries already > +14% vs prev close (avoids 15-20% upper-circuit MIS blocks)
+    intraday_only_universe: bool = True    # Exclude all non-intraday stocks (T2T/BE/BZ/ASM/GSM/ESM/2%-5% circuit bands)
+    min_circuit_band_pct: float = 10.0     # Minimum NSE daily price band % (drops 2% & 5% circuit-locked stocks; keeps 10%, 20% & F&O No-Band)
     breakout_buffer_pct: float = 0.015     # Decisive breakout: close clears prior 12-bar high & Day High by >= 1.5%
     min_body_pct: float = 0.015            # Explosive green body: (close - open) / open >= 1.5%
     max_body_pct: float | None = None      # Do not cap explosive green breakout candles
@@ -68,10 +72,12 @@ class StrategyConfig:
     max_vwap_ext_pct: float | None = 0.035 # Avoid chasing candles already > 3.5% extended above VWAP
     atr_period: int = 14
 
-    # Execution & Fast 5-15 Bar Quick-Move Risk Rules (confirm_high, candle_low SL, BE @ +1R, 12-bar momentum timeout, max 3/day)
+    # Execution & Fast 5-15 Bar Quick-Move Risk Rules (confirm_high, Hybrid 2.5% SL cap, BE @ +1R, 12-bar timeout, 15:10 EOD, max 3/day)
     entry_mode: str = "confirm_high"       # 'confirm_high' (next bar breaks signal high), 'close', or 'pullback_mid'
     sl_mode: str = "candle_low"            # 'candle_low' (proven best), 'candle_mid', or 'ema9'
     sl_buffer_pct: float = 0.0002          # 0.02% buffer below signal candle low
+    max_sl_pct: float | None = 0.025       # Hybrid SL cap: keep structural candle_low when <= 2.5%, cap oversized bars at 2.5%
+    max_entry_slippage_pct: float = 0.0035 # Protective buy-limit cap (+0.35% above signal entry) for live algo orders
     tp1_rr: float = 2.0                    # TP1 threshold at 1:2 risk-to-reward to arm EMA9 trailing
     tp1_partial_pct: float = 0.0           # 0.0 = trail 100% on EMA9 after TP1 for maximum rocket capture (e.g. +8.8% SIGACHI)
     trail_ema_period: int = 9              # Trail runner until any 5m candle closes below EMA9
@@ -83,8 +89,8 @@ class StrategyConfig:
     momentum_min_r: float = 1.0            # Minimum favorable excursion (in R) required within momentum_timeout_bars
     max_hold_bars: int | None = None       # Optional hard max holding bars cap (None = let confirmed rockets ride EMA9)
     max_trades_per_day: int | None = 3     # Chronological cap per session (1-3 max daily SIGACHI-type trades)
-    enforce_entry_risk_cap: bool = True    # Enforce actual (entry_price - stop_price)/entry_price <= max_risk_pct
-    eod_time: str | None = None            # Optional HH:MM EOD exit cutoff (None = last bar of session)
+    enforce_entry_risk_cap: bool = True    # Enforce actual (entry_price - raw_stop_price)/entry_price <= max_risk_pct
+    eod_time: str | None = "15:10"         # Mandatory intraday exit 5m BEFORE Dhan 15:15 RMS square-off & NSE CAS auction
     round_trip_cost_bps: float = 20.0
 
 

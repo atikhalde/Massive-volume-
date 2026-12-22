@@ -110,6 +110,7 @@ def add_features(bars: pd.DataFrame, config) -> pd.DataFrame:
     prev_d_close = by_sym_day["session_close"].shift(1)
     prev_6d_close = by_sym_day["session_close"].shift(6)
     prev_11d_close = by_sym_day["session_close"].shift(11)
+    daily_vol["prev_day_close"] = prev_d_close
     daily_vol["prior_5d_return_pct"] = (prev_d_close - prev_6d_close) / prev_6d_close.replace(0, np.nan)
     daily_vol["prior_10d_return_pct"] = (prev_d_close - prev_11d_close) / prev_11d_close.replace(0, np.nan)
     d_ema10 = by_sym_day["session_close"].transform(lambda s: s.shift(1).ewm(span=10, adjust=False).mean())
@@ -124,6 +125,7 @@ def add_features(bars: pd.DataFrame, config) -> pd.DataFrame:
                 "symbol",
                 "timeframe",
                 "session",
+                "prev_day_close",
                 "recent_daily_vol",
                 "baseline_daily_vol",
                 "prior_vol_dry_ratio",
@@ -142,6 +144,9 @@ def add_features(bars: pd.DataFrame, config) -> pd.DataFrame:
     by_symbol = df.groupby(gkeys, sort=False, group_keys=False)
     df["bar_vol_pct_of_daily"] = df["volume"] / df["baseline_daily_vol"].replace(0, np.nan)
     df["bar_vol_pct_of_recent_daily"] = df["volume"] / df["recent_daily_vol"].replace(0, np.nan)
+    df["day_gain_from_prev_close_pct"] = (
+        (df["close"] - df["prev_day_close"]) / df["prev_day_close"].replace(0, np.nan)
+    )
 
     # Candle expansion & quality metrics (prevents flat dojis and upper-wick fakeouts)
     candle_range = (df["high"] - df["low"]).replace(0, np.nan)
@@ -426,6 +431,20 @@ def qualify_signals(features: pd.DataFrame, config) -> pd.Series:
     if max_adt is not None and max_adt > 0 and "avg_daily_turnover_cr" in features.columns:
         valid &= (~has_multiday_hist) | (
             features["avg_daily_turnover_cr"].notna() & features["avg_daily_turnover_cr"].le(max_adt)
+        )
+    min_adt = getattr(config, "min_avg_daily_turnover_cr", None)
+    if min_adt is not None and min_adt > 0 and "avg_daily_turnover_cr" in features.columns:
+        is_intraday_adt = ~features["timeframe"].astype(str).str.lower().isin(MULTIDAY_TIMEFRAMES)
+        valid &= (~is_intraday_adt) | (~has_multiday_hist) | (
+            features["avg_daily_turnover_cr"].notna() & features["avg_daily_turnover_cr"].ge(min_adt)
+        )
+    max_day_gain = getattr(config, "max_day_gain_from_prev_close_pct", None)
+    if max_day_gain is not None and max_day_gain > 0 and "day_gain_from_prev_close_pct" in features.columns:
+        is_intraday_dg = ~features["timeframe"].astype(str).str.lower().isin(MULTIDAY_TIMEFRAMES)
+        has_prev_day = session_count >= 2
+        valid &= (~is_intraday_dg) | (~has_prev_day) | (
+            features["day_gain_from_prev_close_pct"].isna()
+            | features["day_gain_from_prev_close_pct"].le(max_day_gain)
         )
     max_p5r = getattr(config, "max_prior_5d_return_pct", None)
     if max_p5r is not None and "prior_5d_return_pct" in features.columns:
