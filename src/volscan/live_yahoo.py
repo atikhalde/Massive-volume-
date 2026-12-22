@@ -695,11 +695,12 @@ class YahooLiveScanner:
             rank = self.dedupe.record_daily_alert(session_str)
             self.session_alerts_fired += 1
 
+        dispatch_ts = self.clock()
         latency_s: float | None = None
         if running_elapsed_s is not None:
             latency_s = -max(0.0, 300.0 - float(running_elapsed_s))
         elif boundary_ist is not None:
-            latency_s = max(0.0, (self.clock() - boundary_ist).total_seconds())
+            latency_s = max(0.0, (dispatch_ts - boundary_ist).total_seconds())
 
         self._append_alert_log(sig, rank, latency_s)
 
@@ -709,6 +710,7 @@ class YahooLiveScanner:
             max_trades_per_day=self.config.max_trades_per_day,
             latency_s=latency_s if running_elapsed_s is None else None,
             running_elapsed_s=running_elapsed_s,
+            sent_at=dispatch_ts,
         )
         print("\n" + msg + "\n", flush=True)
 
@@ -739,7 +741,7 @@ class YahooLiveScanner:
                 if live_px is not None and trigger_px < live_px <= trigger_px * 1.02:
                     if not self.dedupe.first_confirm_trigger(sig):
                         return
-                    msg = format_confirm_high_trigger(sig, live_px)
+                    msg = format_confirm_high_trigger(sig, live_px, sent_at=self.clock())
                     print("\n" + msg + "\n", flush=True)
                     if self.notifier and not self.dry_run:
                         self.notifier.send_async(msg)

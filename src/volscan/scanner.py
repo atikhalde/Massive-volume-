@@ -183,8 +183,13 @@ def format_alert(
     max_trades_per_day: int | None = None,
     latency_s: float | None = None,
     running_elapsed_s: float | None = None,
+    sent_at: datetime | None = None,
 ) -> str:
+    from zoneinfo import ZoneInfo
+
     ts = signal.timestamp.strftime("%Y-%m-%d %H:%M")
+    sent_dt = sent_at or datetime.now(ZoneInfo("Asia/Kolkata")).replace(tzinfo=None)
+    sent_str = sent_dt.strftime("%Y-%m-%d %H:%M:%S IST")
     is_early = signal.track == "early_2bar_close"
     is_running = running_elapsed_s is not None
     if is_running:
@@ -208,6 +213,7 @@ def format_alert(
         header,
         f"Symbol: {signal.symbol} ({signal.timeframe}){rank_str}",
         candle_line,
+        f"Alert Sent: {sent_str}",
     ]
 
     if signal.entry_price is not None and signal.stop_price is not None and signal.tp1_price is not None:
@@ -255,12 +261,22 @@ def format_alert(
     return "\n".join(lines)
 
 
-def format_confirm_high_trigger(signal: Signal, live_price: float) -> str:
+def format_confirm_high_trigger(
+    signal: Signal,
+    live_price: float,
+    *,
+    sent_at: datetime | None = None,
+) -> str:
     """Instant secondary ping when a Track B Core signal breaks above its signal candle high."""
 
+    from zoneinfo import ZoneInfo
+
     ts = signal.timestamp.strftime("%H:%M")
+    sent_dt = sent_at or datetime.now(ZoneInfo("Asia/Kolkata")).replace(tzinfo=None)
+    sent_str = sent_dt.strftime("%Y-%m-%d %H:%M:%S IST")
     return (
         f"✅ CORE CONFIRM-HIGH TRIGGERED: {signal.symbol}\n"
+        f"Alert Sent: {sent_str}\n"
         f"Live Price: ₹{live_price:.2f} broke above {ts} Signal High ₹{signal.entry_price or signal.close:.2f}\n"
         f"SL: ₹{signal.stop_price:.2f} | TP1 (1:2): ₹{signal.tp1_price:.2f} | BE @ +1R: ₹{signal.be_price:.2f}\n"
         f"Chart: https://www.tradingview.com/chart/?symbol=NSE:{signal.symbol}"
