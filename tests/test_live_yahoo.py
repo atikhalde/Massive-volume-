@@ -663,6 +663,79 @@ def test_active_entry_window_and_nse_holiday_detection(tmp_path: Path):
     assert s_net.check_nse_holiday(date(2026, 12, 22)) is False
 
 
+def test_running_candle_intrabar_alert_fires_early_and_never_duplicates_at_close(tmp_path: Path):
+    from volscan.live_yahoo import filter_bars_for_scan
+
+    df_5m, df_1d = _build_synthetic_22d_dataset("LIVEB")
+    bar_start = df_5m["timestamp"].iloc[-1].to_pydatetime()  # 11:10:00
+    boundary = bar_start + timedelta(minutes=5)               # 11:15:00
+
+    # 1. At +30s (<60s min_forming_elapsed_s): forming bar is excluded
+    too_early = filter_bars_for_scan(
+        df_5m, bar_start + timedelta(seconds=30), include_forming=True, min_forming_elapsed_s=60.0
+    )
+    assert too_early["timestamp"].iloc[-1].to_pydatetime() < bar_start
+
+    # 2. At +125s (2m05s into the running 5m bar, 175s BEFORE close!): forming bar fires live alert!
+    current_time = [bar_start + timedelta(seconds=125)]
+
+    def fake_batch(syms: list[str], *, interval: str = "5m", period: str = "1d"):
+        if interval == "1d":
+            return {s: df_1d for s in syms}
+        if period == "5d":
+            return {s: df_5m.iloc[:-1].copy() for s in syms}
+        return {s: df_5m.copy() for s in syms}
+
+    mock_notifier = MagicMock(spec=TelegramNotifier)
+    scanner = YahooLiveScanner(
+        config=StrategyConfig(max_trades_per_day=3),
+        symbols=["LIVEB"],
+        notifier=mock_notifier,
+        feed="yfinance",
+        live_intrabar=True,
+        min_forming_elapsed_s=60.0,
+        confirm_watch=False,
+        state_path=tmp_path / "ib_seen.json",
+        alert_log_path=tmp_path / "ib_alerts.jsonl",
+        batch_fetcher=fake_batch,
+        clock=lambda: current_time[0],
+    )
+    scanner.prepare_session(session_day=bar_start.date())
+
+    fired_live, _ = scanner.scan_once(expected_bar_ts=bar_start, boundary_ist=boundary, include_forming=True)
+    assert [s.symbol for s in fired_live] == ["LIVEB"]
+    assert mock_notifier.send_async.call_count == 1
+    assert "LIVEB" in scanner.hot_symbols
+    # Immutable completed RAM buffer must NOT permanently store the unfinished running bar
+    assert scanner.buffers["LIVEB"]["timestamp"].iloc[-1].to_pydatetime() < bar_start
+
+    msg = mock_notifier.send_async.call_args_list[0].args[0]
+    assert "RUNNING CANDLE BREAKOUT" in msg
+    assert "RUNNING 2m05s / 5m00s" in msg
+    assert "Early live alert: 175s BEFORE candle close" in msg
+
+    # 3. At candle close (+0.3s after 11:15:00): MUST NOT send a duplicate alert!
+    current_time[0] = boundary + timedelta(milliseconds=300)
+    fired_close, _ = scanner.scan_once(expected_bar_ts=bar_start, boundary_ist=boundary, include_forming=False)
+    assert fired_close == []
+    assert mock_notifier.send_async.call_count == 1
+
+
+def test_hot_symbols_prioritized_in_chunk_one(tmp_path: Path):
+    scanner = YahooLiveScanner(
+        symbols=["AAA", "BBB", "HOT1", "CCC", "HOT2", "DDD"],
+        feed="yfinance",
+        batch_size=3,
+        state_path=tmp_path / "hot.json",
+    )
+    scanner.hot_symbols = {"HOT1", "HOT2"}
+    chunks = scanner._prioritized_chunks(["AAA", "BBB", "HOT1", "CCC", "HOT2", "DDD"])
+    assert chunks[0] == ["HOT1", "HOT2"]
+    assert chunks[1] == ["AAA", "BBB", "CCC"]
+    assert chunks[2] == ["DDD"]
+
+
+
 
 
 

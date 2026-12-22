@@ -654,6 +654,8 @@ def cmd_live_yahoo(args) -> int:
         feed=args.feed,
         workers=args.workers,
         batch_size=args.batch_size,
+        live_intrabar=not args.no_live_intrabar,
+        min_forming_elapsed_s=args.intrabar_min_elapsed,
         prefilter=not args.no_prefilter,
         confirm_watch=not args.no_confirm_watch,
         strict_daily_cap=not args.no_daily_cap,
@@ -801,7 +803,9 @@ def build_parser() -> argparse.ArgumentParser:
     ly.add_argument("--tickers", default="ALL", help="Comma-separated NSE symbols or 'ALL' for full ~2,458 NSE EQ universe")
     ly.add_argument("--symbols-file", default=None, help="Optional file with one NSE symbol per line (overrides --tickers ALL)")
     ly.add_argument("--feed", choices=["yfinance", "yahoo_v8"], default="yfinance", help="Datafeed backend: yfinance (default, CI-safe) or yahoo_v8 (direct JSON)")
-    ly.add_argument("--batch-size", type=int, default=30, help="Micro-batch size for live 5m yfinance polling (default 30)")
+    ly.add_argument("--batch-size", type=int, default=80, help="Batch size for cold symbols during live 5m yfinance polling (default 80; hot symbols always polled first)")
+    ly.add_argument("--no-live-intrabar", action="store_true", help="Disable live running-candle alerts before 5m close (alert only after candle closes)")
+    ly.add_argument("--intrabar-min-elapsed", type=float, default=60.0, help="Min seconds elapsed into a running 5m bar before live intrabar alerts can fire (default 60s)")
     ly.add_argument("--telegram", action="store_true", help="Send instant Telegram alerts via TELEGRAM_BOT_TOKEN & TELEGRAM_CHAT_ID")
     ly.add_argument("--test-telegram", action="store_true", help="Send an immediate Telegram test ping and exit")
     ly.add_argument("--dry-run", action="store_true", help="Print formatted alerts to console without sending Telegram messages")
