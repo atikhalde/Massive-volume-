@@ -117,9 +117,9 @@ def scan_bars(
     features = add_features(prepared, config)
     if daily_context:
         features = _apply_daily_context(features, daily_context)
-    if is_forming and running_elapsed_s is not None:
-        features = _project_running_bar_volume(features, running_elapsed_s)
 
+    # Track B (Core) & Track A (Early 2-Bar) ALWAYS evaluate actual realized unscaled volume
+    # so running-candle alerts maintain 100% zero-fakeout parity with the verified Dual-Track backtest.
     core_valid = qualify_signals(features, config)
     if getattr(config, "enable_early_escalation_track", False):
         early_cfg = build_early_escalation_config(config)
@@ -129,9 +129,12 @@ def scan_bars(
         early_valid = pd.Series(False, index=features.index, dtype=bool)
 
     use_bar1 = bool(bar1_ignition or getattr(config, "enable_bar1_ignition", False))
+    bar1_features = features
     if use_bar1:
+        if is_forming and running_elapsed_s is not None:
+            bar1_features = _project_running_bar_volume(features, running_elapsed_s)
         bar1_cfg = build_bar1_ignition_config(config)
-        bar1_valid = qualify_signals(features, bar1_cfg)
+        bar1_valid = qualify_signals(bar1_features, bar1_cfg)
     else:
         bar1_cfg = None
         bar1_valid = pd.Series(False, index=features.index, dtype=bool)
@@ -141,19 +144,20 @@ def scan_bars(
         last_idx = features.index[-1]
         if not bool(valid.loc[last_idx]):
             return []
-        rows = features.loc[[last_idx]]
+        idxs = [last_idx]
     else:
-        rows = features.loc[valid]
+        idxs = list(features.index[valid])
 
     signals: list[Signal] = []
     sl_buf = float(config.sl_buffer_pct)
     tp1_rr = float(config.tp1_rr)
     be_r = config.be_trigger_r
 
-    for idx, row in rows.iterrows():
+    for idx in idxs:
         is_early = bool(early_valid.loc[idx])
         is_core = bool(core_valid.loc[idx])
         is_bar1 = (not is_early) and (not is_core) and bool(bar1_valid.loc[idx])
+        row = bar1_features.loc[idx] if is_bar1 else features.loc[idx]
 
         if is_early:
             track = "early_2bar_close"
@@ -320,8 +324,8 @@ def format_alert(
     else:
         lines.append(f"Close: ₹{signal.close:.2f}")
 
-    # Compact microstructure proof line
-    rvol_lbl = "RVOL(pace)" if is_running else "RVOL"
+    # Compact microstructure proof line (only running Bar-1 Ignition uses pace-projected RVOL)
+    rvol_lbl = "RVOL(pace)" if (is_running and is_bar1) else "RVOL"
     metrics_parts = [f"{rvol_lbl}: {signal.relative_volume:.1f}x"]
     if signal.turnover_cr is not None:
         metrics_parts.append(f"Turn: ₹{signal.turnover_cr:.2f}Cr")

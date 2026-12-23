@@ -460,6 +460,20 @@ def cmd_anti_failure_sweep(args) -> int:
     return 0
 
 
+def cmd_monster_override_sweep(args) -> int:
+    from .forensic import run_monster_override_sweep
+
+    bars = pd.read_csv(args.csv)
+    if args.timeframe:
+        if "timeframe" in bars.columns:
+            bars = bars[bars["timeframe"].astype(str) == args.timeframe]
+        else:
+            bars["timeframe"] = args.timeframe
+    res = run_monster_override_sweep(bars, args.out)
+    print(f"Monster override sweep saved to {args.out} ({len(res['variants'])} variants across {res['symbols_evaluated']} symbols)")
+    return 0
+
+
 def cmd_diagnose_symbol(args) -> int:
     from .forensic import diagnose_symbol_session
 
@@ -681,7 +695,7 @@ def cmd_live_yahoo(args) -> int:
         workers=args.workers,
         batch_size=args.batch_size,
         live_intrabar=not args.no_live_intrabar,
-        bar1_ignition=not args.no_bar1_ignition,
+        bar1_ignition=bool(getattr(args, "bar1_ignition", False)) and (not bool(getattr(args, "no_bar1_ignition", False))),
         min_forming_elapsed_s=args.intrabar_min_elapsed,
         prefilter=not args.no_prefilter,
         confirm_watch=not args.no_confirm_watch,
@@ -789,6 +803,12 @@ def build_parser() -> argparse.ArgumentParser:
     afsweep.add_argument("--timeframe", default="5m")
     afsweep.add_argument("--out", default="reports/latest/anti_failure_sweep.json")
     afsweep.set_defaults(func=cmd_anti_failure_sweep)
+
+    msweep = sub.add_parser("monster-override-sweep", help="Full-NSE sweep of News/Monster Reversal dry-ratio overrides & Bar-1 Ignition")
+    msweep.add_argument("--csv", required=True, help="Historical OHLCV CSV path")
+    msweep.add_argument("--timeframe", default="5m")
+    msweep.add_argument("--out", default="reports/latest/monster_override_sweep.json")
+    msweep.set_defaults(func=cmd_monster_override_sweep)
 
     diag = sub.add_parser("diagnose-symbol", help="Per-bar, per-filter Track A & Track B audit for a specific symbol and session")
     diag.add_argument("--csv", required=True, help="Historical OHLCV CSV path")
