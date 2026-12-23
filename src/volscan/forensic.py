@@ -1275,22 +1275,40 @@ def diagnose_symbol_session(
     end_slot: str = "13:15",
     out_json: str | Path | None = None,
 ) -> dict:
-    """Exact per-bar, per-filter audit for Track A (early_2bar_close) & Track B (core_confirm_high)."""
+    """Exact per-bar, per-filter audit for Track 0 (bar1_ignition), Track A (early_2bar_close) & Track B (core_confirm_high)."""
 
-    from .config import build_early_escalation_config
-    from .nse_universe import fetch_nse_all_symbols
+    from .config import build_bar1_ignition_config, build_early_escalation_config
+    from .nse_universe import fetch_nse_all_symbols, fetch_nse_intraday_universe
 
     sym = symbol.upper().strip()
     base = StrategyConfig()
     early = build_early_escalation_config(base)
+    bar1 = build_bar1_ignition_config(base)
 
     in_nse_all = None
     nse_source = None
+    in_intraday_universe = None
+    intraday_source = None
+    intraday_meta = None
     try:
         all_syms, nse_source = fetch_nse_all_symbols(fallback_file="config/symbols.txt")
         in_nse_all = sym in set(all_syms)
     except Exception as exc:
         nse_source = f"error:{exc}"
+    try:
+        uni_syms, meta_map, intraday_source = fetch_nse_intraday_universe(fallback_file="config/symbols.txt")
+        in_intraday_universe = sym in set(uni_syms)
+        m_obj = meta_map.get(sym)
+        if m_obj is not None:
+            intraday_meta = {
+                "series": m_obj.series,
+                "band_pct": m_obj.band_pct,
+                "asm_gsm_flag": m_obj.asm_gsm_flag,
+                "tick_size": m_obj.tick_size,
+                "security_id": m_obj.security_id,
+            }
+    except Exception as exc:
+        intraday_source = f"error:{exc}"
 
     sub = bars[bars["symbol"].astype(str).str.upper().str.strip() == sym].copy()
     if len(sub) == 0:
@@ -1312,6 +1330,7 @@ def diagnose_symbol_session(
 
     core_pass = qualify_signals(feat, base)
     early_pass = qualify_signals(feat, early)
+    bar1_pass = qualify_signals(feat, bar1)
 
     def _fval(v):
         if v is None or (isinstance(v, (float, np.floating)) and (np.isnan(v) or np.isinf(v))):
@@ -1371,6 +1390,11 @@ def diagnose_symbol_session(
             add_chk("bar_vol_pct_of_5d_daily", pd.notna(row["bar_vol_pct_of_recent_daily"]) and row["bar_vol_pct_of_recent_daily"] >= cfg.min_bar_vol_pct_of_recent_daily, row["bar_vol_pct_of_recent_daily"], f">={cfg.min_bar_vol_pct_of_recent_daily:.2f}")
         if cfg.max_avg_daily_turnover_cr is not None:
             add_chk("avg_daily_turnover_cr", pd.notna(row["avg_daily_turnover_cr"]) and row["avg_daily_turnover_cr"] <= cfg.max_avg_daily_turnover_cr, row["avg_daily_turnover_cr"], f"<={cfg.max_avg_daily_turnover_cr:.1f}Cr")
+        if cfg.min_avg_daily_turnover_cr is not None:
+            add_chk("min_avg_daily_turnover_cr", pd.notna(row["avg_daily_turnover_cr"]) and row["avg_daily_turnover_cr"] >= cfg.min_avg_daily_turnover_cr, row["avg_daily_turnover_cr"], f">={cfg.min_avg_daily_turnover_cr:.2f}Cr")
+        if cfg.max_day_gain_from_prev_close_pct is not None:
+            dg = row.get("day_gain_from_prev_close_pct", np.nan)
+            add_chk("max_day_gain_pct", pd.isna(dg) or dg <= cfg.max_day_gain_from_prev_close_pct, dg, f"<={cfg.max_day_gain_from_prev_close_pct:.2f}")
         if cfg.min_prev_day_range_pct is not None:
             add_chk("prev_day_range_pct", pd.notna(row["prev_day_range_pct"]) and row["prev_day_range_pct"] >= cfg.min_prev_day_range_pct, row["prev_day_range_pct"], f">={cfg.min_prev_day_range_pct:.4f}")
         if cfg.min_prior_10d_return_pct is not None:
@@ -1424,14 +1448,19 @@ def diagnose_symbol_session(
             "ema15": _fval(row["ema15"]),
             "core_qualify": bool(core_pass.loc[idx]),
             "early_qualify": bool(early_pass.loc[idx]),
+            "bar1_qualify": bool(bar1_pass.loc[idx]),
             "core_audit": _audit_row(row, base, "core_confirm_high"),
             "early_audit": _audit_row(row, early, "early_2bar_close"),
+            "bar1_audit": _audit_row(row, bar1, "bar1_ignition"),
         })
 
     out = {
         "symbol": sym,
         "in_nse_all": in_nse_all,
         "nse_source": nse_source,
+        "in_intraday_universe": in_intraday_universe,
+        "intraday_source": intraday_source,
+        "intraday_meta": intraday_meta,
         "rows_loaded": int(len(feat)),
         "sessions_count": len(sessions),
         "first_session": sessions[0],

@@ -44,6 +44,21 @@ on:
           - "failed_audit"
           - "anti_failure_sweep"
           - "diagnose_symbol"
+      diagnose_date:
+        description: "Target session YYYY-MM-DD for diagnose_symbol mode (empty = latest session)"
+        required: false
+        default: ""
+        type: string
+      diagnose_start:
+        description: "Start HH:MM IST window for diagnose_symbol mode"
+        required: false
+        default: "09:45"
+        type: string
+      diagnose_end:
+        description: "End HH:MM IST window for diagnose_symbol mode"
+        required: false
+        default: "11:30"
+        type: string
       csv_path:
         description: "Optional repo CSV path (e.g. 5-year 5m broker CSV; skips Yahoo download when set)"
         required: false
@@ -191,6 +206,9 @@ jobs:
       INPUT_TP1_RR_GRID: ${{ inputs.tp1_rr_grid || '1.5,2.0,3.0' }}
       INPUT_TP1_PARTIAL_GRID: ${{ inputs.tp1_partial_grid || '0.0,0.5,1.0' }}
       INPUT_TRAIL_EMA_GRID: ${{ inputs.trail_ema_grid || '9,15,20' }}
+      INPUT_DIAGNOSE_DATE: ${{ inputs.diagnose_date || '' }}
+      INPUT_DIAGNOSE_START: ${{ inputs.diagnose_start || '09:45' }}
+      INPUT_DIAGNOSE_END: ${{ inputs.diagnose_end || '11:30' }}
 
     steps:
       - name: Checkout repository
@@ -244,12 +262,16 @@ jobs:
               --out runs/engine/anti_failure_sweep.json
             ls -lh runs/engine/anti_failure_sweep.json
           elif [ "$INPUT_MODE" = "diagnose_symbol" ]; then
+            DIAG_DATE_FLAG=()
+            if [ -n "$INPUT_DIAGNOSE_DATE" ]; then
+              DIAG_DATE_FLAG=(--date "$INPUT_DIAGNOSE_DATE")
+            fi
             volscan diagnose-symbol \
               --csv runs/engine/ohlcv.csv \
               --symbol "$INPUT_SYMBOLS" \
-              --date 2026-12-21 \
-              --start 11:45 \
-              --end 13:15 \
+              "${DIAG_DATE_FLAG[@]}" \
+              --start "$INPUT_DIAGNOSE_START" \
+              --end "$INPUT_DIAGNOSE_END" \
               --timeframe "$INPUT_INTERVAL" \
               --out runs/engine/symbol_diagnosis.json
             ls -lh runs/engine/symbol_diagnosis.json
