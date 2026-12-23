@@ -695,7 +695,7 @@ def cmd_live_yahoo(args) -> int:
         workers=args.workers,
         batch_size=args.batch_size,
         live_intrabar=not args.no_live_intrabar,
-        bar1_ignition=not args.no_bar1_ignition,
+        bar1_ignition=bool(getattr(args, "bar1_ignition", False)) and (not bool(getattr(args, "no_bar1_ignition", False))),
         min_forming_elapsed_s=args.intrabar_min_elapsed,
         prefilter=not args.no_prefilter,
         confirm_watch=not args.no_confirm_watch,

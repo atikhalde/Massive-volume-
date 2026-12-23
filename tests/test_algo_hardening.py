@@ -587,3 +587,58 @@ def test_bar1_ignition_default_off_in_backtest_and_works_when_opted_in():
     assert trades_bar1.iloc[0]["signal_track"] == "bar1_ignition"
     assert trades_bar1.iloc[0]["entry_price"] == pytest.approx(206.0)
 
+
+def test_production_defaults_keep_v00_dual_track_and_block_bar1_and_projected_track_ab_fakeouts(tmp_path: Path):
+    """Verify V00 verified Dual-Track defaults: bar1_ignition OFF, dry<=0.65x strictly ON, and Track A/B never pace-projected."""
+    from unittest.mock import MagicMock
+
+    from volscan.cli import build_parser
+    from volscan.live_yahoo import YahooLiveScanner
+    from volscan.notifier import TelegramNotifier
+
+    # 1) StrategyConfig defaults: bar1 OFF & Monster Reversal Override OFF (dry <= 0.65x strictly enforced)
+    cfg = StrategyConfig()
+    assert cfg.enable_bar1_ignition is False
+    assert cfg.max_prior_vol_ratio == pytest.approx(0.65)
+    assert cfg.dry_override_min_rvol is None
+    assert cfg.dry_override_min_turnover is None
+
+    # 2) YahooLiveScanner & CLI defaults: bar1_ignition OFF by default, opt-in via --bar1-ignition
+    scanner = YahooLiveScanner(
+        config=cfg,
+        symbols=["RELIANCE"],
+        notifier=MagicMock(spec=TelegramNotifier),
+        state_path=tmp_path / "seen.json",
+        alert_log_path=tmp_path / "alerts.jsonl",
+    )
+    assert scanner.bar1_ignition is False
+    assert scanner.live_intrabar is True
+
+    parser = build_parser()
+    ly_default = parser.parse_args(["live-yahoo"])
+    assert ly_default.bar1_ignition is False
+    ly_optin = parser.parse_args(["live-yahoo", "--bar1-ignition"])
+    assert ly_optin.bar1_ignition is True
+
+    # 3) Workflow live_scanner.yml defaults bar1_ignition to false & only passes --bar1-ignition on opt-in
+    wf_txt = Path(".github/workflows/live_scanner.yml").read_text(encoding="utf-8")
+    b1_block = wf_txt.split("bar1_ignition:")[1][:300]
+    assert "default: false" in b1_block
+    assert 'BAR1_IGNITION="${{ github.event.inputs.bar1_ignition || \'false\' }}"' in wf_txt
+    assert 'if [ "$BAR1_IGNITION" = "true" ]; then' in wf_txt
+
+    # 4) Track A & Track B NEVER pace-project partial running volume (zero projected fakeouts)
+    df_bar1, daily_ctx = _make_oswalpumps_coil_session()
+    # Even at +45s (5x projection scale), a 3.2x RVOL bar must NOT be projected into a 16x Core/Early signal
+    sigs_default = scan_bars(
+        df_bar1,
+        StrategyConfig(),
+        daily_context=daily_ctx,
+        last_bar_only=True,
+        is_forming=True,
+        running_elapsed_s=45.0,
+        bar1_ignition=False,
+    )
+    assert sigs_default == []
+
+

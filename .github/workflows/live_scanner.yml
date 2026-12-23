@@ -56,9 +56,9 @@ on:
         default: true
         type: boolean
       bar1_ignition:
-        description: 'Alert on the 1st running accumulation candle out of a tight coil with VWAP<=2.5% anti-chase cap (recommended)'
+        description: 'OPT-IN ONLY: Alert on 1st running accumulation candle (OFF by default — full-NSE backtest showed V00 Dual-Track 93.75% WR vs 46.15% with Bar-1)'
         required: false
-        default: true
+        default: false
         type: boolean
 
 permissions:
@@ -142,7 +142,7 @@ jobs:
           DRY_RUN="${{ github.event.inputs.dry_run || 'false' }}"
           NO_DAILY_CAP="${{ github.event.inputs.no_daily_cap || 'false' }}"
           LIVE_INTRABAR="${{ github.event.inputs.live_intrabar == '' && 'true' || github.event.inputs.live_intrabar }}"
-          BAR1_IGNITION="${{ github.event.inputs.bar1_ignition == '' && 'true' || github.event.inputs.bar1_ignition }}"
+          BAR1_IGNITION="${{ github.event.inputs.bar1_ignition || 'false' }}"
           MAX_RUNTIME="${{ github.event.inputs.max_runtime_minutes || '240' }}"
           STOP_AFTER="${{ github.event.inputs.stop_after_ist || '' }}"
 
@@ -221,8 +221,8 @@ jobs:
             ARGS+=(--no-live-intrabar)
           fi
 
-          if [ "$BAR1_IGNITION" = "false" ]; then
-            ARGS+=(--no-bar1-ignition)
+          if [ "$BAR1_IGNITION" = "true" ]; then
+            ARGS+=(--bar1-ignition)
           fi
 
           if [ "$DRY_RUN" = "true" ]; then
