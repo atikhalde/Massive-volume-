@@ -416,7 +416,26 @@ def qualify_signals(features: pd.DataFrame, config) -> pd.Series:
             eff_dry = np.fmin(features["prior_vol_dry_ratio"], features["prior_vol_dry_ratio_3d"])
         else:
             eff_dry = features["prior_vol_dry_ratio"]
-        valid &= (~has_multiday_hist) | (eff_dry.notna() & eff_dry.le(max_dry))
+        dry_ok = eff_dry.notna() & eff_dry.le(max_dry)
+        ov_rvol = getattr(config, "dry_override_min_rvol", None)
+        ov_turn = getattr(config, "dry_override_min_turnover", None)
+        ov_early_only = bool(getattr(config, "dry_override_early_only", False))
+        ov_allowed_for_track = (not ov_early_only) or bool(getattr(config, "require_two_bar_escalation", False))
+        if ov_allowed_for_track and ov_rvol is not None and ov_turn is not None and ov_rvol > 0 and ov_turn > 0:
+            ov_ok = (
+                features["rvol"].notna()
+                & features["rvol"].ge(ov_rvol)
+                & features["turnover"].ge(ov_turn)
+            )
+            ov_max_dry = getattr(config, "dry_override_max_ratio", None)
+            if ov_max_dry is not None and ov_max_dry > 0:
+                ov_ok &= eff_dry.notna() & eff_dry.le(ov_max_dry)
+            ov_end = getattr(config, "dry_override_end_time", None)
+            if ov_end and "clock_slot" in features.columns:
+                is_intraday_ovt = ~features["timeframe"].astype(str).str.lower().isin(MULTIDAY_TIMEFRAMES)
+                ov_ok &= (~is_intraday_ovt) | (features["clock_slot"] <= ov_end)
+            dry_ok = dry_ok | ov_ok
+        valid &= (~has_multiday_hist) | dry_ok
     min_bvd = getattr(config, "min_bar_vol_pct_of_daily", None)
     if min_bvd is not None and min_bvd > 0 and "bar_vol_pct_of_daily" in features.columns:
         valid &= (~has_multiday_hist) | (

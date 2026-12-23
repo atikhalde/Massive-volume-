@@ -1480,4 +1480,157 @@ def diagnose_symbol_session(
     return out
 
 
+def run_monster_override_sweep(
+    bars: pd.DataFrame,
+    out_json: str | Path,
+) -> dict:
+    """Full-NSE backtest sweep evaluating News/Monster Reversal Override (dry_ratio > 0.65x) & Bar-1 Ignition."""
+
+    base = StrategyConfig()
+    groups = _precompute_groups(bars, base)
+
+    variants: list[tuple[str, str, StrategyConfig]] = [
+        ("V00_baseline", "Current production Dual-Track (dry <= 0.65x)", base),
+        (
+            "V01_both_rvol25_turn3cr",
+            "Both tracks: override dry when RVOL>=25x & Turn>=₹3Cr",
+            replace(base, dry_override_min_rvol=25.0, dry_override_min_turnover=30_000_000.0),
+        ),
+        (
+            "V02_both_rvol35_turn5cr",
+            "Both tracks: override dry when RVOL>=35x & Turn>=₹5Cr",
+            replace(base, dry_override_min_rvol=35.0, dry_override_min_turnover=50_000_000.0),
+        ),
+        (
+            "V03_both_rvol35_turn10cr",
+            "Both tracks: override dry when RVOL>=35x & Turn>=₹10Cr",
+            replace(base, dry_override_min_rvol=35.0, dry_override_min_turnover=100_000_000.0),
+        ),
+        (
+            "V04_both_rvol50_turn10cr",
+            "Both tracks: override dry when RVOL>=50x & Turn>=₹10Cr",
+            replace(base, dry_override_min_rvol=50.0, dry_override_min_turnover=100_000_000.0),
+        ),
+        (
+            "V05_early_rvol25_turn3cr",
+            "Track A (Early 2-Bar coil<=0.7%) ONLY: RVOL>=25x & Turn>=₹3Cr",
+            replace(base, dry_override_min_rvol=25.0, dry_override_min_turnover=30_000_000.0, dry_override_early_only=True),
+        ),
+        (
+            "V06_early_rvol35_turn5cr",
+            "Track A (Early 2-Bar coil<=0.7%) ONLY: RVOL>=35x & Turn>=₹5Cr (JBMA 10:35 spec)",
+            replace(base, dry_override_min_rvol=35.0, dry_override_min_turnover=50_000_000.0, dry_override_early_only=True),
+        ),
+        (
+            "V07_early_rvol35_turn10cr",
+            "Track A (Early 2-Bar coil<=0.7%) ONLY: RVOL>=35x & Turn>=₹10Cr",
+            replace(base, dry_override_min_rvol=35.0, dry_override_min_turnover=100_000_000.0, dry_override_early_only=True),
+        ),
+        (
+            "V08_early_rvol40_turn10cr",
+            "Track A (Early 2-Bar coil<=0.7%) ONLY: RVOL>=40x & Turn>=₹10Cr",
+            replace(base, dry_override_min_rvol=40.0, dry_override_min_turnover=100_000_000.0, dry_override_early_only=True),
+        ),
+        (
+            "V09_early_rvol35_turn5cr_dry2x",
+            "Track A ONLY: RVOL>=35x & Turn>=₹5Cr & dry<=2.0x",
+            replace(base, dry_override_min_rvol=35.0, dry_override_min_turnover=50_000_000.0, dry_override_max_ratio=2.0, dry_override_early_only=True),
+        ),
+        (
+            "V10_early_rvol35_turn5cr_am",
+            "Track A ONLY (morning <=12:30 IST): RVOL>=35x & Turn>=₹5Cr",
+            replace(base, dry_override_min_rvol=35.0, dry_override_min_turnover=50_000_000.0, dry_override_early_only=True, dry_override_end_time="12:30"),
+        ),
+        (
+            "V11_no_dry_filter_ablation",
+            "Ablation: disable dry_ratio filter completely",
+            replace(base, max_prior_vol_ratio=None),
+        ),
+        (
+            "V12_bar1_ignition_dry65",
+            "Baseline + Bar-1 Ignition (dry<=0.65x)",
+            replace(base, enable_bar1_ignition=True),
+        ),
+        (
+            "V13_bar1_plus_early_rvol35_5cr",
+            "Bar-1 Ignition + Track A Monster Override (RVOL>=35x & Turn>=₹5Cr)",
+            replace(base, enable_bar1_ignition=True, dry_override_min_rvol=35.0, dry_override_min_turnover=50_000_000.0, dry_override_early_only=True),
+        ),
+    ]
+
+    base_keys: set[str] | None = None
+    results: list[dict] = []
+
+    for name, desc, cfg in variants:
+        tr, m = run_backtest(bars, cfg, precomputed_groups=groups)
+        keys: set[str] = set()
+        rows_by_key: dict[str, dict] = {}
+        if len(tr):
+            for _, row in tr.iterrows():
+                k = f"{row['symbol']}@{str(row['signal_time'])[:16]}"
+                keys.add(k)
+                rows_by_key[k] = {
+                    "symbol": str(row["symbol"]),
+                    "signal_time": str(row["signal_time"])[:16],
+                    "track": str(row["signal_track"]),
+                    "entry_price": round(float(row["entry_price"]), 2),
+                    "exit_price": round(float(row["exit_price"]), 2),
+                    "exit_reason": str(row["exit_reason"]),
+                    "tp1_hit": bool(row["tp1_hit"]),
+                    "net_return_pct": round(float(row["net_return"]) * 100.0, 2),
+                    "net_r": round(float(row["net_r"]), 2),
+                    "mfe_pct": round(float(row["mfe_pct"]) * 100.0, 2),
+                    "mae_pct": round(float(row["mae_pct"]) * 100.0, 2),
+                    "rvol": round(float(row["rvol"]), 1),
+                    "dry_ratio": None if pd.isna(row["prior_vol_dry_ratio"]) else round(float(row["prior_vol_dry_ratio"]), 2),
+                }
+
+        if base_keys is None:
+            base_keys = keys
+            added_details = []
+            removed_keys = []
+        else:
+            added_details = [rows_by_key[k] for k in sorted(keys - base_keys)]
+            removed_keys = sorted(base_keys - keys)
+
+        added_wins = sum(1 for x in added_details if x["net_return_pct"] > 0)
+        added_losses = sum(1 for x in added_details if x["net_return_pct"] < 0)
+        added_tp1 = sum(1 for x in added_details if x["tp1_hit"])
+        added_net_pct = round(sum(x["net_return_pct"] for x in added_details), 2)
+        added_net_r = round(sum(x["net_r"] for x in added_details), 2)
+
+        pf = m["profit_factor"]
+        results.append({
+            "name": name,
+            "desc": desc,
+            "trades": int(m["trades"]),
+            "wins": int(m["wins"]),
+            "losses": int(m["losses"]),
+            "win_rate_pct": round(float(m["win_rate"]) * 100.0, 2),
+            "tp1_rate_pct": round(float(m["tp1_hit_rate"]) * 100.0, 2),
+            "profit_factor": None if (pf is None or not math.isfinite(pf)) else round(float(pf), 2),
+            "pf_is_inf": bool(pf is not None and math.isinf(pf)),
+            "total_net_pct": round(float(m["total_net_return"]) * 100.0, 2),
+            "compounded_net_pct": None if m["compounded_net_return"] is None else round(float(m["compounded_net_return"]) * 100.0, 2),
+            "avg_net_r": round(float(m["avg_net_r"]), 3),
+            "total_net_r": round(float(m["avg_net_r"]) * int(m["trades"]), 2),
+            "max_dd_pct": round(float(m["max_drawdown"]) * 100.0, 2),
+            "stop_exits": int(m["stop_exits"]),
+            "added_count": len(added_details),
+            "added_wins": added_wins,
+            "added_losses": added_losses,
+            "added_tp1": added_tp1,
+            "added_net_pct": added_net_pct,
+            "added_net_r": added_net_r,
+            "removed_vs_base": removed_keys,
+            "added_trades": added_details,
+        })
+
+    out = {"symbols_evaluated": len(groups), "variants": results}
+    Path(out_json).parent.mkdir(parents=True, exist_ok=True)
+    Path(out_json).write_text(json.dumps(out, indent=2))
+    return out
+
+
+
 

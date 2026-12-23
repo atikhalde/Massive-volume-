@@ -26,6 +26,11 @@ class StrategyConfig:
     prev_bar_min_rvol: float = 3.0                        # When require_two_bar_escalation=True: prev ignition bar rvol >= X
     enable_early_escalation_track: bool = True            # Dual-track: also fire Track A (2-Bar Coiled Escalation at T0+1 CLOSE — 1 bar earlier!)
     enable_bar1_ignition: bool = False                    # Optional Track 0: 1st accumulation candle emerging out of tight coil (enabled live by default)
+    dry_override_min_rvol: float | None = None            # Optional News/Monster Reversal Override: bypass dry_ratio when RVOL >= X AND Turnover >= Y
+    dry_override_min_turnover: float | None = None        # Optional News/Monster Reversal Override min rupee turnover (e.g. 50_000_000 = ₹5 Cr)
+    dry_override_max_ratio: float | None = None           # Optional upper cap on dry_ratio even under override (e.g. 2.0x)
+    dry_override_early_only: bool = False                 # When True, override applies ONLY to Track A (tight-coil 2-bar escalation), not Core
+    dry_override_end_time: str | None = None              # Optional HH:MM cutoff for override (e.g. '12:30' morning coil only)
     min_close: float = 20.0                # Ignore sub-₹20 penny stocks (avoids wide tick-spread slippage > 0.25%/tick)
     min_volume: float = 0.0                # Liquidity enforced via min_turnover so ₹400+ stocks aren't penalized
     min_turnover: float = 10_000_000.0     # Minimum candle rupee turnover (₹1.0 Crore institutional surge)
