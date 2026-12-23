@@ -1302,7 +1302,7 @@ def diagnose_symbol_session(
         if m_obj is not None:
             intraday_meta = {
                 "series": m_obj.series,
-                "band_pct": m_obj.band_pct,
+                "price_band_pct": m_obj.price_band_pct,
                 "asm_gsm_flag": m_obj.asm_gsm_flag,
                 "tick_size": m_obj.tick_size,
                 "security_id": m_obj.security_id,

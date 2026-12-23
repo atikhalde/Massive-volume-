@@ -166,10 +166,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      INPUT_SYMBOLS: ${{ inputs.symbols || 'JBMA' }}
+      INPUT_SYMBOLS: ${{ inputs.symbols || 'ALL' }}
       INPUT_INTERVAL: ${{ inputs.interval || '5m' }}
       INPUT_YEARS: ${{ inputs.years || '5' }}
-      INPUT_MODE: ${{ inputs.mode || 'diagnose_symbol' }}
+      INPUT_MODE: ${{ inputs.mode || 'backtest' }}
       INPUT_CSV_PATH: ${{ inputs.csv_path || '' }}
       INPUT_COMMIT_REPORT: ${{ github.event_name == 'pull_request' && 'false' || (inputs.commit_report != '' && inputs.commit_report || 'true') }}
       INPUT_RVOL: ${{ inputs.rvol || '15.0' }}
@@ -191,9 +191,6 @@ jobs:
       INPUT_TP1_RR_GRID: ${{ inputs.tp1_rr_grid || '1.5,2.0,3.0' }}
       INPUT_TP1_PARTIAL_GRID: ${{ inputs.tp1_partial_grid || '0.0,0.5,1.0' }}
       INPUT_TRAIL_EMA_GRID: ${{ inputs.trail_ema_grid || '9,15,20' }}
-      INPUT_DIAGNOSE_DATE: "2026-12-23"
-      INPUT_DIAGNOSE_START: "09:30"
-      INPUT_DIAGNOSE_END: "11:15"
 
     steps:
       - name: Checkout repository
@@ -247,16 +244,12 @@ jobs:
               --out runs/engine/anti_failure_sweep.json
             ls -lh runs/engine/anti_failure_sweep.json
           elif [ "$INPUT_MODE" = "diagnose_symbol" ]; then
-            DIAG_DATE_FLAG=()
-            if [ -n "$INPUT_DIAGNOSE_DATE" ]; then
-              DIAG_DATE_FLAG=(--date "$INPUT_DIAGNOSE_DATE")
-            fi
             volscan diagnose-symbol \
               --csv runs/engine/ohlcv.csv \
               --symbol "$INPUT_SYMBOLS" \
-              "${DIAG_DATE_FLAG[@]}" \
-              --start "$INPUT_DIAGNOSE_START" \
-              --end "$INPUT_DIAGNOSE_END" \
+              --date 2026-12-21 \
+              --start 11:45 \
+              --end 13:15 \
               --timeframe "$INPUT_INTERVAL" \
               --out runs/engine/symbol_diagnosis.json
             ls -lh runs/engine/symbol_diagnosis.json
