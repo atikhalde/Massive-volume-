@@ -483,8 +483,9 @@ class YahooLiveScanner:
         workers: int = 24,
         batch_size: int = 80,
         live_intrabar: bool = True,
-        intrabar_offsets_s: tuple[float, ...] = (65.0, 125.0, 185.0, 245.0, 285.0),
-        min_forming_elapsed_s: float = 60.0,
+        bar1_ignition: bool = True,
+        intrabar_offsets_s: tuple[float, ...] = (45.0, 95.0, 145.0, 195.0, 245.0, 285.0),
+        min_forming_elapsed_s: float = 45.0,
         prefilter: bool = True,
         confirm_watch: bool = True,
         strict_daily_cap: bool = True,
@@ -504,6 +505,7 @@ class YahooLiveScanner:
         self.workers = max(1, int(workers))
         self.batch_size = max(1, int(batch_size))
         self.live_intrabar = bool(live_intrabar)
+        self.bar1_ignition = bool(bar1_ignition)
         self.intrabar_offsets_s = tuple(sorted(float(x) for x in intrabar_offsets_s if 10.0 <= float(x) <= 295.0))
         self.min_forming_elapsed_s = max(0.0, float(min_forming_elapsed_s))
         self.prefilter = prefilter
@@ -839,6 +841,8 @@ class YahooLiveScanner:
             daily_context=self.daily_contexts.get(sym),
             last_bar_only=True,
             is_forming=is_forming_bar,
+            running_elapsed_s=running_elapsed_s,
+            bar1_ignition=self.bar1_ignition,
             tick_size=meta.tick_size if meta else None,
             security_id=meta.security_id if meta else None,
         )
@@ -1066,10 +1070,11 @@ class YahooLiveScanner:
             if getattr(self.config, "intraday_only_universe", True)
             else "NSE EQ"
         )
+        bar1_note = " + Bar-1 Ignition (VWAP<=2.5%)" if self.bar1_ignition else ""
         startup_msg = (
             f"🟢 NSE Massive-Volume Live Scanner ONLINE ({self.feed} 5m)\n"
             f"Universe: {len(self.universe)} {uni_note} -> {len(self.eligible_symbols)} daily-eligible today\n"
-            f"Tracks: Track A (Early 2-Bar Close) + Track B (Core Confirm-High) | {sl_cap_note} | EOD {self.config.eod_time or '15:10'}\n"
+            f"Tracks: Track A (Early 2-Bar) + Track B (Core Confirm-High){bar1_note} | {sl_cap_note} | EOD {self.config.eod_time or '15:10'}\n"
             f"Window: {self.config.entry_start_time}-{self.config.entry_end_time} IST "
             f"{'(no 12:30-13:30 lunch)' if self.config.skip_lunch_window else ''} | "
             f"Max/day: {self.config.max_trades_per_day}{shift_note}\n"

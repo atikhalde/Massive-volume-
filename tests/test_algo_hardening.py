@@ -388,3 +388,202 @@ def test_min_close_20_and_near_circuit_14_pct_guard_in_scanner():
     )
     assert len(sigs_ok) == 1
     assert sigs_ok[0].day_gain_pct == pytest.approx((102.0 - 97.0) / 97.0)
+
+
+def _make_oswalpumps_coil_session() -> tuple[pd.DataFrame, dict]:
+    """Reproduce OSWALPUMPS-like dead-flat tight coil at ₹202.50 followed by Bar #1 accumulation at 11:45."""
+    start = datetime(2026, 12, 23, 9, 15)
+    rows = []
+    # 30 dead-flat coiled bars (09:15 to 11:40) around ₹202.50 with quiet 5,000 share volume
+    for i in range(30):
+        rows.append(
+            {
+                "timestamp": start + timedelta(minutes=5 * i),
+                "symbol": "OSWALPUMPS",
+                "timeframe": "5m",
+                "open": 202.50,
+                "high": 203.00,
+                "low": 202.20,
+                "close": 202.60,
+                "volume": 5000,
+            }
+        )
+    # Bar #1 (11:45 IST) at +95s elapsed: price breaks out cleanly to ₹206.00 (only +1.5% above VWAP),
+    # actual partial volume = 16,000 shares (₹32.96L real turnover >= ₹25L; raw RVOL = 3.2x,
+    # pace-projected RVOL = 3.2 * (300/95) = 10.1x >= 6.0x!).
+    rows.append(
+        {
+            "timestamp": datetime(2026, 12, 23, 11, 45),
+            "symbol": "OSWALPUMPS",
+            "timeframe": "5m",
+            "open": 203.10,
+            "high": 206.20,
+            "low": 202.90,
+            "close": 206.00,
+            "volume": 16000,
+        }
+    )
+    daily_ctx = {
+        "history_days": 22,
+        "prev_day_close": 203.50,
+        "recent_daily_vol": 180000.0,
+        "baseline_daily_vol": 690000.0,
+        "prior_vol_dry_ratio": 0.26,
+        "prior_vol_dry_ratio_3d": 0.24,
+        "avg_daily_turnover_cr": 4.2,
+        "prev_day_range_pct": 0.032,
+        "prior_10d_return_pct": 0.02,
+        "daily_ema10_above_20": True,
+        "pos_in_20d_range": 0.65,
+    }
+    return pd.DataFrame(rows), daily_ctx
+
+
+def test_bar1_ignition_catches_first_running_accumulation_candle_early_and_blocks_late_bar2_chase(tmp_path: Path):
+    from unittest.mock import MagicMock
+
+    from volscan.live_yahoo import YahooLiveScanner
+    from volscan.notifier import TelegramNotifier
+
+    df_bar1, daily_ctx = _make_oswalpumps_coil_session()
+    bar1_start = datetime(2026, 12, 23, 11, 45)
+    bar1_boundary = datetime(2026, 12, 23, 11, 50)
+
+    # Without bar1_ignition / pace projection, Bar #1 at +95s (raw RVOL 3.2x) would NOT fire on Core/Early
+    assert scan_bars(df_bar1, StrategyConfig(), daily_context=daily_ctx, last_bar_only=True) == []
+
+    # WITH Option 1 (Bar-1 Ignition + running-bar pace projection at +95s = 11:46:35 IST):
+    # Fires IMMEDIATELY on Bar #1 at ₹206.00 instead of waiting for Bar #2 at ₹213.00!
+    current_time = [bar1_start + timedelta(seconds=95)]
+    bar2_row = pd.DataFrame(
+        [
+            {
+                "timestamp": datetime(2026, 12, 23, 11, 50),
+                "symbol": "OSWALPUMPS",
+                "timeframe": "5m",
+                "open": 209.50,
+                "high": 214.00,
+                "low": 209.00,
+                "close": 213.00,
+                "volume": 95000,
+            }
+        ]
+    )
+    active_frame = [df_bar1]
+
+    mock_notifier = MagicMock(spec=TelegramNotifier)
+    scanner = YahooLiveScanner(
+        config=StrategyConfig(max_trades_per_day=3),
+        symbols=["OSWALPUMPS"],
+        notifier=mock_notifier,
+        feed="yfinance",
+        live_intrabar=True,
+        bar1_ignition=True,
+        min_forming_elapsed_s=45.0,
+        confirm_watch=False,
+        state_path=tmp_path / "bar1_seen.json",
+        alert_log_path=tmp_path / "bar1_alerts.jsonl",
+        batch_fetcher=lambda syms, **kw: {"OSWALPUMPS": active_frame[0].copy()},
+        clock=lambda: current_time[0],
+    )
+    scanner.eligible_symbols = ["OSWALPUMPS"]
+    scanner.daily_contexts = {"OSWALPUMPS": daily_ctx}
+    scanner.buffers = {"OSWALPUMPS": df_bar1.iloc[:-1].copy()}
+
+    fired_bar1, _ = scanner.scan_once(
+        expected_bar_ts=bar1_start, boundary_ist=bar1_boundary, include_forming=True
+    )
+    assert len(fired_bar1) == 1
+    sig = fired_bar1[0]
+    assert sig.symbol == "OSWALPUMPS"
+    assert sig.track == "bar1_ignition"
+    assert sig.is_forming is True
+    assert sig.entry_price == pytest.approx(206.00)
+    assert sig.risk_pct is not None and sig.risk_pct < 0.02
+    assert mock_notifier.send_async.call_count == 1
+
+    alert_txt = mock_notifier.send_async.call_args_list[0].args[0]
+    assert "BAR-1 IGNITION BREAKOUT" in alert_txt
+    assert "RVOL(pace):" in alert_txt
+    assert "Alert Sent: 2026-12-23 11:46:35 IST" in alert_txt
+
+    # Later when Bar #2 (11:50 at ₹213.00) arrives, MUST NOT fire a duplicate late-chase alert!
+    df_bar1_closed = df_bar1.copy()
+    df_bar1_closed.loc[df_bar1_closed.index[-1], "volume"] = 55000
+    active_frame[0] = pd.concat([df_bar1_closed, bar2_row], ignore_index=True)
+    current_time[0] = datetime(2026, 12, 23, 11, 53, 5)
+    fired_bar2, _ = scanner.scan_once(
+        expected_bar_ts=datetime(2026, 12, 23, 11, 50),
+        boundary_ist=datetime(2026, 12, 23, 11, 55),
+        include_forming=True,
+    )
+    assert fired_bar2 == []
+    assert mock_notifier.send_async.call_count == 1
+
+
+def test_bar1_ignition_blocks_thin_turnover_spoof_and_overextended_vwap_chase():
+    df_bar1, daily_ctx = _make_oswalpumps_coil_session()
+
+    # 1) Thin spoof: only 2,000 shares (₹4.1L actual turnover < ₹25L) -> MUST NOT fire even at +45s!
+    thin = df_bar1.copy()
+    thin.loc[thin.index[-1], "volume"] = 2000
+    assert (
+        scan_bars(
+            thin,
+            StrategyConfig(),
+            daily_context=daily_ctx,
+            last_bar_only=True,
+            is_forming=True,
+            running_elapsed_s=45.0,
+            bar1_ignition=True,
+        )
+        == []
+    )
+
+    # 2) Already-extended chase (+3.5% above VWAP > 2.5% anti-chase cap) -> MUST NOT fire on Bar-1 Ignition!
+    chased = df_bar1.copy()
+    chased.loc[chased.index[-1], "close"] = 210.50
+    chased.loc[chased.index[-1], "high"] = 210.80
+    assert (
+        scan_bars(
+            chased,
+            StrategyConfig(),
+            daily_context=daily_ctx,
+            last_bar_only=True,
+            is_forming=True,
+            running_elapsed_s=95.0,
+            bar1_ignition=True,
+        )
+        == []
+    )
+
+
+def test_bar1_ignition_default_off_in_backtest_and_works_when_opted_in():
+    assert StrategyConfig().enable_bar1_ignition is False
+    df_bar1, _ = _make_oswalpumps_coil_session()
+    # Make full completed Bar #1 (45,000 vol = 9x RVOL) + follow-through bar
+    df_bar1.loc[df_bar1.index[-1], "volume"] = 45000
+    follow = pd.DataFrame(
+        [
+            {
+                "timestamp": datetime(2026, 12, 23, 11, 50),
+                "symbol": "OSWALPUMPS",
+                "timeframe": "5m",
+                "open": 206.0,
+                "high": 214.0,
+                "low": 205.8,
+                "close": 213.5,
+                "volume": 60000,
+            }
+        ]
+    )
+    df = pd.concat([df_bar1, follow], ignore_index=True)
+
+    trades_default, _ = run_backtest(df, StrategyConfig())
+    assert len(trades_default) == 0
+
+    trades_bar1, _ = run_backtest(df, StrategyConfig(enable_bar1_ignition=True))
+    assert len(trades_bar1) == 1
+    assert trades_bar1.iloc[0]["signal_track"] == "bar1_ignition"
+    assert trades_bar1.iloc[0]["entry_price"] == pytest.approx(206.0)
+

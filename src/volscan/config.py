@@ -25,6 +25,7 @@ class StrategyConfig:
     min_vol_accel_ratio: float = 1.5                      # When require_two_bar_escalation=True: cur vol >= X * prev vol
     prev_bar_min_rvol: float = 3.0                        # When require_two_bar_escalation=True: prev ignition bar rvol >= X
     enable_early_escalation_track: bool = True            # Dual-track: also fire Track A (2-Bar Coiled Escalation at T0+1 CLOSE — 1 bar earlier!)
+    enable_bar1_ignition: bool = False                    # Optional Track 0: 1st accumulation candle emerging out of tight coil (enabled live by default)
     min_close: float = 20.0                # Ignore sub-₹20 penny stocks (avoids wide tick-spread slippage > 0.25%/tick)
     min_volume: float = 0.0                # Liquidity enforced via min_turnover so ₹400+ stocks aren't penalized
     min_turnover: float = 10_000_000.0     # Minimum candle rupee turnover (₹1.0 Crore institutional surge)
@@ -130,6 +131,56 @@ def build_early_escalation_config(base: StrategyConfig) -> StrategyConfig:
         max_coil_spread_pct=0.007,
         max_risk_pct=max(0.045, base.max_risk_pct),
         max_vwap_ext_pct=0.065,
+        min_prior_10d_return_pct=None,
+        require_daily_ema_uptrend=False,
+        min_pos_in_20d_range=None,
+        max_local_rvol=None,
+        enforce_entry_risk_cap=True,
+        entry_mode="close",
+    )
+
+
+def build_bar1_ignition_config(base: StrategyConfig) -> StrategyConfig:
+    """Build Track 0 (Bar-1 Accumulation Ignition) config from a base StrategyConfig.
+
+    Targets the VERY FIRST accumulation candle emerging out of a dead-quiet tight coil
+    (e.g. OSWALPUMPS 11:45 at ₹205-207) BEFORE Bar #2 runs away near exhaustion:
+    - Dead-quiet base: 3d/5d volume dryness <= 0.65x, prior-day range >= 2.0%, ₹0.50Cr-₹25Cr/day turnover
+    - Razor-tight coil: prior-bar (EMA9, EMA15, VWAP) spread <= 0.7%, strict first cross (<= 2 bars above all 3)
+    - Institutional start: pace-projected 5m RVOL >= 6.0x SMA(50), >= 12% of 5d daily vol,
+      and >= ₹25L ACTUAL realized turnover already traded on the candle
+    - Anti-chase protection: VWAP extension <= +2.5% and raw candle risk <= 3.0% (capped at Hybrid 2.5% SL)
+    """
+
+    return replace(
+        base,
+        enable_early_escalation_track=False,
+        enable_bar1_ignition=False,
+        require_two_bar_escalation=False,
+        rvol_threshold=6.0,
+        dry_ratio_mode="min_3d_5d",
+        max_prior_vol_ratio=0.65 if base.max_prior_vol_ratio is None else base.max_prior_vol_ratio,
+        min_turnover=min(2_500_000.0, base.min_turnover) if base.min_turnover > 0 else 2_500_000.0,
+        min_bar_vol_pct_of_recent_daily=0.12,
+        max_avg_daily_turnover_cr=25.0,
+        min_prev_day_range_pct=0.020 if base.min_prev_day_range_pct is None else base.min_prev_day_range_pct,
+        min_body_pct=0.008,
+        min_body_to_range=0.50,
+        min_close_pos=0.70,
+        min_atr_mult=2.5,
+        breakout_buffer_pct=0.005,
+        require_session_high_break=True,
+        session_high_exclude_open_until="09:30",
+        session_high_buffer_pct=0.005,
+        require_above_vwap=True,
+        require_above_ema9_ema15=True,
+        require_ema_trend=True,
+        require_first_cross_all3=True,
+        first_cross_max_bars=2,
+        max_coil_spread_pct=0.007,
+        min_risk_pct=0.008,
+        max_risk_pct=min(0.030, base.max_risk_pct) if base.max_risk_pct > 0 else 0.030,
+        max_vwap_ext_pct=0.025,
         min_prior_10d_return_pct=None,
         require_daily_ema_uptrend=False,
         min_pos_in_20d_range=None,
