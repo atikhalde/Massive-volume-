@@ -206,9 +206,9 @@ jobs:
       INPUT_TP1_RR_GRID: ${{ inputs.tp1_rr_grid || '1.5,2.0,3.0' }}
       INPUT_TP1_PARTIAL_GRID: ${{ inputs.tp1_partial_grid || '0.0,0.5,1.0' }}
       INPUT_TRAIL_EMA_GRID: ${{ inputs.trail_ema_grid || '9,15,20' }}
-      INPUT_DIAGNOSE_DATE: ${{ inputs.diagnose_date || '2026-12-23' }}
-      INPUT_DIAGNOSE_START: ${{ inputs.diagnose_start || '09:30' }}
-      INPUT_DIAGNOSE_END: ${{ inputs.diagnose_end || '11:15' }}
+      INPUT_DIAGNOSE_DATE: "2026-12-23"
+      INPUT_DIAGNOSE_START: "09:30"
+      INPUT_DIAGNOSE_END: "11:15"
 
     steps:
       - name: Checkout repository
