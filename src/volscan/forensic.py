@@ -1486,8 +1486,14 @@ def run_monster_override_sweep(
 ) -> dict:
     """Full-NSE backtest sweep evaluating News/Monster Reversal Override (dry_ratio > 0.65x) & Bar-1 Ignition."""
 
+    import math
+
     base = StrategyConfig()
-    groups = _precompute_groups(bars, base)
+    feat = add_features(bars, base)
+    groups = [
+        (sym, tf, g.reset_index(drop=True))
+        for (sym, tf), g in feat.groupby(["symbol", "timeframe"], sort=False)
+    ]
 
     variants: list[tuple[str, str, StrategyConfig]] = [
         ("V00_baseline", "Current production Dual-Track (dry <= 0.65x)", base),
