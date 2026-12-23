@@ -64,6 +64,7 @@ def config_from_args(args) -> StrategyConfig:
         min_local_rvol=(args.min_local_rvol if (args.min_local_rvol and args.min_local_rvol > 0) else None),
         min_prev_day_range_pct=(args.min_prev_day_range / 100.0) if (args.min_prev_day_range and args.min_prev_day_range > 0) else None,
         enable_early_escalation_track=not args.no_early_track,
+        enable_bar1_ignition=bool(args.bar1_ignition),
         entry_start_time=args.entry_start or None,
         entry_end_time=args.entry_end or None,
         skip_lunch_window=not args.include_lunch,
@@ -141,6 +142,7 @@ def add_strategy_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--min-local-rvol", type=float, default=0.0, help="Optional min volume vs prior 12-bar coil average (default 0 = disabled)")
     parser.add_argument("--min-prev-day-range", type=float, default=2.0, help="Min prior-day (H-L)/C elasticity %% (default 2.0%%; 0 to disable)")
     parser.add_argument("--no-early-track", action="store_true", help="Disable Track A (Early 2-Bar Coiled Escalation T0+1 CLOSE entry) and run Core only")
+    parser.add_argument("--bar1-ignition", action="store_true", help="Enable Track 0 (Bar-1 Accumulation Ignition on 1st candle out of tight coil, VWAP <= 2.5%%)")
     parser.add_argument("--session-high-buffer", type=float, default=None, help="Optional Day High breakout buffer %% (default None = uses --breakout-buffer)")
     parser.add_argument("--max-day-high-ext", type=float, default=0.0, help="Optional max close extension above prior Day High %% (default 0 = disabled)")
     parser.add_argument("--entry-start", default="10:00", help="Earliest intraday entry HH:MM IST (default 10:00; empty to disable)")
@@ -679,6 +681,7 @@ def cmd_live_yahoo(args) -> int:
         workers=args.workers,
         batch_size=args.batch_size,
         live_intrabar=not args.no_live_intrabar,
+        bar1_ignition=not args.no_bar1_ignition,
         min_forming_elapsed_s=args.intrabar_min_elapsed,
         prefilter=not args.no_prefilter,
         confirm_watch=not args.no_confirm_watch,
@@ -831,7 +834,8 @@ def build_parser() -> argparse.ArgumentParser:
     ly.add_argument("--feed", choices=["yfinance", "yahoo_v8"], default="yfinance", help="Datafeed backend: yfinance (default, CI-safe) or yahoo_v8 (direct JSON)")
     ly.add_argument("--batch-size", type=int, default=80, help="Batch size for cold symbols during live 5m yfinance polling (default 80; hot symbols always polled first)")
     ly.add_argument("--no-live-intrabar", action="store_true", help="Disable live running-candle alerts before 5m close (alert only after candle closes)")
-    ly.add_argument("--intrabar-min-elapsed", type=float, default=60.0, help="Min seconds elapsed into a running 5m bar before live intrabar alerts can fire (default 60s)")
+    ly.add_argument("--no-bar1-ignition", action="store_true", help="Disable Bar-1 Accumulation Ignition alerts on the 1st running candle out of a tight coil")
+    ly.add_argument("--intrabar-min-elapsed", type=float, default=45.0, help="Min seconds elapsed into a running 5m bar before live intrabar alerts can fire (default 45s)")
     ly.add_argument("--telegram", action="store_true", help="Send instant Telegram alerts via TELEGRAM_BOT_TOKEN & TELEGRAM_CHAT_ID")
     ly.add_argument("--test-telegram", action="store_true", help="Send an immediate Telegram test ping and exit")
     ly.add_argument("--dry-run", action="store_true", help="Print formatted alerts to console without sending Telegram messages")

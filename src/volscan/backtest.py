@@ -5,7 +5,7 @@ import math
 import numpy as np
 import pandas as pd
 
-from .config import StrategyConfig, build_early_escalation_config
+from .config import StrategyConfig, build_bar1_ignition_config, build_early_escalation_config
 from .indicators import MULTIDAY_TIMEFRAMES, add_features, prepare_bars, qualify_signals
 from .risk import compute_trade_plan
 
@@ -451,13 +451,21 @@ def run_backtest(
             if getattr(config, "enable_early_escalation_track", False)
             else None
         )
+        bar1_cfg = (
+            build_bar1_ignition_config(config)
+            if getattr(config, "enable_bar1_ignition", False)
+            else None
+        )
         core_sig = qualify_signals(g, config).to_numpy(dtype=bool)
         if early_cfg is not None:
             early_sig = qualify_signals(g, early_cfg).to_numpy(dtype=bool)
-            is_sig = core_sig | early_sig
         else:
             early_sig = np.zeros(n, dtype=bool)
-            is_sig = core_sig
+        if bar1_cfg is not None:
+            bar1_sig = qualify_signals(g, bar1_cfg).to_numpy(dtype=bool)
+        else:
+            bar1_sig = np.zeros(n, dtype=bool)
+        is_sig = core_sig | early_sig | bar1_sig
         sig_count = int(is_sig.sum())
         total_signals += sig_count
         if sig_count == 0:
@@ -513,9 +521,20 @@ def run_backtest(
             sig_close = float(closes[i])
 
             is_early_bar = bool(early_sig[i])
-            bar_entry_mode = "close" if is_early_bar else entry_mode
-            bar_max_risk = early_cfg.max_risk_pct if (is_early_bar and early_cfg is not None) else config.max_risk_pct
-            bar_track = "early_2bar_close" if is_early_bar else f"core_{entry_mode}"
+            is_core_bar = bool(core_sig[i])
+            is_bar1_bar = (not is_early_bar) and (not is_core_bar) and bool(bar1_sig[i])
+            if is_early_bar:
+                bar_entry_mode = "close"
+                bar_max_risk = early_cfg.max_risk_pct if early_cfg is not None else config.max_risk_pct
+                bar_track = "early_2bar_close"
+            elif is_core_bar:
+                bar_entry_mode = entry_mode
+                bar_max_risk = config.max_risk_pct
+                bar_track = f"core_{entry_mode}"
+            else:
+                bar_entry_mode = "close"
+                bar_max_risk = bar1_cfg.max_risk_pct if bar1_cfg is not None else config.max_risk_pct
+                bar_track = "bar1_ignition"
 
             # Determine actual entry bar & fill price based on bar_entry_mode (strictly no lookahead).
             entry_idx = i

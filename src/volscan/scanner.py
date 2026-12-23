@@ -9,7 +9,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from .config import StrategyConfig, build_early_escalation_config
+from .config import StrategyConfig, build_bar1_ignition_config, build_early_escalation_config
 from .indicators import add_features, prepare_bars, qualify_signals
 from .models import Signal
 from .risk import compute_trade_plan
@@ -70,6 +70,32 @@ def _apply_daily_context(features: pd.DataFrame, daily_context: dict[str, Any]) 
     return out
 
 
+def _project_running_bar_volume(features: pd.DataFrame, running_elapsed_s: float | None) -> pd.DataFrame:
+    """Pace-project 5m volume-rate metrics on the still-forming last bar (NEVER scales realized turnover).
+
+    Allows catching explosive accumulation on Bar #1 as early as +45s to +95s into the 5m bar,
+    instead of waiting until +185s when price has already extended +5% above the coil.
+    Actual rupee `turnover` stays strictly unscaled so thin 500-share prints can never spoof signals.
+    """
+
+    if len(features) == 0 or running_elapsed_s is None:
+        return features
+    elapsed = float(running_elapsed_s)
+    if elapsed < 40.0 or elapsed >= 300.0:
+        return features
+
+    scale = min(300.0 / elapsed, 5.0)
+    if scale <= 1.0:
+        return features
+
+    out = features.copy()
+    last_idx = out.index[-1]
+    for col in ("rvol", "local_rvol", "vol_accel_ratio", "bar_vol_pct_of_daily", "bar_vol_pct_of_recent_daily"):
+        if col in out.columns and pd.notna(out.at[last_idx, col]):
+            out.at[last_idx, col] = float(out.at[last_idx, col]) * scale
+    return out
+
+
 def scan_bars(
     bars: pd.DataFrame,
     config: StrategyConfig | None = None,
@@ -77,6 +103,8 @@ def scan_bars(
     daily_context: dict[str, Any] | None = None,
     last_bar_only: bool = False,
     is_forming: bool = False,
+    running_elapsed_s: float | None = None,
+    bar1_ignition: bool = False,
     tick_size: float | None = None,
     security_id: str | None = None,
 ) -> list[Signal]:
@@ -89,6 +117,8 @@ def scan_bars(
     features = add_features(prepared, config)
     if daily_context:
         features = _apply_daily_context(features, daily_context)
+    if is_forming and running_elapsed_s is not None:
+        features = _project_running_bar_volume(features, running_elapsed_s)
 
     core_valid = qualify_signals(features, config)
     if getattr(config, "enable_early_escalation_track", False):
@@ -98,7 +128,15 @@ def scan_bars(
         early_cfg = None
         early_valid = pd.Series(False, index=features.index, dtype=bool)
 
-    valid = core_valid | early_valid
+    use_bar1 = bool(bar1_ignition or getattr(config, "enable_bar1_ignition", False))
+    if use_bar1:
+        bar1_cfg = build_bar1_ignition_config(config)
+        bar1_valid = qualify_signals(features, bar1_cfg)
+    else:
+        bar1_cfg = None
+        bar1_valid = pd.Series(False, index=features.index, dtype=bool)
+
+    valid = core_valid | early_valid | bar1_valid
     if last_bar_only and len(features) > 0:
         last_idx = features.index[-1]
         if not bool(valid.loc[last_idx]):
@@ -114,8 +152,18 @@ def scan_bars(
 
     for idx, row in rows.iterrows():
         is_early = bool(early_valid.loc[idx])
-        track = "early_2bar_close" if is_early else f"core_{config.entry_mode}"
-        active_cfg = early_cfg if (is_early and early_cfg is not None) else config
+        is_core = bool(core_valid.loc[idx])
+        is_bar1 = (not is_early) and (not is_core) and bool(bar1_valid.loc[idx])
+
+        if is_early:
+            track = "early_2bar_close"
+            active_cfg = early_cfg if early_cfg is not None else config
+        elif is_core:
+            track = f"core_{config.entry_mode}"
+            active_cfg = config
+        else:
+            track = "bar1_ignition"
+            active_cfg = bar1_cfg if bar1_cfg is not None else config
 
         sig_open = float(row["open"])
         sig_high = float(row["high"])
@@ -123,9 +171,9 @@ def scan_bars(
         sig_close = float(row["close"])
 
         # Entry price parity with backtest.py:
-        # - Track A (early_2bar_close): immediate entry at completed signal candle CLOSE
+        # - Track 0 (bar1_ignition) & Track A (early_2bar_close): immediate entry at live/close price
         # - Track B (core_confirm_high): buy-stop entry when next 5m bar breaks signal candle HIGH
-        entry_px = sig_close if (is_early or config.entry_mode != "confirm_high") else sig_high
+        entry_px = sig_close if (is_early or is_bar1 or config.entry_mode != "confirm_high") else sig_high
         vwap_val = float(row["vwap"])
         plan = compute_trade_plan(
             entry_price=entry_px,
@@ -154,7 +202,7 @@ def scan_bars(
 
         dry_5 = _opt_float(row.get("prior_vol_dry_ratio"))
         dry_3 = _opt_float(row.get("prior_vol_dry_ratio_3d"))
-        if is_early and dry_5 is not None and dry_3 is not None:
+        if (is_early or is_bar1) and dry_5 is not None and dry_3 is not None:
             eff_dry = min(dry_5, dry_3)
         else:
             eff_dry = dry_5
@@ -216,16 +264,25 @@ def format_alert(
     sent_dt = sent_at or datetime.now(ZoneInfo("Asia/Kolkata")).replace(tzinfo=None)
     sent_str = sent_dt.strftime("%Y-%m-%d %H:%M:%S IST")
     is_early = signal.track == "early_2bar_close"
+    is_bar1 = signal.track == "bar1_ignition"
     is_running = running_elapsed_s is not None
     if is_running:
-        tag = "⚡ EARLY 2-BAR LIVE (ENTER NOW)" if is_early else "🚀 CORE SURGE LIVE (RUNNING CANDLE)"
-        header = f"🔥 RUNNING CANDLE BREAKOUT [{tag}]"
+        if is_bar1:
+            tag = "⚡ BAR-1 ACCUMULATION (1st RUNNING CANDLE)"
+            header = f"⚡ BAR-1 IGNITION BREAKOUT [{tag}]"
+        else:
+            tag = "⚡ EARLY 2-BAR LIVE (ENTER NOW)" if is_early else "🚀 CORE SURGE LIVE (RUNNING CANDLE)"
+            header = f"🔥 RUNNING CANDLE BREAKOUT [{tag}]"
         el = max(0, int(round(running_elapsed_s)))
         rem = max(0, 300 - el)
         candle_line = f"Candle: {ts} IST (RUNNING {el // 60}m{el % 60:02d}s / 5m00s | closes in {rem // 60}m{rem % 60:02d}s)"
     else:
-        tag = "⚡ EARLY 2-BAR CLOSE (ENTER NOW)" if is_early else "🚀 CORE SURGE (BUY-STOP > HIGH)"
-        header = f"📈 NSE MASSIVE VOLUME BREAKOUT [{tag}]"
+        if is_bar1:
+            tag = "⚡ BAR-1 ACCUMULATION CLOSE"
+            header = f"⚡ BAR-1 IGNITION BREAKOUT [{tag}]"
+        else:
+            tag = "⚡ EARLY 2-BAR CLOSE (ENTER NOW)" if is_early else "🚀 CORE SURGE (BUY-STOP > HIGH)"
+            header = f"📈 NSE MASSIVE VOLUME BREAKOUT [{tag}]"
         candle_line = f"Candle: {ts} IST"
 
     rank_str = (
@@ -243,9 +300,9 @@ def format_alert(
 
     if signal.entry_price is not None and signal.stop_price is not None and signal.tp1_price is not None:
         if is_running:
-            entry_lbl = "Live Entry" if is_early else "Live Price / Buy-Stop (>High)"
+            entry_lbl = "Live Entry" if (is_early or is_bar1) else "Live Price / Buy-Stop (>High)"
         else:
-            entry_lbl = "Entry (Close)" if is_early else "Buy-Stop Trigger (>High)"
+            entry_lbl = "Entry (Close)" if (is_early or is_bar1) else "Buy-Stop Trigger (>High)"
         lim_s = (
             f" | Limit Cap: ₹{signal.limit_entry_price:.2f}"
             if signal.limit_entry_price is not None and signal.limit_entry_price > signal.entry_price
@@ -264,7 +321,8 @@ def format_alert(
         lines.append(f"Close: ₹{signal.close:.2f}")
 
     # Compact microstructure proof line
-    metrics_parts = [f"RVOL: {signal.relative_volume:.1f}x"]
+    rvol_lbl = "RVOL(pace)" if is_running else "RVOL"
+    metrics_parts = [f"{rvol_lbl}: {signal.relative_volume:.1f}x"]
     if signal.turnover_cr is not None:
         metrics_parts.append(f"Turn: ₹{signal.turnover_cr:.2f}Cr")
     if signal.atr_mult is not None:
@@ -280,7 +338,7 @@ def format_alert(
         ctx_parts.append(f"Dry: {signal.dry_ratio:.2f}x")
     if signal.bar_vol_pct_of_5d_daily is not None:
         ctx_parts.append(f"5mVol/5dDay: {signal.bar_vol_pct_of_5d_daily * 100:.0f}%")
-    if signal.prior_10d_return_pct is not None and not is_early:
+    if signal.prior_10d_return_pct is not None and not is_early and not is_bar1:
         ctx_parts.append(f"10dRet: {signal.prior_10d_return_pct * 100:+.1f}%")
     lines.append(" | ".join(ctx_parts))
 
