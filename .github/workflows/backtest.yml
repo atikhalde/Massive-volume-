@@ -44,21 +44,6 @@ on:
           - "failed_audit"
           - "anti_failure_sweep"
           - "diagnose_symbol"
-      diagnose_date:
-        description: "Target session YYYY-MM-DD for diagnose_symbol mode (empty = latest session)"
-        required: false
-        default: ""
-        type: string
-      diagnose_start:
-        description: "Start HH:MM IST window for diagnose_symbol mode"
-        required: false
-        default: "09:45"
-        type: string
-      diagnose_end:
-        description: "End HH:MM IST window for diagnose_symbol mode"
-        required: false
-        default: "11:30"
-        type: string
       csv_path:
         description: "Optional repo CSV path (e.g. 5-year 5m broker CSV; skips Yahoo download when set)"
         required: false
@@ -181,10 +166,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      INPUT_SYMBOLS: ${{ inputs.symbols || 'ALL' }}
+      INPUT_SYMBOLS: ${{ inputs.symbols || 'JBMA' }}
       INPUT_INTERVAL: ${{ inputs.interval || '5m' }}
       INPUT_YEARS: ${{ inputs.years || '5' }}
-      INPUT_MODE: ${{ inputs.mode || 'backtest' }}
+      INPUT_MODE: ${{ inputs.mode || 'diagnose_symbol' }}
       INPUT_CSV_PATH: ${{ inputs.csv_path || '' }}
       INPUT_COMMIT_REPORT: ${{ github.event_name == 'pull_request' && 'false' || (inputs.commit_report != '' && inputs.commit_report || 'true') }}
       INPUT_RVOL: ${{ inputs.rvol || '15.0' }}
