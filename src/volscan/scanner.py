@@ -97,11 +97,30 @@ def _project_running_bar_volume(features: pd.DataFrame, running_elapsed_s: float
     return out
 
 
+def compute_live_features(
+    bars: pd.DataFrame,
+    config: StrategyConfig | None = None,
+    *,
+    daily_context: dict[str, Any] | None = None,
+) -> pd.DataFrame:
+    """Compute feature table once so scan_bars() and scan_pullback_alerts() share zero duplicate work."""
+
+    config = config or StrategyConfig()
+    prepared = prepare_bars(bars)
+    if len(prepared) == 0:
+        return prepared
+    features = add_features(prepared, config)
+    if daily_context:
+        features = _apply_daily_context(features, daily_context)
+    return features
+
+
 def scan_bars(
     bars: pd.DataFrame,
     config: StrategyConfig | None = None,
     *,
     daily_context: dict[str, Any] | None = None,
+    precomputed_features: pd.DataFrame | None = None,
     last_bar_only: bool = False,
     is_forming: bool = False,
     running_elapsed_s: float | None = None,
@@ -112,12 +131,14 @@ def scan_bars(
     """Return signals for qualifying candles (exact backtest parity via shared risk module)."""
 
     config = config or StrategyConfig()
-    prepared = prepare_bars(bars)
-    if len(prepared) == 0:
-        return []
-    features = add_features(prepared, config)
-    if daily_context:
-        features = _apply_daily_context(features, daily_context)
+    if precomputed_features is not None:
+        features = precomputed_features
+        if len(features) == 0:
+            return []
+    else:
+        features = compute_live_features(bars, config, daily_context=daily_context)
+        if len(features) == 0:
+            return []
 
     # Track B (Core) & Track A (Early 2-Bar) ALWAYS evaluate actual realized unscaled volume
     # so running-candle alerts maintain 100% zero-fakeout parity with the verified Dual-Track backtest.
@@ -379,11 +400,86 @@ def format_confirm_high_trigger(
     )
 
 
+def _volscan_min_turnover_floor(config: StrategyConfig) -> float | None:
+    """Return the exact lowest bar-turnover floor across Core and Track A (or None if uncapped)."""
+
+    floors: list[float] = []
+    if config.min_turnover and config.min_turnover > 0:
+        floors.append(float(config.min_turnover))
+    else:
+        return None
+    if getattr(config, "enable_early_escalation_track", False):
+        early_cfg = build_early_escalation_config(config)
+        if early_cfg.min_turnover and early_cfg.min_turnover > 0:
+            floors.append(float(early_cfg.min_turnover))
+        else:
+            return None
+    return min(floors) if floors else None
+
+
+def _session_passes_volscan_turnover_gate(sdf: pd.DataFrame, config: StrategyConfig) -> bool:
+    """Lossless fast check: can ANY bar in ``sdf`` possibly meet Core or Track A bar turnover?"""
+
+    if len(sdf) < 2 or "turnover" not in sdf.columns:
+        return False
+    min_floor = _volscan_min_turnover_floor(config)
+    if min_floor is None:
+        return True
+    max_turn = float(np.nanmax(sdf["turnover"].to_numpy(dtype=float)))
+    return bool(np.isfinite(max_turn) and max_turn >= min_floor)
+
+
+def has_volscan_breakout_today(
+    bars: pd.DataFrame,
+    config: StrategyConfig,
+    *,
+    daily_context: dict[str, Any] | None = None,
+    precomputed_features: pd.DataFrame | None = None,
+) -> bool:
+    """Return True iff today's session in ``bars`` already has a Volscan breakout (incl. blocked >=5% giants)."""
+
+    if precomputed_features is not None:
+        features = precomputed_features
+    else:
+        if len(bars) < 2:
+            return False
+        # Fast raw-bar turnover check on latest date before calling add_features()
+        min_floor = _volscan_min_turnover_floor(config)
+        if min_floor is not None:
+            ts_series = pd.to_datetime(bars["timestamp"])
+            latest_day = ts_series.iloc[-1].date()
+            today_mask = ts_series.dt.date == latest_day
+            today_turn = (
+                pd.to_numeric(bars.loc[today_mask, "close"], errors="coerce")
+                * pd.to_numeric(bars.loc[today_mask, "volume"], errors="coerce")
+            )
+            if len(today_turn) < 2 or float(today_turn.max(skipna=True) or 0.0) < min_floor:
+                return False
+        features = compute_live_features(bars, config, daily_context=daily_context)
+
+    if len(features) < 2:
+        return False
+    latest_session = features["session"].iloc[-1]
+    sdf = features[features["session"] == latest_session].reset_index(drop=True)
+    if not _session_passes_volscan_turnover_gate(sdf, config):
+        return False
+    uncapped_cfg = replace(config, max_candle_range_pct=None)
+    core_hits = qualify_signals(sdf, uncapped_cfg)
+    if bool(core_hits.any()):
+        return True
+    if getattr(config, "enable_early_escalation_track", False):
+        early_cfg = build_early_escalation_config(uncapped_cfg)
+        if bool(qualify_signals(sdf, early_cfg).any()):
+            return True
+    return False
+
+
 def scan_pullback_alerts(
     bars: pd.DataFrame,
     config: StrategyConfig,
     *,
     daily_context: dict[str, Any] | None = None,
+    precomputed_features: pd.DataFrame | None = None,
     last_bar_only: bool = True,
     is_forming: bool = False,
     tick_size: float | None = None,
@@ -410,24 +506,31 @@ def scan_pullback_alerts(
          candle's high with a tight structural stop under the pullback low.
     """
 
-    if len(bars) == 0:
-        return []
-
-    features = add_features(bars, config)
-    if daily_context:
-        features = _apply_daily_context(features, daily_context)
+    if precomputed_features is not None:
+        features = precomputed_features
+        if len(features) == 0:
+            return []
+    else:
+        if len(bars) == 0:
+            return []
+        features = compute_live_features(bars, config, daily_context=daily_context)
+        if len(features) == 0:
+            return []
 
     latest_session = features["session"].iloc[-1]
     sdf = features[features["session"] == latest_session].reset_index(drop=True)
-    if len(sdf) < 2:
+    if not _session_passes_volscan_turnover_gate(sdf, config):
         return []
 
     # Identify qualifying Volscan breakout on today's session — allowing blocked >= 5% giant candles
     # while keeping ALL other Volscan filters (RVOL, turnover, dry_ratio, max_risk, VWAP ext) intact.
     uncapped_cfg = replace(config, max_candle_range_pct=None)
     core_hits = qualify_signals(sdf, uncapped_cfg)
-    early_cfg = build_early_escalation_config(uncapped_cfg)
-    early_hits = qualify_signals(sdf, early_cfg) if early_cfg is not None else pd.Series(False, index=sdf.index)
+    if getattr(config, "enable_early_escalation_track", False):
+        early_cfg = build_early_escalation_config(uncapped_cfg)
+        early_hits = qualify_signals(sdf, early_cfg)
+    else:
+        early_hits = pd.Series(False, index=sdf.index, dtype=bool)
 
     combined = core_hits | early_hits
     sig_indices = np.where(combined.to_numpy(dtype=bool))[0]

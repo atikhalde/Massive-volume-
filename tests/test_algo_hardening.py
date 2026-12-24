@@ -1035,5 +1035,71 @@ def test_pullback_alerts_dedupe_isolation_and_live_scanner_wiring(tmp_path: Path
     assert '"type": "pullback_alert"' in log_lines[1] and '"kind": "pullback_reclaim"' in log_lines[1]
 
 
+def test_vp12_shared_features_parity_and_shift2_session_seeding(tmp_path: Path):
+    from volscan.live_yahoo import YahooLiveScanner
+    from volscan.scanner import compute_live_features, has_volscan_breakout_today, scan_bars, scan_pullback_alerts
+
+    giant_df, reclaim_df, _, daily_ctx = _build_fineorg_pullback_fixture(pb_volume=5500, dry_ratio=0.55)
+    quiet_df = giant_df.copy()
+    quiet_df["symbol"] = "QUIETCO"
+    quiet_df["volume"] = 100  # well below ₹50L turnover floor
+
+    cfg = StrategyConfig()
+    feats = compute_live_features(reclaim_df, cfg, daily_context=daily_ctx)
+    assert scan_bars(reclaim_df, cfg, daily_context=daily_ctx, precomputed_features=feats, last_bar_only=True) == []
+    pb_direct = scan_pullback_alerts(reclaim_df, cfg, daily_context=daily_ctx, last_bar_only=True)
+    pb_shared = scan_pullback_alerts(reclaim_df, cfg, daily_context=daily_ctx, precomputed_features=feats, last_bar_only=True)
+    assert pb_direct == pb_shared and len(pb_shared) == 1
+
+    assert has_volscan_breakout_today(giant_df, cfg, daily_context=daily_ctx) is True
+    assert has_volscan_breakout_today(quiet_df, cfg, daily_context=daily_ctx) is False
+
+    # Build a synthetic 25d daily history matching Track A daily criteria (dry=0.55, avg_daily_turnover ~₹13.5Cr <= ₹25Cr)
+    d_dates = pd.bdate_range(end="2026-12-23", periods=25)
+    daily_rows = []
+    for idx, dt in enumerate(d_dates):
+        vol = 11000 if idx >= 20 else 20000
+        daily_rows.append(
+            {
+                "timestamp": dt.to_pydatetime(),
+                "symbol": "FINEORG",
+                "timeframe": "1d",
+                "open": 6700.0,
+                "high": 6900.0,
+                "low": 6570.0,
+                "close": 6750.0,
+                "volume": vol,
+            }
+        )
+    fine_daily = pd.DataFrame(daily_rows)
+    quiet_daily = fine_daily.copy()
+    quiet_daily["symbol"] = "QUIETCO"
+
+    def _fake_batch(syms, interval="5m", period="1d"):
+        if interval == "1d":
+            return {"FINEORG": fine_daily, "QUIETCO": quiet_daily}
+        return {"FINEORG": giant_df, "QUIETCO": quiet_df}
+
+    # Shift-2 boots at 13:05 IST after FINEORG printed its 11:50 blocked giant in Shift 1
+    shift2 = YahooLiveScanner(
+        config=cfg,
+        symbols=["FINEORG", "QUIETCO"],
+        dry_run=True,
+        feed="yfinance",
+        pullback_reclaim_alerts=True,
+        state_path=tmp_path / "shift2_state.json",
+        alert_log_path=None,
+        batch_fetcher=_fake_batch,
+        clock=lambda: datetime(2026, 12, 24, 13, 5, 0),
+    )
+    shift2.load_universe()
+    shift2.prepare_session(date(2026, 12, 24))
+
+    assert "FINEORG" in shift2.pullback_watch_symbols
+    assert "FINEORG" in shift2.hot_symbols
+    assert "QUIETCO" not in shift2.pullback_watch_symbols
+
+
+
 
 

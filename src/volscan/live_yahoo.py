@@ -24,9 +24,11 @@ from .notifier import TelegramNotifier
 from .nse_universe import InstrumentMeta, fetch_nse_all_symbols, fetch_nse_intraday_universe
 from .scanner import (
     AlertDeduplicator,
+    compute_live_features,
     format_alert,
     format_confirm_high_trigger,
     format_pullback_alert,
+    has_volscan_breakout_today,
     scan_bars,
     scan_pullback_alerts,
 )
@@ -675,6 +677,18 @@ class YahooLiveScanner:
 
         self.buffers = new_buffers
         self.pullback_watch_symbols.clear()
+        if self.pullback_reclaim_alerts:
+            for sym, buf in new_buffers.items():
+                if len(buf) >= 2 and pd.Timestamp(buf["timestamp"].iloc[-1]).date() == today:
+                    if has_volscan_breakout_today(buf, self.config, daily_context=self.daily_contexts.get(sym)):
+                        self.pullback_watch_symbols.add(sym)
+                        self.hot_symbols.add(sym)
+            if self.pullback_watch_symbols:
+                log.info(
+                    "Seeded %d existing today Volscan symbols into VP12 pullback watch: %s",
+                    len(self.pullback_watch_symbols),
+                    sorted(self.pullback_watch_symbols),
+                )
         self.prepared_date = today
         log.info(
             "Stage 2 complete in %.1fs: warmed %d / %d symbols ready for next-second polling.",
@@ -900,11 +914,14 @@ class YahooLiveScanner:
         is_forming_bar = include_forming and (cur_ist - latest_ts).total_seconds() < 300.0
         running_elapsed_s = max(0.0, (cur_ist - latest_ts).total_seconds()) if is_forming_bar else None
         meta = self.instrument_meta.get(sym)
+        daily_ctx = self.daily_contexts.get(sym)
+        features = compute_live_features(eval_buf, self.config, daily_context=daily_ctx)
 
         sigs = scan_bars(
             eval_buf,
             self.config,
-            daily_context=self.daily_contexts.get(sym),
+            daily_context=daily_ctx,
+            precomputed_features=features,
             last_bar_only=True,
             is_forming=is_forming_bar,
             running_elapsed_s=running_elapsed_s,
@@ -920,7 +937,8 @@ class YahooLiveScanner:
             pb_alerts = scan_pullback_alerts(
                 eval_buf,
                 self.config,
-                daily_context=self.daily_contexts.get(sym),
+                daily_context=daily_ctx,
+                precomputed_features=features,
                 last_bar_only=True,
                 is_forming=is_forming_bar,
                 tick_size=meta.tick_size if meta else None,
