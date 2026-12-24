@@ -1362,6 +1362,9 @@ def diagnose_symbol_session(
         sh_ext = (row["close"] - sh_val) / sh_val if pd.notna(sh_val) and sh_val > 0 else np.nan
         add_chk("session_high_break", pd.notna(sh_val) and row["close"] > sh_val * (1.0 + sh_buf), sh_ext, f">{sh_buf:.4f} ({sh_col})")
         add_chk("body_pct", row["body_pct"] >= cfg.min_body_pct, row["body_pct"], f">={cfg.min_body_pct:.4f}")
+        if cfg.max_candle_range_pct is not None and cfg.max_candle_range_pct > 0:
+            crng_val = row.get("candle_range_pct", (row["high"] - row["low"]) / row["low"] if row["low"] > 0 else np.nan)
+            add_chk("max_candle_range_pct", pd.notna(crng_val) and crng_val <= cfg.max_candle_range_pct, crng_val, f"<={cfg.max_candle_range_pct:.4f}")
         if cfg.min_body_to_range is not None:
             add_chk("body_to_range", pd.notna(row["body_to_range"]) and row["body_to_range"] >= cfg.min_body_to_range, row["body_to_range"], f">={cfg.min_body_to_range:.2f}")
         add_chk("close_pos", pd.notna(row["close_pos"]) and row["close_pos"] >= cfg.min_close_pos, row["close_pos"], f">={cfg.min_close_pos:.2f}")
@@ -1765,6 +1768,7 @@ def run_extension_study(
         max_risk_pct=0.25,
         max_vwap_ext_pct=None,
         max_body_pct=None,
+        max_candle_range_pct=None,
         enforce_entry_risk_cap=False,
         max_trades_per_day=0,
     )
@@ -1773,6 +1777,7 @@ def run_extension_study(
         max_risk_pct=0.25,
         max_vwap_ext_pct=None,
         max_body_pct=None,
+        max_candle_range_pct=None,
         enforce_entry_risk_cap=False,
         max_trades_per_day=0,
     )
@@ -1800,6 +1805,7 @@ def run_extension_study(
         max_risk_pct=0.25,
         max_vwap_ext_pct=None,
         max_body_pct=None,
+        max_candle_range_pct=None,
         enforce_entry_risk_cap=False,
         max_trades_per_day=0,
     )
@@ -1813,7 +1819,7 @@ def run_extension_study(
 
     # Production V00 Sensitivity Sweep (max_body_pct & cap variations)
     v00_variants: list[tuple[str, str, StrategyConfig]] = [
-        ("E00_v00_current", "Current V00 Dual-Track (no max_body; Core risk<=3.2%/VWAP<=3.5%, Early risk<=4.5%/VWAP<=6.5%)", base),
+        ("E00_v00_current", "Current V00 Dual-Track (max_candle_range<=5.0%; Core risk<=3.2%/VWAP<=3.5%, Early risk<=4.5%/VWAP<=6.5%)", base),
         ("E01_max_body_2_5", "V00 + max_body_pct <= 2.5%", replace(base, max_body_pct=0.025)),
         ("E02_max_body_3_0", "V00 + max_body_pct <= 3.0%", replace(base, max_body_pct=0.030)),
         ("E03_max_body_3_5", "V00 + max_body_pct <= 3.5%", replace(base, max_body_pct=0.035)),
@@ -1821,6 +1827,7 @@ def run_extension_study(
         ("E05_max_body_4_5", "V00 + max_body_pct <= 4.5%", replace(base, max_body_pct=0.045)),
         ("E06_core_risk_2_5", "V00 + Core max_risk <= 2.5% (no SL-capped Core bars)", replace(base, max_risk_pct=0.025)),
         ("E07_core_vwap_2_5", "V00 + Core max_vwap_ext <= 2.5%", replace(base, max_vwap_ext_pct=0.025)),
+        ("E08_no_range_cap", "V00 without max_candle_range_pct cap (allows >=6% blowoffs like FINEORG)", replace(base, max_candle_range_pct=None)),
     ]
     v00_sweep: list[dict] = []
     base_keys: set[str] | None = None

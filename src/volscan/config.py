@@ -41,6 +41,7 @@ class StrategyConfig:
     breakout_buffer_pct: float = 0.015     # Decisive breakout: close clears prior 12-bar high & Day High by >= 1.5%
     min_body_pct: float = 0.015            # Explosive green body: (close - open) / open >= 1.5%
     max_body_pct: float | None = None      # Do not cap explosive green breakout candles
+    max_candle_range_pct: float | None = 0.05  # Max single-candle (H-L)/L range 5.0%: blocks climax blowoffs (e.g. FINEORG 6.3%, 0% WR >=6%)
     min_body_to_range: float | None = 0.50 # Candle purity: (close - open)/(high - low) >= 50% (blocks two-sided climax spinning-tops)
     min_close_pos: float = 0.70            # Close in top 30% of candle (minimal upper wick)
     min_risk_pct: float = 0.010            # Min SL distance 1.0% (filters flat/tight chop)
