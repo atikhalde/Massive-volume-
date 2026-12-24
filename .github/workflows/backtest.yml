@@ -169,7 +169,7 @@ jobs:
       INPUT_SYMBOLS: ${{ inputs.symbols || 'ALL' }}
       INPUT_INTERVAL: ${{ inputs.interval || '5m' }}
       INPUT_YEARS: ${{ inputs.years || '5' }}
-      INPUT_MODE: ${{ inputs.mode || 'backtest' }}
+      INPUT_MODE: ${{ inputs.mode || 'volscan_pullback_study' }}
       INPUT_CSV_PATH: ${{ inputs.csv_path || '' }}
       INPUT_COMMIT_REPORT: ${{ github.event_name == 'pull_request' && 'false' || (inputs.commit_report != '' && inputs.commit_report || 'true') }}
       INPUT_RVOL: ${{ inputs.rvol || '15.0' }}
@@ -253,6 +253,12 @@ jobs:
               --timeframe "$INPUT_INTERVAL" \
               --out runs/engine/symbol_diagnosis.json
             ls -lh runs/engine/symbol_diagnosis.json
+          elif [ "$INPUT_MODE" = "volscan_pullback_study" ]; then
+            volscan volscan-pullback-study \
+              --csv runs/engine/ohlcv.csv \
+              --timeframe "$INPUT_INTERVAL" \
+              --out runs/engine/volscan_pullback_study.json
+            ls -lh runs/engine/volscan_pullback_study.json
           elif [ "$INPUT_MODE" = "optimize" ]; then
             volscan optimize \
               --csv runs/engine/ohlcv.csv \
@@ -307,7 +313,10 @@ jobs:
           if [ -f runs/engine/symbol_diagnosis.json ]; then
             cp runs/engine/symbol_diagnosis.json reports/latest/symbol_diagnosis.json
           fi
-          if [ "$INPUT_MODE" != "failed_audit" ] && [ "$INPUT_MODE" != "anti_failure_sweep" ] && [ "$INPUT_MODE" != "diagnose_symbol" ]; then
+          if [ -f runs/engine/volscan_pullback_study.json ]; then
+            cp runs/engine/volscan_pullback_study.json reports/latest/volscan_pullback_study.json
+          fi
+          if [ "$INPUT_MODE" != "failed_audit" ] && [ "$INPUT_MODE" != "anti_failure_sweep" ] && [ "$INPUT_MODE" != "diagnose_symbol" ] && [ "$INPUT_MODE" != "volscan_pullback_study" ]; then
             cp runs/engine/backtest_report.pdf reports/latest/backtest_report.pdf
             cp runs/engine/metrics.json reports/latest/metrics.json
             if [ -f runs/engine/early_edge_sweep.json ]; then
@@ -334,7 +343,7 @@ jobs:
           fi
 
       - name: Publish backtest report summary
-        if: env.INPUT_MODE != 'failed_audit' && env.INPUT_MODE != 'anti_failure_sweep' && env.INPUT_MODE != 'diagnose_symbol'
+        if: env.INPUT_MODE != 'failed_audit' && env.INPUT_MODE != 'anti_failure_sweep' && env.INPUT_MODE != 'diagnose_symbol' && env.INPUT_MODE != 'volscan_pullback_study'
         run: |
           python - << 'PY'
           import json, os

@@ -510,6 +510,23 @@ def cmd_pullback_study(args) -> int:
     return 0
 
 
+def cmd_volscan_pullback_study(args) -> int:
+    from .forensic import run_volscan_pullback_study
+
+    bars = pd.read_csv(args.csv)
+    if args.timeframe:
+        if "timeframe" in bars.columns:
+            bars = bars[bars["timeframe"].astype(str) == args.timeframe]
+        else:
+            bars["timeframe"] = args.timeframe
+    res = run_volscan_pullback_study(bars, args.out)
+    print(
+        f"Volscan-only pullback study saved to {args.out} "
+        f"(pools={list(res['pools'].keys())} across {res['symbols_evaluated']} symbols)"
+    )
+    return 0
+
+
 def cmd_diagnose_symbol(args) -> int:
     from .forensic import diagnose_symbol_session
 
@@ -857,6 +874,12 @@ def build_parser() -> argparse.ArgumentParser:
     pstudy.add_argument("--timeframe", default="5m")
     pstudy.add_argument("--out", default="reports/latest/pullback_study.json")
     pstudy.set_defaults(func=cmd_pullback_study)
+
+    vpstudy = sub.add_parser("volscan-pullback-study", help="Backtest Pullback (Fib/EMA/VWAP) + Reclaim STRICTLY on actual Volscan signal stocks")
+    vpstudy.add_argument("--csv", required=True, help="Historical OHLCV CSV path")
+    vpstudy.add_argument("--timeframe", default="5m")
+    vpstudy.add_argument("--out", default="reports/latest/volscan_pullback_study.json")
+    vpstudy.set_defaults(func=cmd_volscan_pullback_study)
 
     diag = sub.add_parser("diagnose-symbol", help="Per-bar, per-filter Track A & Track B audit for a specific symbol and session")
     diag.add_argument("--csv", required=True, help="Historical OHLCV CSV path")
