@@ -151,6 +151,7 @@ def add_features(bars: pd.DataFrame, config) -> pd.DataFrame:
     # Candle expansion & quality metrics (prevents flat dojis and upper-wick fakeouts)
     candle_range = (df["high"] - df["low"]).replace(0, np.nan)
     df["body_pct"] = (df["close"] - df["open"]) / df["open"]
+    df["candle_range_pct"] = (df["high"] - df["low"]) / df["low"].replace(0, np.nan)
     df["body_to_range"] = (df["close"] - df["open"]) / candle_range
     df["close_pos"] = (df["close"] - df["low"]) / candle_range
     sl_buf = float(getattr(config, "sl_buffer_pct", 0.0002))
@@ -334,6 +335,15 @@ def qualify_signals(features: pd.DataFrame, config) -> pd.Series:
     max_body = getattr(config, "max_body_pct", None)
     if max_body is not None and max_body > 0:
         valid &= features["body_pct"].le(max_body)
+    max_crng = getattr(config, "max_candle_range_pct", None)
+    if max_crng is not None and max_crng > 0:
+        is_intraday_cr = ~features["timeframe"].astype(str).str.lower().isin(MULTIDAY_TIMEFRAMES)
+        crng = (
+            features["candle_range_pct"]
+            if "candle_range_pct" in features.columns
+            else (features["high"] - features["low"]) / features["low"].replace(0, np.nan)
+        )
+        valid &= (~is_intraday_cr) | (crng.notna() & crng.le(max_crng))
     max_rvol_val = getattr(config, "max_rvol", None)
     if max_rvol_val is not None and max_rvol_val > 0:
         valid &= features["rvol"].le(max_rvol_val)

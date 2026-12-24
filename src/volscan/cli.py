@@ -44,6 +44,7 @@ def config_from_args(args) -> StrategyConfig:
         breakout_buffer_pct=args.breakout_buffer / 100.0,
         min_body_pct=args.min_body / 100.0,
         max_body_pct=(args.max_body / 100.0) if (args.max_body and args.max_body > 0) else None,
+        max_candle_range_pct=round(args.max_candle_range / 100.0, 8) if (args.max_candle_range and args.max_candle_range > 0) else None,
         min_body_to_range=(args.min_body_to_range if (args.min_body_to_range and args.min_body_to_range > 0) else None),
         min_close_pos=args.min_close_pos,
         min_risk_pct=args.min_risk / 100.0,
@@ -121,6 +122,7 @@ def add_strategy_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--breakout-buffer", type=float, default=1.5, help="Breakout margin in percent (default 1.5%%)")
     parser.add_argument("--min-body", type=float, default=1.5, help="Min explosive green candle body %% (default 1.5%%)")
     parser.add_argument("--max-body", type=float, default=0.0, help="Optional max candle body %% cap (default 0 = disabled)")
+    parser.add_argument("--max-candle-range", type=float, default=5.0, help="Max single-candle (high-low)/low range %% on intraday bars (default 5.0%%; blocks climax blowoffs like FINEORG 6.3%%; 0 to disable)")
     parser.add_argument("--min-body-to-range", type=float, default=0.50, help="Min (close-open)/(high-low) candle purity ratio (default 0.50; 0 to disable)")
     parser.add_argument("--min-close-pos", type=float, default=0.70, help="Min (close-low)/(high-low) ratio (default 0.70)")
     parser.add_argument("--min-risk", type=float, default=1.0, help="Min SL distance in %% (default 1.0%%)")
@@ -474,6 +476,23 @@ def cmd_monster_override_sweep(args) -> int:
     return 0
 
 
+def cmd_extension_study(args) -> int:
+    from .forensic import run_extension_study
+
+    bars = pd.read_csv(args.csv)
+    if args.timeframe:
+        if "timeframe" in bars.columns:
+            bars = bars[bars["timeframe"].astype(str) == args.timeframe]
+        else:
+            bars["timeframe"] = args.timeframe
+    res = run_extension_study(bars, args.out)
+    print(
+        f"Extension study saved to {args.out} "
+        f"(coiled={res['coiled_uncapped_pool']['total_trades']}, broad={res['broad_breakout_pool']['total_trades']} across {res['symbols_evaluated']} symbols)"
+    )
+    return 0
+
+
 def cmd_diagnose_symbol(args) -> int:
     from .forensic import diagnose_symbol_session
 
@@ -809,6 +828,12 @@ def build_parser() -> argparse.ArgumentParser:
     msweep.add_argument("--timeframe", default="5m")
     msweep.add_argument("--out", default="reports/latest/monster_override_sweep.json")
     msweep.set_defaults(func=cmd_monster_override_sweep)
+
+    estudy = sub.add_parser("extension-study", help="Full-NSE empirical study of oversized / over-extended entry candles")
+    estudy.add_argument("--csv", required=True, help="Historical OHLCV CSV path")
+    estudy.add_argument("--timeframe", default="5m")
+    estudy.add_argument("--out", default="reports/latest/extension_study.json")
+    estudy.set_defaults(func=cmd_extension_study)
 
     diag = sub.add_parser("diagnose-symbol", help="Per-bar, per-filter Track A & Track B audit for a specific symbol and session")
     diag.add_argument("--csv", required=True, help="Historical OHLCV CSV path")

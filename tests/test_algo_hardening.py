@@ -642,3 +642,121 @@ def test_production_defaults_keep_v00_dual_track_and_block_bar1_and_projected_tr
     assert sigs_default == []
 
 
+def test_max_candle_range_cap_blocks_fineorg_climax_blowoff_and_preserves_healthy_winners():
+    """Verify max_candle_range_pct=5.0% blocks >=6% climax spikes (FINEORG loophole) while keeping <=4.8% winners."""
+    from volscan.cli import build_parser, config_from_args
+    from volscan.config import build_early_escalation_config
+
+    # 1) Default StrategyConfig, Track A config, and CLI defaults all enforce 5.0% candle range cap
+    cfg = StrategyConfig()
+    assert cfg.max_candle_range_pct == pytest.approx(0.05)
+    assert build_early_escalation_config(cfg).max_candle_range_pct == pytest.approx(0.05)
+    parser = build_parser()
+    cli_cfg = config_from_args(parser.parse_args(["backtest", "--csv", "dummy.csv"]))
+    assert cli_cfg == cfg
+
+    # 2) Build coiled 5m session matching FINEORG (2026-12-24):
+    #    - Case A: Giant climax bar (Range 6.30%, upper wick drops raw risk to 4.20% under Track A's 4.5% cap)
+    #    - Case B: Healthy breakout bar (Range 4.59%, NRAIL/BHARATCOAL profile <= 5.0%)
+    def _build_two_bar_session(bar2_high: float, bar2_close: float) -> tuple[pd.DataFrame, dict]:
+        start = datetime(2026, 12, 24, 9, 15)
+        rows = []
+        for i in range(30):
+            rows.append(
+                {
+                    "timestamp": start + timedelta(minutes=5 * i),
+                    "symbol": "FINEORG",
+                    "timeframe": "5m",
+                    "open": 6780.0,
+                    "high": 6790.0,
+                    "low": 6770.0,
+                    "close": 6780.0,
+                    "volume": 400,
+                }
+            )
+        # Bar #1 (11:45 IST): ignition out of tight coil (RVOL = 6.25x >= 5.0x)
+        rows.append(
+            {
+                "timestamp": start + timedelta(minutes=5 * 30),
+                "symbol": "FINEORG",
+                "timeframe": "5m",
+                "open": 6780.0,
+                "high": 6815.0,
+                "low": 6778.0,
+                "close": 6810.0,
+                "volume": 2500,
+            }
+        )
+        # Bar #2 (11:50 IST): escalation candle
+        rows.append(
+            {
+                "timestamp": start + timedelta(minutes=5 * 31),
+                "symbol": "FINEORG",
+                "timeframe": "5m",
+                "open": 6810.0,
+                "high": bar2_high,
+                "low": 6788.5,
+                "close": bar2_close,
+                "volume": 26000,
+            }
+        )
+        daily_ctx = {
+            "history_days": 22,
+            "prev_day_close": 6750.0,
+            "recent_daily_vol": 28000.0,
+            "baseline_daily_vol": 51000.0,
+            "prior_vol_dry_ratio": 0.55,
+            "prior_vol_dry_ratio_3d": 0.55,
+            "avg_daily_turnover_cr": 18.0,
+            "prev_day_range_pct": 0.049,
+            "prior_10d_return_pct": 0.02,
+            "daily_ema10_above_20": True,
+            "pos_in_20d_range": 0.60,
+        }
+        return pd.DataFrame(rows), daily_ctx
+
+    # Case A: FINEORG 6.30% range climax candle (high=7216.0, low=6788.5, close=7086.0 -> raw risk 4.20% < 4.5%)
+    df_climax, daily_ctx = _build_two_bar_session(bar2_high=7216.0, bar2_close=7086.0)
+    # Without max_candle_range_pct cap, the upper-wick loophole lets Track A fire on the 6.30% climax bar
+    uncapped_sigs = scan_bars(
+        df_climax,
+        StrategyConfig(max_candle_range_pct=None),
+        daily_context=daily_ctx,
+        last_bar_only=True,
+    )
+    assert len(uncapped_sigs) == 1
+    assert uncapped_sigs[0].track == "early_2bar_close"
+
+    # With default max_candle_range_pct=0.05, the 6.30% climax bar is cleanly BLOCKED
+    blocked_sigs = scan_bars(df_climax, StrategyConfig(), daily_context=daily_ctx, last_bar_only=True)
+    assert blocked_sigs == []
+
+    # Case B: Healthy 4.59% range breakout bar (high=7100.0, low=6788.5, close=7075.0) still PASSES cleanly
+    df_healthy, daily_ctx = _build_two_bar_session(bar2_high=7100.0, bar2_close=7075.0)
+    healthy_sigs = scan_bars(df_healthy, StrategyConfig(), daily_context=daily_ctx, last_bar_only=True)
+    assert len(healthy_sigs) == 1
+    assert healthy_sigs[0].track == "early_2bar_close"
+
+    # Backtest parity: climax bar yields 0 trades while healthy 4.59% bar takes the trade
+    follow = pd.DataFrame(
+        [
+            {
+                "timestamp": datetime(2026, 12, 24, 11, 55),
+                "symbol": "FINEORG",
+                "timeframe": "5m",
+                "open": 7080.0,
+                "high": 7300.0,
+                "low": 7070.0,
+                "close": 7280.0,
+                "volume": 9000,
+            }
+        ]
+    )
+    t_climax, _ = run_backtest(pd.concat([df_climax, follow], ignore_index=True), StrategyConfig())
+    assert len(t_climax) == 0
+    t_healthy, _ = run_backtest(pd.concat([df_healthy, follow], ignore_index=True), StrategyConfig())
+    assert len(t_healthy) == 1
+    assert t_healthy.iloc[0]["signal_track"] == "early_2bar_close"
+
+
+

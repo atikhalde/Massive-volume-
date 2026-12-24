@@ -1362,6 +1362,9 @@ def diagnose_symbol_session(
         sh_ext = (row["close"] - sh_val) / sh_val if pd.notna(sh_val) and sh_val > 0 else np.nan
         add_chk("session_high_break", pd.notna(sh_val) and row["close"] > sh_val * (1.0 + sh_buf), sh_ext, f">{sh_buf:.4f} ({sh_col})")
         add_chk("body_pct", row["body_pct"] >= cfg.min_body_pct, row["body_pct"], f">={cfg.min_body_pct:.4f}")
+        if cfg.max_candle_range_pct is not None and cfg.max_candle_range_pct > 0:
+            crng_val = row.get("candle_range_pct", (row["high"] - row["low"]) / row["low"] if row["low"] > 0 else np.nan)
+            add_chk("max_candle_range_pct", pd.notna(crng_val) and crng_val <= cfg.max_candle_range_pct, crng_val, f"<={cfg.max_candle_range_pct:.4f}")
         if cfg.min_body_to_range is not None:
             add_chk("body_to_range", pd.notna(row["body_to_range"]) and row["body_to_range"] >= cfg.min_body_to_range, row["body_to_range"], f">={cfg.min_body_to_range:.2f}")
         add_chk("close_pos", pd.notna(row["close_pos"]) and row["close_pos"] >= cfg.min_close_pos, row["close_pos"], f">={cfg.min_close_pos:.2f}")
@@ -1636,6 +1639,289 @@ def run_monster_override_sweep(
     Path(out_json).parent.mkdir(parents=True, exist_ok=True)
     Path(out_json).write_text(json.dumps(out, indent=2))
     return out
+
+
+def run_extension_study(
+    bars: pd.DataFrame,
+    out_json: str | Path,
+) -> dict:
+    """Empirical backtest testing whether oversized / over-extended entry candles fail to continue."""
+
+    import math
+
+    from .config import build_early_escalation_config
+
+    base = StrategyConfig()
+    feat = add_features(bars, base)
+    groups = [
+        (sym, tf, g.reset_index(drop=True))
+        for (sym, tf), g in feat.groupby(["symbol", "timeframe"], sort=False)
+    ]
+
+    # Map (symbol, signal_time_str) -> exact entry-bar microstructure features
+    feat_lookup: dict[tuple[str, str], dict] = {}
+    for sym, _tf, g in groups:
+        for _, r in g.iterrows():
+            ts_k = str(r["timestamp"])[:19]
+            op = float(r["open"])
+            hi = float(r["high"])
+            lo = float(r["low"])
+            cl = float(r["close"])
+            vw = float(r["vwap"]) if pd.notna(r["vwap"]) else 0.0
+            body_pct = ((cl - op) / op * 100.0) if op > 0 else 0.0
+            range_pct = ((hi - lo) / lo * 100.0) if lo > 0 else 0.0
+            vwap_ext_pct = ((cl - vw) / vw * 100.0) if vw > 0 else 0.0
+            feat_lookup[(str(sym), ts_k)] = {
+                "body_pct": round(body_pct, 2),
+                "range_pct": round(range_pct, 2),
+                "vwap_ext_pct": round(vwap_ext_pct, 2),
+                "atr_mult": None if pd.isna(r.get("atr_mult")) else round(float(r["atr_mult"]), 2),
+                "body_to_range": None if pd.isna(r.get("body_to_range")) else round(float(r["body_to_range"]), 2),
+                "turnover_cr": round(float(r["turnover"]) / 1e7, 2) if pd.notna(r.get("turnover")) else 0.0,
+            }
+
+    def _enrich_trades(tr: pd.DataFrame) -> list[dict]:
+        out_rows: list[dict] = []
+        if len(tr) == 0:
+            return out_rows
+        for _, r in tr.iterrows():
+            sym = str(r["symbol"])
+            ts_k = str(r["signal_time"])[:19]
+            fx = feat_lookup.get((sym, ts_k), {})
+            ep = float(r["entry_price"])
+            rsp = float(r["raw_stop_price"])
+            vw = float(r["vwap"])
+            raw_risk_pct = round(((ep - rsp) / ep * 100.0) if ep > 0 else 0.0, 2)
+            entry_vwap_ext = round(((ep - vw) / vw * 100.0) if vw > 0 else 0.0, 2)
+            out_rows.append({
+                "symbol": sym,
+                "signal_time": ts_k[:16],
+                "track": str(r["signal_track"]),
+                "entry_price": round(ep, 2),
+                "exit_price": round(float(r["exit_price"]), 2),
+                "exit_reason": str(r["exit_reason"]),
+                "tp1_hit": bool(r["tp1_hit"]),
+                "net_return_pct": round(float(r["net_return"]) * 100.0, 2),
+                "net_r": round(float(r["net_r"]), 2),
+                "mfe_pct": round(float(r["mfe_pct"]) * 100.0, 2),
+                "mae_pct": round(float(r["mae_pct"]) * 100.0, 2),
+                "rvol": round(float(r["rvol"]), 1),
+                "dry_ratio": None if pd.isna(r["prior_vol_dry_ratio"]) else round(float(r["prior_vol_dry_ratio"]), 2),
+                "raw_risk_pct": raw_risk_pct,
+                "entry_vwap_ext_pct": entry_vwap_ext,
+                "body_pct": fx.get("body_pct"),
+                "range_pct": fx.get("range_pct"),
+                "atr_mult": fx.get("atr_mult"),
+                "turnover_cr": fx.get("turnover_cr"),
+                "sl_capped": bool(r["sl_capped"]),
+            })
+        return out_rows
+
+    def _bucket_stats(rows: list[dict], field: str, edges: list[tuple[str, float, float]]) -> list[dict]:
+        buckets = []
+        for label, lo_v, hi_v in edges:
+            sub = [x for x in rows if x.get(field) is not None and lo_v <= float(x[field]) < hi_v]
+            n = len(sub)
+            if n == 0:
+                buckets.append({"bucket": label, "trades": 0})
+                continue
+            wins = sum(1 for x in sub if x["net_return_pct"] > 0)
+            losses = sum(1 for x in sub if x["net_return_pct"] < 0)
+            tp1s = sum(1 for x in sub if x["tp1_hit"])
+            stops = sum(1 for x in sub if x["exit_reason"] == "stop")
+            cont_3pct = sum(1 for x in sub if x["mfe_pct"] >= 3.0)
+            cont_5pct = sum(1 for x in sub if x["mfe_pct"] >= 5.0)
+            buckets.append({
+                "bucket": label,
+                "trades": n,
+                "wins": wins,
+                "losses": losses,
+                "win_rate_pct": round(wins / n * 100.0, 1),
+                "tp1_rate_pct": round(tp1s / n * 100.0, 1),
+                "stop_rate_pct": round(stops / n * 100.0, 1),
+                "cont_ge3pct_rate": round(cont_3pct / n * 100.0, 1),
+                "cont_ge5pct_rate": round(cont_5pct / n * 100.0, 1),
+                "avg_mfe_pct": round(sum(x["mfe_pct"] for x in sub) / n, 2),
+                "avg_mae_pct": round(sum(x["mae_pct"] for x in sub) / n, 2),
+                "avg_net_pct": round(sum(x["net_return_pct"] for x in sub) / n, 2),
+                "total_net_pct": round(sum(x["net_return_pct"] for x in sub), 2),
+                "avg_net_r": round(sum(x["net_r"] for x in sub) / n, 2),
+            })
+        return buckets
+
+    def _run_pool(pool_cfgs: list[StrategyConfig]) -> list[dict]:
+        seen: set[tuple[str, str]] = set()
+        merged: list[dict] = []
+        for cfg in pool_cfgs:
+            tr, _ = run_backtest(bars, cfg, precomputed_groups=groups)
+            for row in _enrich_trades(tr):
+                k = (row["symbol"], row["signal_time"][:10])
+                if k not in seen:
+                    seen.add(k)
+                    merged.append(row)
+        return sorted(merged, key=lambda x: (x["signal_time"], x["symbol"]))
+
+    # Pool 1: Uncapped Coiled Dual-Track (exact strategy filters, ONLY upper candle-size / VWAP-ext caps removed)
+    core_uncapped = replace(
+        base,
+        enable_early_escalation_track=False,
+        max_risk_pct=0.25,
+        max_vwap_ext_pct=None,
+        max_body_pct=None,
+        max_candle_range_pct=None,
+        enforce_entry_risk_cap=False,
+        max_trades_per_day=0,
+    )
+    early_uncapped = replace(
+        build_early_escalation_config(base),
+        max_risk_pct=0.25,
+        max_vwap_ext_pct=None,
+        max_body_pct=None,
+        max_candle_range_pct=None,
+        enforce_entry_risk_cap=False,
+        max_trades_per_day=0,
+    )
+    coiled_pool = _run_pool([early_uncapped, core_uncapped])
+
+    # Pool 2: Broad High-Volume NSE Breakout Pool (RVOL>=15x, Turn>=₹50L, Body>=1.5%, B/R>=50%, ClosePos>=0.70,
+    # Day High + 12b break, Above VWAP/EMA9/15, NO dry cap, NO upper candle-size/VWAP cap) -> large statistical N!
+    broad_cfg = replace(
+        base,
+        enable_early_escalation_track=False,
+        entry_mode="close",
+        rvol_threshold=15.0,
+        min_turnover=5_000_000.0,
+        max_prior_vol_ratio=None,
+        min_prior_10d_return_pct=None,
+        min_prev_day_range_pct=None,
+        max_coil_spread_pct=None,
+        min_atr_mult=3.0,
+        min_body_pct=0.015,
+        min_body_to_range=0.50,
+        min_close_pos=0.70,
+        breakout_buffer_pct=0.005,
+        session_high_buffer_pct=0.005,
+        min_risk_pct=0.008,
+        max_risk_pct=0.25,
+        max_vwap_ext_pct=None,
+        max_body_pct=None,
+        max_candle_range_pct=None,
+        enforce_entry_risk_cap=False,
+        max_trades_per_day=0,
+    )
+    broad_pool = _run_pool([broad_cfg])
+
+    body_edges = [("1.5-2.5%", 1.5, 2.5), ("2.5-3.5%", 2.5, 3.5), ("3.5-4.5%", 3.5, 4.5), ("4.5-6.0%", 4.5, 6.0), (">=6.0%", 6.0, 999.0)]
+    range_edges = [("<2.5%", 0.0, 2.5), ("2.5-3.5%", 2.5, 3.5), ("3.5-4.5%", 3.5, 4.5), ("4.5-6.0%", 4.5, 6.0), (">=6.0%", 6.0, 999.0)]
+    risk_edges = [("<2.0%", 0.0, 2.0), ("2.0-2.5%", 2.0, 2.5), ("2.5-3.2%", 2.5, 3.2), ("3.2-4.5%", 3.2, 4.5), (">=4.5%", 4.5, 999.0)]
+    vwap_edges = [("<1.5%", -99.0, 1.5), ("1.5-2.5%", 1.5, 2.5), ("2.5-3.5%", 2.5, 3.5), ("3.5-5.0%", 3.5, 5.0), (">=5.0%", 5.0, 999.0)]
+    atr_edges = [("<5x", 0.0, 5.0), ("5-8x", 5.0, 8.0), ("8-12x", 8.0, 12.0), ("12-20x", 12.0, 20.0), (">=20x", 20.0, 9999.0)]
+
+    # Production V00 Sensitivity Sweep (max_body_pct & cap variations)
+    v00_variants: list[tuple[str, str, StrategyConfig]] = [
+        ("E00_v00_current", "Current V00 Dual-Track (max_candle_range<=5.0%; Core risk<=3.2%/VWAP<=3.5%, Early risk<=4.5%/VWAP<=6.5%)", base),
+        ("E01_max_body_2_5", "V00 + max_body_pct <= 2.5%", replace(base, max_body_pct=0.025)),
+        ("E02_max_body_3_0", "V00 + max_body_pct <= 3.0%", replace(base, max_body_pct=0.030)),
+        ("E03_max_body_3_5", "V00 + max_body_pct <= 3.5%", replace(base, max_body_pct=0.035)),
+        ("E04_max_body_4_0", "V00 + max_body_pct <= 4.0%", replace(base, max_body_pct=0.040)),
+        ("E05_max_body_4_5", "V00 + max_body_pct <= 4.5%", replace(base, max_body_pct=0.045)),
+        ("E06_core_risk_2_5", "V00 + Core max_risk <= 2.5% (no SL-capped Core bars)", replace(base, max_risk_pct=0.025)),
+        ("E07_core_vwap_2_5", "V00 + Core max_vwap_ext <= 2.5%", replace(base, max_vwap_ext_pct=0.025)),
+        ("E08_no_range_cap", "V00 without max_candle_range_pct cap (allows >=6% blowoffs like FINEORG)", replace(base, max_candle_range_pct=None)),
+    ]
+    v00_sweep: list[dict] = []
+    base_keys: set[str] | None = None
+    for name, desc, cfg in v00_variants:
+        tr, m = run_backtest(bars, cfg, precomputed_groups=groups)
+        enriched = _enrich_trades(tr)
+        keys = {f"{x['symbol']}@{x['signal_time']}" for x in enriched}
+        if base_keys is None:
+            base_keys = keys
+            removed = []
+            added = []
+        else:
+            removed = sorted(base_keys - keys)
+            added = sorted(keys - base_keys)
+        pf = m["profit_factor"]
+        v00_sweep.append({
+            "name": name,
+            "desc": desc,
+            "trades": int(m["trades"]),
+            "wins": int(m["wins"]),
+            "losses": int(m["losses"]),
+            "win_rate_pct": round(float(m["win_rate"]) * 100.0, 2),
+            "tp1_rate_pct": round(float(m["tp1_hit_rate"]) * 100.0, 2),
+            "profit_factor": None if (pf is None or not math.isfinite(pf)) else round(float(pf), 2),
+            "pf_is_inf": bool(pf is not None and math.isinf(pf)),
+            "total_net_pct": round(float(m["total_net_return"]) * 100.0, 2),
+            "avg_net_r": round(float(m["avg_net_r"]), 3),
+            "max_dd_pct": round(float(m["max_drawdown"]) * 100.0, 2),
+            "removed_vs_v00": removed,
+            "added_vs_v00": added,
+        })
+
+    # Also audit FINEORG on latest available session (2026-12-24) 13:30-14:30 IST
+    fineorg_diag = diagnose_symbol_session(
+        bars,
+        symbol="FINEORG",
+        session_date="2026-12-24",
+        start_slot="13:30",
+        end_slot="14:30",
+        out_json=None,
+    )
+
+    out = {
+        "symbols_evaluated": len(groups),
+        "coiled_uncapped_pool": {
+            "total_trades": len(coiled_pool),
+            "by_body_pct": _bucket_stats(coiled_pool, "body_pct", body_edges),
+            "by_range_pct": _bucket_stats(coiled_pool, "range_pct", range_edges),
+            "by_raw_risk_pct": _bucket_stats(coiled_pool, "raw_risk_pct", risk_edges),
+            "by_vwap_ext_pct": _bucket_stats(coiled_pool, "entry_vwap_ext_pct", vwap_edges),
+            "by_atr_mult": _bucket_stats(coiled_pool, "atr_mult", atr_edges),
+            "giant_candles_ge4_5pct_range_or_ge3_5pct_vwap": [
+                x for x in coiled_pool if (x["range_pct"] or 0) >= 4.5 or (x["entry_vwap_ext_pct"] or 0) >= 3.5
+            ],
+            "all_trades": coiled_pool,
+        },
+        "broad_breakout_pool": {
+            "total_trades": len(broad_pool),
+            "by_body_pct": _bucket_stats(broad_pool, "body_pct", body_edges),
+            "by_range_pct": _bucket_stats(broad_pool, "range_pct", range_edges),
+            "by_raw_risk_pct": _bucket_stats(broad_pool, "raw_risk_pct", risk_edges),
+            "by_vwap_ext_pct": _bucket_stats(broad_pool, "entry_vwap_ext_pct", vwap_edges),
+            "by_atr_mult": _bucket_stats(broad_pool, "atr_mult", atr_edges),
+            "giant_candles_ge6pct_range": [x for x in broad_pool if (x["range_pct"] or 0) >= 6.0][:25],
+        },
+        "v00_sensitivity_sweep": v00_sweep,
+        "fineorg_audit": {
+            "audited_session": fineorg_diag.get("audited_session"),
+            "in_intraday_universe": fineorg_diag.get("in_intraday_universe"),
+            "daily_tail": (fineorg_diag.get("daily_tail") or [])[-5:],
+            "bars": [
+                {
+                    "slot": b["slot"],
+                    "O": b["O"],
+                    "H": b["H"],
+                    "L": b["L"],
+                    "C": b["C"],
+                    "V": b["V"],
+                    "turn_L": b["turn_L"],
+                    "rvol": b["rvol"],
+                    "vwap": b["vwap"],
+                    "core_qualify": b["core_qualify"],
+                    "early_qualify": b["early_qualify"],
+                    "core_failed": b["core_audit"]["failed_filters"],
+                    "early_failed": b["early_audit"]["failed_filters"],
+                }
+                for b in (fineorg_diag.get("bars") or [])
+            ],
+        },
+    }
+    Path(out_json).parent.mkdir(parents=True, exist_ok=True)
+    Path(out_json).write_text(json.dumps(out, indent=2))
+    return out
+
 
 
 
