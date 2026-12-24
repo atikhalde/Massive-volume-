@@ -491,7 +491,7 @@ class YahooLiveScanner:
         batch_size: int = 80,
         live_intrabar: bool = True,
         bar1_ignition: bool = False,
-        pullback_reclaim_alerts: bool = False,
+        pullback_reclaim_alerts: bool = True,
         intrabar_offsets_s: tuple[float, ...] = (45.0, 95.0, 145.0, 195.0, 245.0, 285.0),
         min_forming_elapsed_s: float = 45.0,
         prefilter: bool = True,

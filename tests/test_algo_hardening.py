@@ -948,12 +948,17 @@ def test_pullback_alerts_dedupe_isolation_and_live_scanner_wiring(tmp_path: Path
     from volscan.live_yahoo import YahooLiveScanner
     from volscan.scanner import AlertDeduplicator, scan_pullback_alerts
 
-    # CLI flag defaults OFF (strictly opt-in) and toggles ON cleanly
+    # CLI flag defaults ON automatically in existing scanner, and --no-pullback-reclaim-alerts disables it cleanly
     parser = build_parser()
-    args_off = parser.parse_args(["live-yahoo", "--once"])
-    assert args_off.pullback_reclaim_alerts is False
-    args_on = parser.parse_args(["live-yahoo", "--once", "--pullback-reclaim-alerts"])
-    assert args_on.pullback_reclaim_alerts is True
+    args_default = parser.parse_args(["live-yahoo", "--once"])
+    assert args_default.pullback_reclaim_alerts is True
+    assert args_default.no_pullback_reclaim_alerts is False
+    args_off = parser.parse_args(["live-yahoo", "--once", "--no-pullback-reclaim-alerts"])
+    assert args_off.no_pullback_reclaim_alerts is True
+
+    # Workflow defaults pullback_reclaim_alerts ON for scheduled & manual runs
+    wf_text = Path(".github/workflows/live_scanner.yml").read_text(encoding="utf-8")
+    assert "pullback_reclaim_alerts == '' && 'true'" in wf_text
 
     # Deduplicator persistence & V00 daily-cap isolation
     giant_df, reclaim_df, _, daily_ctx = _build_fineorg_pullback_fixture(pb_volume=5500, dry_ratio=0.55)
