@@ -493,6 +493,23 @@ def cmd_extension_study(args) -> int:
     return 0
 
 
+def cmd_pullback_study(args) -> int:
+    from .forensic import run_pullback_reclaim_study
+
+    bars = pd.read_csv(args.csv)
+    if args.timeframe:
+        if "timeframe" in bars.columns:
+            bars = bars[bars["timeframe"].astype(str) == args.timeframe]
+        else:
+            bars["timeframe"] = args.timeframe
+    res = run_pullback_reclaim_study(bars, args.out)
+    print(
+        f"Pullback-reclaim study saved to {args.out} "
+        f"({len(res['variants'])} variants across {res['symbols_evaluated']} symbols)"
+    )
+    return 0
+
+
 def cmd_diagnose_symbol(args) -> int:
     from .forensic import diagnose_symbol_session
 
@@ -834,6 +851,12 @@ def build_parser() -> argparse.ArgumentParser:
     estudy.add_argument("--timeframe", default="5m")
     estudy.add_argument("--out", default="reports/latest/extension_study.json")
     estudy.set_defaults(func=cmd_extension_study)
+
+    pstudy = sub.add_parser("pullback-study", help="Full-NSE backtest study of intraday Impulse -> Pullback (Fib/EMA/VWAP) -> Reclaim")
+    pstudy.add_argument("--csv", required=True, help="Historical OHLCV CSV path")
+    pstudy.add_argument("--timeframe", default="5m")
+    pstudy.add_argument("--out", default="reports/latest/pullback_study.json")
+    pstudy.set_defaults(func=cmd_pullback_study)
 
     diag = sub.add_parser("diagnose-symbol", help="Per-bar, per-filter Track A & Track B audit for a specific symbol and session")
     diag.add_argument("--csv", required=True, help="Historical OHLCV CSV path")
