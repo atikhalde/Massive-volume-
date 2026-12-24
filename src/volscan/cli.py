@@ -474,6 +474,23 @@ def cmd_monster_override_sweep(args) -> int:
     return 0
 
 
+def cmd_extension_study(args) -> int:
+    from .forensic import run_extension_study
+
+    bars = pd.read_csv(args.csv)
+    if args.timeframe:
+        if "timeframe" in bars.columns:
+            bars = bars[bars["timeframe"].astype(str) == args.timeframe]
+        else:
+            bars["timeframe"] = args.timeframe
+    res = run_extension_study(bars, args.out)
+    print(
+        f"Extension study saved to {args.out} "
+        f"(coiled={res['coiled_uncapped_pool']['total_trades']}, broad={res['broad_breakout_pool']['total_trades']} across {res['symbols_evaluated']} symbols)"
+    )
+    return 0
+
+
 def cmd_diagnose_symbol(args) -> int:
     from .forensic import diagnose_symbol_session
 
@@ -809,6 +826,12 @@ def build_parser() -> argparse.ArgumentParser:
     msweep.add_argument("--timeframe", default="5m")
     msweep.add_argument("--out", default="reports/latest/monster_override_sweep.json")
     msweep.set_defaults(func=cmd_monster_override_sweep)
+
+    estudy = sub.add_parser("extension-study", help="Full-NSE empirical study of oversized / over-extended entry candles")
+    estudy.add_argument("--csv", required=True, help="Historical OHLCV CSV path")
+    estudy.add_argument("--timeframe", default="5m")
+    estudy.add_argument("--out", default="reports/latest/extension_study.json")
+    estudy.set_defaults(func=cmd_extension_study)
 
     diag = sub.add_parser("diagnose-symbol", help="Per-bar, per-filter Track A & Track B audit for a specific symbol and session")
     diag.add_argument("--csv", required=True, help="Historical OHLCV CSV path")
