@@ -759,4 +759,276 @@ def test_max_candle_range_cap_blocks_fineorg_climax_blowoff_and_preserves_health
     assert t_healthy.iloc[0]["signal_track"] == "early_2bar_close"
 
 
+def _build_fineorg_pullback_fixture(*, pb_volume: int = 5500, dry_ratio: float = 0.55):
+    """Build a FINEORG-style blocked 6.30% giant Volscan session + Fib+EMA pullback + reclaim bar."""
+    start = datetime(2026, 12, 24, 9, 15)
+    rows = []
+    for i in range(30):  # 09:15 .. 11:40
+        rows.append(
+            {
+                "timestamp": start + timedelta(minutes=5 * i),
+                "symbol": "FINEORG",
+                "timeframe": "5m",
+                "open": 6750.0,
+                "high": 6780.0,
+                "low": 6740.0,
+                "close": 6765.0,
+                "volume": 350,
+            }
+        )
+    # 11:45 Bar #1 ignition
+    rows.append(
+        {
+            "timestamp": start + timedelta(minutes=5 * 30),
+            "symbol": "FINEORG",
+            "timeframe": "5m",
+            "open": 6780.0,
+            "high": 6815.0,
+            "low": 6778.0,
+            "close": 6810.0,
+            "volume": 2500,
+        }
+    )
+    # 11:50 Bar #2 blocked 6.30% climax giant (imp_base_low=6778.0, imp_vol=26000)
+    rows.append(
+        {
+            "timestamp": start + timedelta(minutes=5 * 31),
+            "symbol": "FINEORG",
+            "timeframe": "5m",
+            "open": 6810.0,
+            "high": 7216.0,
+            "low": 6788.5,
+            "close": 7086.0,
+            "volume": 26000,
+        }
+    )
+    giant_df = pd.DataFrame(rows)
+
+    # 11:55 Follow-through swing peak (7339.0) -> imp_leg = 7339 - 6778 = 561
+    # 12:00..12:15 Quiet pullback into Fib 30-65% (44.5% retrace = 7089, low 7069.5 = 48.0% retrace) + EMA9/VWAP
+    pb_rows = [
+        {
+            "timestamp": start + timedelta(minutes=5 * 32),  # 11:55 peak
+            "symbol": "FINEORG",
+            "timeframe": "5m",
+            "open": 7088.0,
+            "high": 7339.0,
+            "low": 7085.0,
+            "close": 7260.0,
+            "volume": 12000,
+        },
+        {
+            "timestamp": start + timedelta(minutes=5 * 33),  # 12:00 shallow drift
+            "symbol": "FINEORG",
+            "timeframe": "5m",
+            "open": 7255.0,
+            "high": 7265.0,
+            "low": 7180.0,
+            "close": 7190.0,
+            "volume": pb_volume,
+        },
+        {
+            "timestamp": start + timedelta(minutes=5 * 34),  # 12:05 deeper drift
+            "symbol": "FINEORG",
+            "timeframe": "5m",
+            "open": 7188.0,
+            "high": 7195.0,
+            "low": 7115.0,
+            "close": 7125.0,
+            "volume": pb_volume,
+        },
+        {
+            "timestamp": start + timedelta(minutes=5 * 35),  # 12:10 dip into Fib 48% + EMA9/VWAP (dip_bar_high=7109.5)
+            "symbol": "FINEORG",
+            "timeframe": "5m",
+            "open": 7105.0,
+            "high": 7109.5,
+            "low": 7069.5,
+            "close": 7095.0,
+            "volume": pb_volume,
+        },
+    ]
+    reclaim_row = {
+        "timestamp": start + timedelta(minutes=5 * 36),  # 12:15 reclaim breaks above 7109.5!
+        "symbol": "FINEORG",
+        "timeframe": "5m",
+        "open": 7096.0,
+        "high": 7145.0,
+        "low": 7085.0,
+        "close": 7138.0,
+        "volume": 8500,
+    }
+    after_row = {
+        "timestamp": start + timedelta(minutes=5 * 37),  # 12:20 continuation bar after reclaim
+        "symbol": "FINEORG",
+        "timeframe": "5m",
+        "open": 7140.0,
+        "high": 7220.0,
+        "low": 7135.0,
+        "close": 7210.0,
+        "volume": 9000,
+    }
+
+    daily_ctx = {
+        "history_days": 22,
+        "prev_day_close": 6750.0,
+        "recent_daily_vol": 28000.0,
+        "baseline_daily_vol": 51000.0,
+        "prior_vol_dry_ratio": dry_ratio,
+        "prior_vol_dry_ratio_3d": dry_ratio,
+        "avg_daily_turnover_cr": 18.0,
+        "prev_day_range_pct": 0.049,
+        "prior_10d_return_pct": 0.02,
+        "daily_ema10_above_20": True,
+        "pos_in_20d_range": 0.60,
+    }
+    reclaim_df = pd.concat([giant_df, pd.DataFrame(pb_rows + [reclaim_row])], ignore_index=True)
+    after_df = pd.concat([reclaim_df, pd.DataFrame([after_row])], ignore_index=True)
+    return giant_df, reclaim_df, after_df, daily_ctx
+
+
+def test_vp12_pullback_watch_and_reclaim_on_blocked_giant_fineorg():
+    from volscan.scanner import format_pullback_alert, scan_bars, scan_pullback_alerts
+
+    giant_df, reclaim_df, after_df, daily_ctx = _build_fineorg_pullback_fixture(pb_volume=5500, dry_ratio=0.55)
+    cfg = StrategyConfig()
+
+    # At 11:50 giant bar: V00 Direct is blocked by 5.0% cap, while VP12 emits Stage-1 Pullback Watch
+    assert scan_bars(giant_df, cfg, daily_context=daily_ctx, last_bar_only=True) == []
+    watch_alerts = scan_pullback_alerts(giant_df, cfg, daily_context=daily_ctx, last_bar_only=True)
+    assert len(watch_alerts) == 1
+    w = watch_alerts[0]
+    assert w.kind == "pullback_watch"
+    assert w.origin == "blocked_giant"
+    assert w.signal_range_pct > 0.05
+    assert w.fib_382 > w.fib_500 > w.fib_618 > w.impulse_base_low
+    w_msg = format_pullback_alert(w)
+    assert "2ND-CHANCE PULLBACK WATCH [INFO]" in w_msg
+    assert "Blocked Giant" in w_msg
+    assert "does NOT consume V00 daily trade cap" in w_msg
+
+    # At 12:15 reclaim bar: VP12 emits Stage-2 Pullback Reclaim right at dip_bar_high ₹7,109.50!
+    reclaim_alerts = scan_pullback_alerts(reclaim_df, cfg, daily_context=daily_ctx, last_bar_only=True)
+    assert len(reclaim_alerts) == 1
+    r = reclaim_alerts[0]
+    assert r.kind == "pullback_reclaim"
+    assert r.origin == "blocked_giant"
+    assert r.entry_price == pytest.approx(7109.50, abs=0.10)
+    assert r.stop_price is not None and 7055.0 <= r.stop_price <= 7065.0
+    assert r.risk_pct is not None and 0.005 <= r.risk_pct <= 0.010
+    assert r.tp1_price == pytest.approx(r.entry_price + 2.0 * (r.entry_price - r.stop_price), abs=0.10)
+    assert r.pb_vol_ratio is not None and r.pb_vol_ratio <= 0.50
+    assert r.retrace_pct is not None and 0.30 <= r.retrace_pct <= 0.65
+    r_msg = format_pullback_alert(r)
+    assert "2ND-CHANCE PULLBACK RECLAIM [INFO]" in r_msg
+    assert "VP12" in r_msg
+    assert "7109.50" in r_msg
+
+    # On 12:20 bar AFTER reclaim: last_bar_only=True must NOT re-fire the already-triggered reclaim
+    assert scan_pullback_alerts(after_df, cfg, daily_context=daily_ctx, last_bar_only=True) == []
+
+
+def test_vp12_pullback_rejects_heavy_volume_pullback_and_non_volscan_stocks():
+    from volscan.scanner import scan_pullback_alerts
+
+    cfg = StrategyConfig()
+
+    # Case 1: Heavy distribution pullback volume (>50% of 26,000 impulse vol, e.g. 20,000 = 0.77x) -> REJECTED
+    _, heavy_reclaim_df, _, daily_ctx = _build_fineorg_pullback_fixture(pb_volume=20000, dry_ratio=0.55)
+    assert scan_pullback_alerts(heavy_reclaim_df, cfg, daily_context=daily_ctx, last_bar_only=True) == []
+
+    # Case 2: Non-Volscan stock (prior_vol_dry_ratio = 1.40 fails dry <= 0.65x) -> REJECTED completely
+    non_vs_giant, non_vs_reclaim, _, non_vs_ctx = _build_fineorg_pullback_fixture(pb_volume=5500, dry_ratio=1.40)
+    assert scan_pullback_alerts(non_vs_giant, cfg, daily_context=non_vs_ctx, last_bar_only=True) == []
+    assert scan_pullback_alerts(non_vs_reclaim, cfg, daily_context=non_vs_ctx, last_bar_only=True) == []
+
+
+def test_pullback_alerts_dedupe_isolation_and_live_scanner_wiring(tmp_path: Path):
+    from volscan.cli import build_parser
+    from volscan.live_yahoo import YahooLiveScanner
+    from volscan.scanner import AlertDeduplicator, scan_pullback_alerts
+
+    # CLI flag defaults OFF (strictly opt-in) and toggles ON cleanly
+    parser = build_parser()
+    args_off = parser.parse_args(["live-yahoo", "--once"])
+    assert args_off.pullback_reclaim_alerts is False
+    args_on = parser.parse_args(["live-yahoo", "--once", "--pullback-reclaim-alerts"])
+    assert args_on.pullback_reclaim_alerts is True
+
+    # Deduplicator persistence & V00 daily-cap isolation
+    giant_df, reclaim_df, _, daily_ctx = _build_fineorg_pullback_fixture(pb_volume=5500, dry_ratio=0.55)
+    cfg = StrategyConfig()
+    watch = scan_pullback_alerts(giant_df, cfg, daily_context=daily_ctx, last_bar_only=True)[0]
+    reclaim = scan_pullback_alerts(reclaim_df, cfg, daily_context=daily_ctx, last_bar_only=True)[0]
+
+    state_file = tmp_path / "seen.json"
+    d1 = AlertDeduplicator(state_path=state_file)
+    assert d1.first_pullback_alert(watch) is True
+    assert d1.first_pullback_alert(watch) is False  # deduped same day
+    assert d1.first_pullback_alert(reclaim) is True  # distinct kind allowed same day
+    assert d1.first_pullback_alert(reclaim) is False
+    assert d1.daily_count("2026-12-24") == 0  # NEVER consumes V00 daily cap!
+
+    # Reload persisted state across shift restarts
+    d2 = AlertDeduplicator(state_path=state_file)
+    assert d2.first_pullback_alert(watch) is False
+    assert d2.first_pullback_alert(reclaim) is False
+
+    # End-to-end YahooLiveScanner opt-in dispatch with mock notifier
+    sent_messages: list[str] = []
+
+    class _FakeNotifier:
+        def send_async(self, text: str) -> None:
+            sent_messages.append(text)
+
+        def close(self) -> None:
+            pass
+
+    clock_ts = [datetime(2026, 12, 24, 11, 55, 2)]
+    feed_df = [giant_df]
+
+    scanner = YahooLiveScanner(
+        config=cfg,
+        symbols=["FINEORG"],
+        notifier=_FakeNotifier(),
+        dry_run=False,
+        feed="yfinance",
+        pullback_reclaim_alerts=True,
+        live_intrabar=False,
+        state_path=tmp_path / "live_state.json",
+        alert_log_path=tmp_path / "live_alerts.jsonl",
+        batch_fetcher=lambda syms, **kw: {"FINEORG": feed_df[0]},
+        clock=lambda: clock_ts[0],
+    )
+    scanner.eligible_symbols = ["FINEORG"]
+    scanner.daily_contexts = {"FINEORG": daily_ctx}
+
+    # Step 1: Giant bar closes -> 0 V00 signals, 1 informational pullback_watch ping
+    fired_v00, _ = scanner.scan_once(expected_bar_ts=datetime(2026, 12, 24, 11, 50))
+    assert fired_v00 == []
+    assert scanner.session_alerts_fired == 0
+    assert scanner.dedupe.daily_count("2026-12-24") == 0
+    assert scanner.session_pullback_alerts_fired == 1
+    assert "FINEORG" in scanner.pullback_watch_symbols
+    assert "FINEORG" in scanner.hot_symbols
+    assert len(sent_messages) == 1 and "PULLBACK WATCH [INFO]" in sent_messages[0]
+
+    # Step 2: Reclaim bar closes -> 0 V00 signals, 1 informational pullback_reclaim ping
+    feed_df[0] = reclaim_df
+    clock_ts[0] = datetime(2026, 12, 24, 12, 20, 2)
+    fired_v00_2, _ = scanner.scan_once(expected_bar_ts=datetime(2026, 12, 24, 12, 15))
+    assert fired_v00_2 == []
+    assert scanner.session_alerts_fired == 0
+    assert scanner.dedupe.daily_count("2026-12-24") == 0
+    assert scanner.session_pullback_alerts_fired == 2
+    assert len(sent_messages) == 2 and "PULLBACK RECLAIM [INFO]" in sent_messages[1]
+
+    # Verify JSONL audit log wrote both pullback_alert entries
+    log_lines = (tmp_path / "live_alerts.jsonl").read_text(encoding="utf-8").strip().splitlines()
+    assert len(log_lines) == 2
+    assert '"type": "pullback_alert"' in log_lines[0] and '"kind": "pullback_watch"' in log_lines[0]
+    assert '"type": "pullback_alert"' in log_lines[1] and '"kind": "pullback_reclaim"' in log_lines[1]
+
+
+
 

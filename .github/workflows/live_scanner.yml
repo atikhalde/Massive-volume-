@@ -60,6 +60,11 @@ on:
         required: false
         default: false
         type: boolean
+      pullback_reclaim_alerts:
+        description: 'OPT-IN INFO ALERT: Send 2nd-Chance Pullback Watch / Reclaim (VP12: Fib 30-65% + EMA/VWAP + quiet <50% PB vol -> reclaim) strictly for Volscan stocks (especially blocked >=5% giants like FINEORG). Informational only — never consumes V00 daily cap.'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -143,12 +148,15 @@ jobs:
           NO_DAILY_CAP="${{ github.event.inputs.no_daily_cap || 'false' }}"
           LIVE_INTRABAR="${{ github.event.inputs.live_intrabar == '' && 'true' || github.event.inputs.live_intrabar }}"
           BAR1_IGNITION="${{ github.event.inputs.bar1_ignition || 'false' }}"
+          PULLBACK_RECLAIM_ALERTS="${{ github.event.inputs.pullback_reclaim_alerts || 'false' }}"
           MAX_RUNTIME="${{ github.event.inputs.max_runtime_minutes || '240' }}"
           STOP_AFTER="${{ github.event.inputs.stop_after_ist || '' }}"
 
           if [ -z "$STOP_AFTER" ]; then
             if [ "${{ github.event.schedule }}" = "20 3 * * 1-5" ] || [[ "$IST_HM" < "12:30" ]]; then
               STOP_AFTER="12:35"
+            elif [ "$PULLBACK_RECLAIM_ALERTS" = "true" ]; then
+              STOP_AFTER="14:55"
             else
               STOP_AFTER="14:40"
             fi
@@ -161,6 +169,7 @@ jobs:
           echo "no_daily_cap=${NO_DAILY_CAP}" >> "$GITHUB_OUTPUT"
           echo "live_intrabar=${LIVE_INTRABAR}" >> "$GITHUB_OUTPUT"
           echo "bar1_ignition=${BAR1_IGNITION}" >> "$GITHUB_OUTPUT"
+          echo "pullback_reclaim_alerts=${PULLBACK_RECLAIM_ALERTS}" >> "$GITHUB_OUTPUT"
           echo "max_runtime=${MAX_RUNTIME}" >> "$GITHUB_OUTPUT"
           echo "stop_after=${STOP_AFTER}" >> "$GITHUB_OUTPUT"
 
@@ -199,6 +208,7 @@ jobs:
           NO_DAILY_CAP="${{ steps.cfg.outputs.no_daily_cap }}"
           LIVE_INTRABAR="${{ steps.cfg.outputs.live_intrabar }}"
           BAR1_IGNITION="${{ steps.cfg.outputs.bar1_ignition }}"
+          PULLBACK_RECLAIM_ALERTS="${{ steps.cfg.outputs.pullback_reclaim_alerts }}"
           STOP_AFTER="${{ steps.cfg.outputs.stop_after }}"
           MAX_RUNTIME="${{ steps.cfg.outputs.max_runtime }}"
 
@@ -223,6 +233,10 @@ jobs:
 
           if [ "$BAR1_IGNITION" = "true" ]; then
             ARGS+=(--bar1-ignition)
+          fi
+
+          if [ "$PULLBACK_RECLAIM_ALERTS" = "true" ]; then
+            ARGS+=(--pullback-reclaim-alerts)
           fi
 
           if [ "$DRY_RUN" = "true" ]; then

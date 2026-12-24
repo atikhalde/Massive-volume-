@@ -749,6 +749,7 @@ def cmd_live_yahoo(args) -> int:
         batch_size=args.batch_size,
         live_intrabar=not args.no_live_intrabar,
         bar1_ignition=bool(getattr(args, "bar1_ignition", False)) and (not bool(getattr(args, "no_bar1_ignition", False))),
+        pullback_reclaim_alerts=bool(getattr(args, "pullback_reclaim_alerts", False)),
         min_forming_elapsed_s=args.intrabar_min_elapsed,
         prefilter=not args.no_prefilter,
         confirm_watch=not args.no_confirm_watch,
@@ -926,6 +927,11 @@ def build_parser() -> argparse.ArgumentParser:
     ly.add_argument("--batch-size", type=int, default=80, help="Batch size for cold symbols during live 5m yfinance polling (default 80; hot symbols always polled first)")
     ly.add_argument("--no-live-intrabar", action="store_true", help="Disable live running-candle alerts before 5m close (alert only after candle closes)")
     ly.add_argument("--no-bar1-ignition", action="store_true", help="Disable Bar-1 Accumulation Ignition alerts on the 1st running candle out of a tight coil")
+    ly.add_argument(
+        "--pullback-reclaim-alerts",
+        action="store_true",
+        help="Enable optional informational Telegram '2nd-Chance Pullback Watch / Reclaim' (VP12) alerts strictly for Volscan stocks (especially blocked >=5%% giants); never consumes V00 daily cap",
+    )
     ly.add_argument("--intrabar-min-elapsed", type=float, default=45.0, help="Min seconds elapsed into a running 5m bar before live intrabar alerts can fire (default 45s)")
     ly.add_argument("--telegram", action="store_true", help="Send instant Telegram alerts via TELEGRAM_BOT_TOKEN & TELEGRAM_CHAT_ID")
     ly.add_argument("--test-telegram", action="store_true", help="Send an immediate Telegram test ping and exit")

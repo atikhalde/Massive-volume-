@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -11,8 +12,8 @@ import pandas as pd
 
 from .config import StrategyConfig, build_bar1_ignition_config, build_early_escalation_config
 from .indicators import add_features, prepare_bars, qualify_signals
-from .models import Signal
-from .risk import compute_trade_plan
+from .models import PullbackAlert, Signal
+from .risk import compute_trade_plan, round_to_tick
 
 log = logging.getLogger(__name__)
 
@@ -378,15 +379,339 @@ def format_confirm_high_trigger(
     )
 
 
+def scan_pullback_alerts(
+    bars: pd.DataFrame,
+    config: StrategyConfig,
+    *,
+    daily_context: dict[str, Any] | None = None,
+    last_bar_only: bool = True,
+    is_forming: bool = False,
+    tick_size: float | None = None,
+    entry_end_time: str = "14:50",
+    fib_min: float = 0.30,
+    fib_max: float = 0.65,
+    max_pb_vol_ratio: float = 0.50,
+    sl_buffer_pct: float = 0.0012,
+    min_risk_pct: float = 0.004,
+    max_risk_pct: float = 0.030,
+    max_pb_bars: int = 30,
+) -> list[PullbackAlert]:
+    """Detect optional informational VP12 2nd-Chance Pullback Watch / Reclaim alerts strictly on Volscan stocks.
+
+    Strictly restricted to symbols that fired a qualifying Volscan breakout (Track A or Track B)
+    earlier in the CURRENT session — including blocked climax giants (candle range > max_candle_range_pct,
+    e.g. FINEORG 6.30%) that still pass every other Volscan filter (RVOL, turnover, dry_ratio, max_risk, VWAP).
+
+    Two informational stages (neither ever alters V00 Direct signals or consumes V00's daily trade cap):
+      1. ``pullback_watch``: fires when a blocked >= 5.0% giant Volscan breakout prints, flagging the
+         exact Fib 38.2%–61.8% + EMA9/15/VWAP pullback watch zone instead of chasing the giant candle.
+      2. ``pullback_reclaim`` (VP12): fires when a Volscan stock dips into Fib 30%–65% + EMA9/15/VWAP
+         with quiet pullback volume (<= 50% of impulse bar vol) and the next bar breaks above the dip
+         candle's high with a tight structural stop under the pullback low.
+    """
+
+    if len(bars) == 0:
+        return []
+
+    features = add_features(bars, config)
+    if daily_context:
+        features = _apply_daily_context(features, daily_context)
+
+    latest_session = features["session"].iloc[-1]
+    sdf = features[features["session"] == latest_session].reset_index(drop=True)
+    if len(sdf) < 2:
+        return []
+
+    # Identify qualifying Volscan breakout on today's session — allowing blocked >= 5% giant candles
+    # while keeping ALL other Volscan filters (RVOL, turnover, dry_ratio, max_risk, VWAP ext) intact.
+    uncapped_cfg = replace(config, max_candle_range_pct=None)
+    core_hits = qualify_signals(sdf, uncapped_cfg)
+    early_cfg = build_early_escalation_config(uncapped_cfg)
+    early_hits = qualify_signals(sdf, early_cfg) if early_cfg is not None else pd.Series(False, index=sdf.index)
+
+    combined = core_hits | early_hits
+    sig_indices = np.where(combined.to_numpy(dtype=bool))[0]
+    if len(sig_indices) == 0:
+        return []
+
+    sig_idx = int(sig_indices[0])
+    sig_row = sdf.iloc[sig_idx]
+    sig_track = "early_escalation" if bool(early_hits.iloc[sig_idx]) else "core"
+    sig_range_pct = float(sig_row["candle_range_pct"]) if pd.notna(sig_row.get("candle_range_pct")) else 0.0
+    max_rng = config.max_candle_range_pct
+    is_blocked_giant = (max_rng is not None) and (sig_range_pct > float(max_rng))
+    origin = "blocked_giant" if is_blocked_giant else "volscan_v00"
+
+    symbol = str(sig_row["symbol"])
+    timeframe = str(sig_row["timeframe"])
+    sig_ts = pd.Timestamp(sig_row["timestamp"]).to_pydatetime()
+
+    opens = sdf["open"].to_numpy(dtype=float)
+    highs = sdf["high"].to_numpy(dtype=float)
+    lows = sdf["low"].to_numpy(dtype=float)
+    closes = sdf["close"].to_numpy(dtype=float)
+    vols = sdf["volume"].to_numpy(dtype=float)
+    vwaps = sdf["vwap"].to_numpy(dtype=float)
+    ema9s = sdf["ema9"].to_numpy(dtype=float)
+    ema15s = sdf["ema15"].to_numpy(dtype=float)
+    slots = sdf["clock_slot"].astype(str).to_numpy()
+    times = sdf["timestamp"].to_numpy()
+
+    last_idx = len(sdf) - 1
+    imp_base_low = float(min(lows[max(0, sig_idx - 1)], lows[sig_idx]))
+    imp_vol = float(vols[sig_idx])
+    swing_high = float(highs[sig_idx])
+    peak_idx = sig_idx
+    dip_seen = False
+    dip_idx = -1
+    dip_bar_high = float("inf")
+    pb_low = float("inf")
+    pb_vols: list[float] = []
+
+    alerts: list[PullbackAlert] = []
+
+    def _fibs(sh: float, base_lo: float) -> tuple[float, float, float]:
+        leg = max(0.0, sh - base_lo)
+        return (
+            round(sh - 0.382 * leg, 2),
+            round(sh - 0.500 * leg, 2),
+            round(sh - 0.618 * leg, 2),
+        )
+
+    # Walk forward bar-by-bar strictly without lookahead (matches VP12 in run_volscan_pullback_study)
+    max_k = min(last_idx, sig_idx + max_pb_bars)
+    reclaim_emitted = False
+    k = sig_idx + 1
+    while k <= max_k:
+        if slots[k] > entry_end_time:
+            break
+
+        if not dip_seen and highs[k] >= swing_high:
+            swing_high = float(highs[k])
+            peak_idx = k
+            pb_low = float("inf")
+            pb_vols = []
+            k += 1
+            continue
+
+        imp_leg = swing_high - imp_base_low
+        if imp_leg <= 0:
+            break
+        if closes[k] < imp_base_low:
+            break
+
+        cur_retrace_low = (swing_high - lows[k]) / imp_leg
+        cur_retrace_close = (swing_high - closes[k]) / imp_leg
+        if cur_retrace_low > max(0.786, fib_max + 0.12) or cur_retrace_close > max(0.68, fib_max + 0.05):
+            break
+
+        if k > peak_idx:
+            pb_vols.append(float(vols[k]))
+            if lows[k] < pb_low:
+                pb_low = float(lows[k])
+
+        e9 = float(ema9s[k])
+        e15 = float(ema15s[k])
+        vw = float(vwaps[k])
+        touches_ma = (lows[k] <= e9 * 1.004) or (lows[k] <= e15 * 1.005) or (lows[k] <= vw * 1.006)
+        in_zone = (
+            touches_ma
+            and (fib_min <= cur_retrace_low <= fib_max)
+            and (cur_retrace_close <= fib_max)
+            and (closes[k] >= vw * 0.995)
+        )
+
+        triggered = False
+        if dip_seen and k > dip_idx:
+            prior_pb_vols = pb_vols[:-1] if len(pb_vols) > 1 else pb_vols
+            pb_vol_ratio = (float(np.mean(prior_pb_vols)) / imp_vol) if (imp_vol > 0 and prior_pb_vols) else 1.0
+            if pb_vol_ratio <= max_pb_vol_ratio:
+                if highs[k] > dip_bar_high and opens[k] <= dip_bar_high * 1.015 and lows[k] > pb_low * 0.990:
+                    raw_entry = float(max(opens[k], dip_bar_high))
+                    eff_pb_low = min(pb_low, float(lows[k]))
+                    raw_stop = eff_pb_low * (1.0 - sl_buffer_pct)
+                    eff_tick = tick_size if tick_size is not None else 0.05
+                    entry_px = round_to_tick(raw_entry, eff_tick, mode="nearest") if eff_tick else round(raw_entry, 2)
+                    stop_px = round_to_tick(raw_stop, eff_tick, mode="floor") if eff_tick else round(raw_stop, 2)
+                    raw_risk = entry_px - stop_px
+                    risk_pct = (raw_risk / entry_px) if entry_px > 0 else 0.0
+                    if raw_risk > 0 and min_risk_pct <= risk_pct <= max_risk_pct:
+                        tp1_px = round_to_tick(entry_px + 2.0 * raw_risk, eff_tick, mode="nearest") if eff_tick else round(entry_px + 2.0 * raw_risk, 2)
+                        be_px = round_to_tick(entry_px + 1.0 * raw_risk, eff_tick, mode="nearest") if eff_tick else round(entry_px + 1.0 * raw_risk, 2)
+                        retrace_at_pb = (swing_high - eff_pb_low) / imp_leg
+                        f382, f500, f618 = _fibs(swing_high, imp_base_low)
+                        triggered = True
+                        reclaim_emitted = True
+                        if (not last_bar_only) or (k == last_idx):
+                            alerts.append(
+                                PullbackAlert(
+                                    kind="pullback_reclaim",
+                                    symbol=symbol,
+                                    timeframe=timeframe,
+                                    timestamp=pd.Timestamp(times[k]).to_pydatetime(),
+                                    origin=origin,
+                                    signal_time=sig_ts,
+                                    signal_track=sig_track,
+                                    signal_range_pct=sig_range_pct,
+                                    close=float(closes[k]),
+                                    swing_high=swing_high,
+                                    impulse_base_low=imp_base_low,
+                                    fib_382=f382,
+                                    fib_500=f500,
+                                    fib_618=f618,
+                                    entry_price=float(entry_px),
+                                    stop_price=float(stop_px),
+                                    tp1_price=float(tp1_px),
+                                    be_price=float(be_px),
+                                    risk_pct=float(risk_pct),
+                                    retrace_pct=float(retrace_at_pb),
+                                    pb_vol_ratio=float(pb_vol_ratio),
+                                    ema9=_opt_float(e9),
+                                    ema15=_opt_float(e15),
+                                    vwap=_opt_float(vw),
+                                    is_forming=bool(is_forming and k == last_idx),
+                                )
+                            )
+                        break
+                elif in_zone and highs[k] < dip_bar_high:
+                    dip_bar_high = float(highs[k])
+                    dip_idx = k
+
+        if not triggered and in_zone:
+            if not dip_seen:
+                dip_seen = True
+                dip_idx = k
+                dip_bar_high = float(highs[k])
+            elif highs[k] < dip_bar_high:
+                dip_bar_high = float(highs[k])
+                dip_idx = k
+
+        k += 1
+
+    # Stage 1 informational watch alert for blocked >= 5.0% giant Volscan candles (e.g. FINEORG 6.3%)
+    if is_blocked_giant and not reclaim_emitted and not dip_seen:
+        if (not last_bar_only) or (last_idx - sig_idx <= 2):
+            f382, f500, f618 = _fibs(swing_high, imp_base_low)
+            cur_row = sdf.iloc[last_idx]
+            alerts.insert(
+                0,
+                PullbackAlert(
+                    kind="pullback_watch",
+                    symbol=symbol,
+                    timeframe=timeframe,
+                    timestamp=pd.Timestamp(cur_row["timestamp"]).to_pydatetime(),
+                    origin=origin,
+                    signal_time=sig_ts,
+                    signal_track=sig_track,
+                    signal_range_pct=sig_range_pct,
+                    close=float(cur_row["close"]),
+                    swing_high=swing_high,
+                    impulse_base_low=imp_base_low,
+                    fib_382=f382,
+                    fib_500=f500,
+                    fib_618=f618,
+                    ema9=_opt_float(cur_row.get("ema9")),
+                    ema15=_opt_float(cur_row.get("ema15")),
+                    vwap=_opt_float(cur_row.get("vwap")),
+                    is_forming=bool(is_forming),
+                ),
+            )
+
+    return alerts
+
+
+def format_pullback_alert(
+    alert: PullbackAlert,
+    *,
+    sent_at: datetime | None = None,
+    running_elapsed_s: float | None = None,
+) -> str:
+    """Format an optional informational Telegram message for 2nd-Chance Pullback Watch / Reclaim (VP12)."""
+
+    from zoneinfo import ZoneInfo
+
+    ts = alert.timestamp.strftime("%Y-%m-%d %H:%M")
+    sig_hm = alert.signal_time.strftime("%H:%M")
+    sent_dt = sent_at or datetime.now(ZoneInfo("Asia/Kolkata")).replace(tzinfo=None)
+    sent_str = sent_dt.strftime("%Y-%m-%d %H:%M:%S IST")
+    track_label = "Track A" if alert.signal_track == "early_escalation" else "Track B"
+    origin_label = (
+        f"Blocked Giant ({alert.signal_range_pct * 100:.2f}% > 5.0% cap @ {sig_hm}, {track_label})"
+        if alert.origin == "blocked_giant"
+        else f"Volscan {track_label} ({alert.signal_range_pct * 100:.2f}% @ {sig_hm})"
+    )
+
+    if alert.kind == "pullback_watch":
+        live_tag = " [LIVE]" if alert.is_forming else ""
+        lines = [
+            f"👀 2ND-CHANCE PULLBACK WATCH [INFO]{live_tag}: {alert.symbol} ({alert.timeframe})",
+            f"Origin: {origin_label}",
+            f"Bar: {ts} IST | Alert Sent: {sent_str}",
+            f"Do NOT chase giant candle — wait for quiet pullback (<50% vol) into support:",
+            f"  Fib 38.2%: ₹{alert.fib_382:.2f} | 50%: ₹{alert.fib_500:.2f} | 61.8%: ₹{alert.fib_618:.2f}",
+        ]
+        ma_parts: list[str] = []
+        if alert.ema9 is not None:
+            ma_parts.append(f"EMA9 ₹{alert.ema9:.2f}")
+        if alert.ema15 is not None:
+            ma_parts.append(f"EMA15 ₹{alert.ema15:.2f}")
+        if alert.vwap is not None:
+            ma_parts.append(f"VWAP ₹{alert.vwap:.2f}")
+        if ma_parts:
+            lines.append("  Support MAs: " + " | ".join(ma_parts))
+        lines.append(f"  Swing High: ₹{alert.swing_high:.2f} | Invalidation Base: ₹{alert.impulse_base_low:.2f}")
+        lines.append(f"Chart: https://www.tradingview.com/chart/?symbol=NSE:{alert.symbol}")
+        lines.append("Informational VP12 watchlist ping — does NOT consume V00 daily trade cap.")
+        return "\n".join(lines)
+
+    # kind == 'pullback_reclaim'
+    live_tag = " [LIVE — FORMING BAR]" if alert.is_forming else ""
+    lines = [
+        f"🔄 2ND-CHANCE PULLBACK RECLAIM [INFO]{live_tag}: {alert.symbol} ({alert.timeframe})",
+        f"Setup: VP12 (Fib 30–65% + EMA/VWAP + Quiet <50% PB Vol → Reclaim)",
+        f"Origin: {origin_label}",
+        f"Bar: {ts} IST | Alert Sent: {sent_str}",
+    ]
+    if alert.entry_price is not None and alert.stop_price is not None and alert.risk_pct is not None:
+        lines.append(
+            f"Reclaim Entry: ₹{alert.entry_price:.2f} | Tight SL: ₹{alert.stop_price:.2f} ({alert.risk_pct * 100:.2f}%)"
+        )
+    if alert.tp1_price is not None and alert.be_price is not None:
+        lines.append(
+            f"TP1 (1:2): ₹{alert.tp1_price:.2f} → Trail EMA9 | BE @ +1R: ₹{alert.be_price:.2f}"
+        )
+    lines.append(
+        f"Prior Swing High: ₹{alert.swing_high:.2f} | Retrace: {(alert.retrace_pct or 0.0) * 100:.1f}% | "
+        f"PB Vol: {(alert.pb_vol_ratio or 0.0):.2f}x impulse"
+    )
+    ma_parts = []
+    if alert.ema9 is not None:
+        ma_parts.append(f"EMA9 ₹{alert.ema9:.2f}")
+    if alert.ema15 is not None:
+        ma_parts.append(f"EMA15 ₹{alert.ema15:.2f}")
+    if alert.vwap is not None:
+        ma_parts.append(f"VWAP ₹{alert.vwap:.2f}")
+    if ma_parts:
+        lines.append("Support: " + " | ".join(ma_parts))
+    lines.append(f"Chart: https://www.tradingview.com/chart/?symbol=NSE:{alert.symbol}")
+    if alert.is_forming and running_elapsed_s is not None:
+        rem = max(0, 300 - max(0, int(round(running_elapsed_s))))
+        lines.append(f"Early live reclaim: {rem}s BEFORE candle close")
+    lines.append("Informational 2nd-chance alert only — does NOT consume V00 daily trade cap.")
+    return "\n".join(lines)
+
+
 class AlertDeduplicator:
     """Thread-safe, crash-safe deduplicator preventing any duplicate Telegram alerts.
 
-    Enforces three levels of deduplication:
+    Enforces four isolated levels of deduplication:
     1. Exact candle key: (symbol, timeframe, timestamp)
     2. Optional per-symbol-per-session key: (symbol, timeframe, YYYY-MM-DD) so the same
        stock never fires a second entry alert on the same trading day (e.g. consecutive
        candles or Track A followed by Track B).
     3. Confirm-high trigger key: prevents duplicate Track B breakout confirmation pings.
+    4. Informational pullback alert key: (symbol, timeframe, YYYY-MM-DD, kind) — completely
+       separate from V00 signals and daily_counts.
 
     Persists atomically to JSON so restarts and GitHub Actions shifts never re-send alerts.
     """
@@ -407,6 +732,7 @@ class AlertDeduplicator:
         self._seen: set[tuple[str, str, str]] = set()
         self._seen_sessions: set[tuple[str, str, str]] = set()
         self._seen_confirms: set[tuple[str, str, str]] = set()
+        self._seen_pullbacks: set[tuple[str, str, str, str]] = set()
         self._daily_counts: dict[str, int] = {}
         if self._state_path and self._state_path.exists():
             try:
@@ -420,6 +746,9 @@ class AlertDeduplicator:
                 for item in data.get("seen_confirms", []):
                     if isinstance(item, list) and len(item) == 3:
                         self._seen_confirms.add((str(item[0]), str(item[1]), str(item[2])))
+                for item in data.get("seen_pullbacks", []):
+                    if isinstance(item, list) and len(item) == 4:
+                        self._seen_pullbacks.add((str(item[0]), str(item[1]), str(item[2]), str(item[3])))
                 for day_k, cnt in data.get("daily_counts", {}).items():
                     self._daily_counts[str(day_k)] = int(cnt)
             except Exception as exc:
@@ -434,6 +763,7 @@ class AlertDeduplicator:
                 "seen": [list(x) for x in sorted(self._seen)[-2000:]],
                 "seen_sessions": [list(x) for x in sorted(self._seen_sessions)[-2000:]],
                 "seen_confirms": [list(x) for x in sorted(self._seen_confirms)[-2000:]],
+                "seen_pullbacks": [list(x) for x in sorted(self._seen_pullbacks)[-2000:]],
                 "daily_counts": self._daily_counts,
             }
             tmp = self._state_path.with_suffix(self._state_path.suffix + ".tmp")
@@ -474,6 +804,24 @@ class AlertDeduplicator:
             if key in self._seen_confirms:
                 return False
             self._seen_confirms.add(key)
+            self._save()
+            return True
+
+    def first_pullback_alert(self, alert: PullbackAlert) -> bool:
+        """Deduplicate informational VP12 pullback watch/reclaim alerts (1 per symbol+kind+day).
+
+        Completely isolated from V00 ``_seen_sessions`` and ``_daily_counts``.
+        """
+        with self._lock:
+            day_str = (
+                alert.timestamp.strftime("%Y-%m-%d")
+                if isinstance(alert.timestamp, datetime)
+                else str(alert.timestamp)[:10]
+            )
+            key = (alert.symbol.upper(), alert.timeframe, day_str, str(alert.kind))
+            if key in self._seen_pullbacks:
+                return False
+            self._seen_pullbacks.add(key)
             self._save()
             return True
 
