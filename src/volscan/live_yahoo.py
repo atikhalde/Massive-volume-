@@ -19,10 +19,17 @@ import numpy as np
 import pandas as pd
 
 from .config import StrategyConfig, build_early_escalation_config
-from .models import Signal
+from .models import PullbackAlert, Signal
 from .notifier import TelegramNotifier
 from .nse_universe import InstrumentMeta, fetch_nse_all_symbols, fetch_nse_intraday_universe
-from .scanner import AlertDeduplicator, format_alert, format_confirm_high_trigger, scan_bars
+from .scanner import (
+    AlertDeduplicator,
+    format_alert,
+    format_confirm_high_trigger,
+    format_pullback_alert,
+    scan_bars,
+    scan_pullback_alerts,
+)
 from .yahoo_data import from_yahoo_ticker, normalize_history, to_yahoo_ticker
 
 log = logging.getLogger(__name__)
@@ -484,6 +491,7 @@ class YahooLiveScanner:
         batch_size: int = 80,
         live_intrabar: bool = True,
         bar1_ignition: bool = False,
+        pullback_reclaim_alerts: bool = True,
         intrabar_offsets_s: tuple[float, ...] = (45.0, 95.0, 145.0, 195.0, 245.0, 285.0),
         min_forming_elapsed_s: float = 45.0,
         prefilter: bool = True,
@@ -506,6 +514,7 @@ class YahooLiveScanner:
         self.batch_size = max(1, int(batch_size))
         self.live_intrabar = bool(live_intrabar)
         self.bar1_ignition = bool(bar1_ignition)
+        self.pullback_reclaim_alerts = bool(pullback_reclaim_alerts)
         self.intrabar_offsets_s = tuple(sorted(float(x) for x in intrabar_offsets_s if 10.0 <= float(x) <= 295.0))
         self.min_forming_elapsed_s = max(0.0, float(min_forming_elapsed_s))
         self.prefilter = prefilter
@@ -522,10 +531,12 @@ class YahooLiveScanner:
         self.instrument_meta: dict[str, InstrumentMeta] = {}
         self.eligible_symbols: list[str] = []
         self.hot_symbols: set[str] = set()
+        self.pullback_watch_symbols: set[str] = set()
         self.daily_contexts: dict[str, dict[str, Any]] = {}
         self.buffers: dict[str, pd.DataFrame] = {}
         self.prepared_date: date | None = None
         self.session_alerts_fired: int = 0
+        self.session_pullback_alerts_fired: int = 0
         self.session_cycles_run: int = 0
         self._stop_event = threading.Event()
         self._alert_lock = threading.Lock()
@@ -663,6 +674,7 @@ class YahooLiveScanner:
                 new_buffers[sym] = completed
 
         self.buffers = new_buffers
+        self.pullback_watch_symbols.clear()
         self.prepared_date = today
         log.info(
             "Stage 2 complete in %.1fs: warmed %d / %d symbols ready for next-second polling.",
@@ -686,6 +698,53 @@ class YahooLiveScanner:
                 fh.write(json.dumps(rec, default=str) + "\n")
         except Exception as exc:
             log.warning("Could not write alert log %s: %s", self.alert_log_path, exc)
+
+    def _append_pullback_alert_log(self, alert: PullbackAlert) -> None:
+        if not self.alert_log_path:
+            return
+        try:
+            self.alert_log_path.parent.mkdir(parents=True, exist_ok=True)
+            rec = alert.as_dict()
+            rec["type"] = "pullback_alert"
+            rec["timestamp"] = alert.timestamp.isoformat()
+            rec["signal_time"] = alert.signal_time.isoformat()
+            rec["dispatched_at_ist"] = self.clock().isoformat()
+            with self.alert_log_path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(rec, default=str) + "\n")
+        except Exception as exc:
+            log.warning("Could not write pullback alert log %s: %s", self.alert_log_path, exc)
+
+    def _dispatch_pullback_alert(
+        self,
+        alert: PullbackAlert,
+        *,
+        running_elapsed_s: float | None = None,
+    ) -> bool:
+        """Deduplicate, log, and dispatch an informational VP12 pullback watch/reclaim alert.
+
+        Strictly informational: NEVER alters V00 signals and NEVER consumes V00's daily trade cap.
+        """
+
+        with self._alert_lock:
+            if not self.dedupe.first_pullback_alert(alert):
+                return False
+            self.session_pullback_alerts_fired += 1
+
+        self.pullback_watch_symbols.add(alert.symbol)
+        self.hot_symbols.add(alert.symbol)
+
+        dispatch_ts = self.clock()
+        self._append_pullback_alert_log(alert)
+        msg = format_pullback_alert(
+            alert,
+            sent_at=dispatch_ts,
+            running_elapsed_s=running_elapsed_s,
+        )
+        print("\n" + msg + "\n", flush=True)
+
+        if self.notifier and not self.dry_run:
+            self.notifier.send_async(msg)
+        return True
 
     def _dispatch_signal(
         self,
@@ -737,6 +796,10 @@ class YahooLiveScanner:
         if self.notifier and not self.dry_run:
             self.notifier.send_async(msg)
 
+        if self.pullback_reclaim_alerts:
+            self.pullback_watch_symbols.add(sig.symbol)
+            self.hot_symbols.add(sig.symbol)
+
         # For Track B Core (confirm_high), optionally watch live ticks for next 5m to alert on exact High break!
         if self.confirm_watch and sig.track == "core_confirm_high" and not self.dry_run:
             t = threading.Thread(
@@ -773,6 +836,9 @@ class YahooLiveScanner:
     def _update_hot_status(self, sym: str, eval_buf: pd.DataFrame) -> None:
         """Promote stocks showing >=2.5x surge volume on the latest bar into hot_symbols for Chunk #1 polling."""
 
+        if sym in self.pullback_watch_symbols:
+            self.hot_symbols.add(sym)
+            return
         if len(eval_buf) < 6:
             return
         vols = eval_buf["volume"].to_numpy(dtype=float)
@@ -849,6 +915,18 @@ class YahooLiveScanner:
         for sig in sigs:
             if self._dispatch_signal(sig, boundary_ist=boundary_ist, running_elapsed_s=running_elapsed_s):
                 fired.append(sig)
+
+        if self.pullback_reclaim_alerts:
+            pb_alerts = scan_pullback_alerts(
+                eval_buf,
+                self.config,
+                daily_context=self.daily_contexts.get(sym),
+                last_bar_only=True,
+                is_forming=is_forming_bar,
+                tick_size=meta.tick_size if meta else None,
+            )
+            for pb_alert in pb_alerts:
+                self._dispatch_pullback_alert(pb_alert, running_elapsed_s=running_elapsed_s)
 
     def _prioritized_chunks(self, target_syms: list[str]) -> list[list[str]]:
         """Put hot surging symbols into tiny fast Chunk #1 (~0.5s), then batch remaining symbols."""
@@ -1071,10 +1149,11 @@ class YahooLiveScanner:
             else "NSE EQ"
         )
         bar1_note = " + Bar-1 Ignition (VWAP<=2.5%)" if self.bar1_ignition else ""
+        pb_note = " + 2nd-Chance Pullback Watch/Reclaim [INFO VP12]" if self.pullback_reclaim_alerts else ""
         startup_msg = (
             f"🟢 NSE Massive-Volume Live Scanner ONLINE ({self.feed} 5m)\n"
             f"Universe: {len(self.universe)} {uni_note} -> {len(self.eligible_symbols)} daily-eligible today\n"
-            f"Tracks: Track A (Early 2-Bar) + Track B (Core Confirm-High){bar1_note} | {sl_cap_note} | EOD {self.config.eod_time or '15:10'}\n"
+            f"Tracks: Track A (Early 2-Bar) + Track B (Core Confirm-High){bar1_note}{pb_note} | {sl_cap_note} | EOD {self.config.eod_time or '15:10'}\n"
             f"Window: {self.config.entry_start_time}-{self.config.entry_end_time} IST "
             f"{'(no 12:30-13:30 lunch)' if self.config.skip_lunch_window else ''} | "
             f"Max/day: {self.config.max_trades_per_day}{shift_note}\n"
@@ -1191,15 +1270,39 @@ class YahooLiveScanner:
             if self._stop_event.is_set():
                 break
 
-            # Save Yahoo API budget outside configured entry window (e.g. 09:15-09:55 opening noise or 12:30-13:25 lunch)
+            # Save Yahoo API budget outside configured entry window (e.g. 09:15-09:55 opening noise or 12:30-13:25 lunch).
+            # Exception: when optional VP12 pullback alerts are enabled, continue lightweight polling of already-watched
+            # Volscan breakout symbols (1-3 stocks) through 14:50 IST so lunch/late-session reclaims aren't missed.
             if not is_active_bar:
-                log.info(
-                    "Candle %s IST outside active window (%s-%s%s); skipping poll.",
-                    expected_bar_ts.strftime("%H:%M"),
-                    self.config.entry_start_time,
-                    self.config.entry_end_time,
-                    " ex-lunch" if self.config.skip_lunch_window else "",
-                )
+                bar_hm = expected_bar_ts.strftime("%H:%M")
+                if (
+                    self.pullback_reclaim_alerts
+                    and self.pullback_watch_symbols
+                    and "10:00" <= bar_hm <= "14:50"
+                ):
+                    try:
+                        watch_list = sorted(self.pullback_watch_symbols)
+                        self.scan_once(
+                            symbols=watch_list,
+                            expected_bar_ts=expected_bar_ts,
+                            boundary_ist=boundary,
+                            include_forming=False,
+                        )
+                        log.info(
+                            "Pullback-watch poll (%s IST, outside V00 window): checked %d Volscan symbols.",
+                            bar_hm,
+                            len(watch_list),
+                        )
+                    except Exception as exc:
+                        log.warning("Pullback-watch poll error (%s): %s", bar_hm, exc)
+                else:
+                    log.info(
+                        "Candle %s IST outside active window (%s-%s%s); skipping poll.",
+                        bar_hm,
+                        self.config.entry_start_time,
+                        self.config.entry_end_time,
+                        " ex-lunch" if self.config.skip_lunch_window else "",
+                    )
                 continue
 
             try:

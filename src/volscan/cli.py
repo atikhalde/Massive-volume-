@@ -493,6 +493,40 @@ def cmd_extension_study(args) -> int:
     return 0
 
 
+def cmd_pullback_study(args) -> int:
+    from .forensic import run_pullback_reclaim_study
+
+    bars = pd.read_csv(args.csv)
+    if args.timeframe:
+        if "timeframe" in bars.columns:
+            bars = bars[bars["timeframe"].astype(str) == args.timeframe]
+        else:
+            bars["timeframe"] = args.timeframe
+    res = run_pullback_reclaim_study(bars, args.out)
+    print(
+        f"Pullback-reclaim study saved to {args.out} "
+        f"({len(res['variants'])} variants across {res['symbols_evaluated']} symbols)"
+    )
+    return 0
+
+
+def cmd_volscan_pullback_study(args) -> int:
+    from .forensic import run_volscan_pullback_study
+
+    bars = pd.read_csv(args.csv)
+    if args.timeframe:
+        if "timeframe" in bars.columns:
+            bars = bars[bars["timeframe"].astype(str) == args.timeframe]
+        else:
+            bars["timeframe"] = args.timeframe
+    res = run_volscan_pullback_study(bars, args.out)
+    print(
+        f"Volscan-only pullback study saved to {args.out} "
+        f"(pools={list(res['pools'].keys())} across {res['symbols_evaluated']} symbols)"
+    )
+    return 0
+
+
 def cmd_diagnose_symbol(args) -> int:
     from .forensic import diagnose_symbol_session
 
@@ -715,6 +749,7 @@ def cmd_live_yahoo(args) -> int:
         batch_size=args.batch_size,
         live_intrabar=not args.no_live_intrabar,
         bar1_ignition=bool(getattr(args, "bar1_ignition", False)) and (not bool(getattr(args, "no_bar1_ignition", False))),
+        pullback_reclaim_alerts=not bool(getattr(args, "no_pullback_reclaim_alerts", False)),
         min_forming_elapsed_s=args.intrabar_min_elapsed,
         prefilter=not args.no_prefilter,
         confirm_watch=not args.no_confirm_watch,
@@ -835,6 +870,18 @@ def build_parser() -> argparse.ArgumentParser:
     estudy.add_argument("--out", default="reports/latest/extension_study.json")
     estudy.set_defaults(func=cmd_extension_study)
 
+    pstudy = sub.add_parser("pullback-study", help="Full-NSE backtest study of intraday Impulse -> Pullback (Fib/EMA/VWAP) -> Reclaim")
+    pstudy.add_argument("--csv", required=True, help="Historical OHLCV CSV path")
+    pstudy.add_argument("--timeframe", default="5m")
+    pstudy.add_argument("--out", default="reports/latest/pullback_study.json")
+    pstudy.set_defaults(func=cmd_pullback_study)
+
+    vpstudy = sub.add_parser("volscan-pullback-study", help="Backtest Pullback (Fib/EMA/VWAP) + Reclaim STRICTLY on actual Volscan signal stocks")
+    vpstudy.add_argument("--csv", required=True, help="Historical OHLCV CSV path")
+    vpstudy.add_argument("--timeframe", default="5m")
+    vpstudy.add_argument("--out", default="reports/latest/volscan_pullback_study.json")
+    vpstudy.set_defaults(func=cmd_volscan_pullback_study)
+
     diag = sub.add_parser("diagnose-symbol", help="Per-bar, per-filter Track A & Track B audit for a specific symbol and session")
     diag.add_argument("--csv", required=True, help="Historical OHLCV CSV path")
     diag.add_argument("--symbol", required=True, help="NSE symbol (e.g. WCIL)")
@@ -880,6 +927,17 @@ def build_parser() -> argparse.ArgumentParser:
     ly.add_argument("--batch-size", type=int, default=80, help="Batch size for cold symbols during live 5m yfinance polling (default 80; hot symbols always polled first)")
     ly.add_argument("--no-live-intrabar", action="store_true", help="Disable live running-candle alerts before 5m close (alert only after candle closes)")
     ly.add_argument("--no-bar1-ignition", action="store_true", help="Disable Bar-1 Accumulation Ignition alerts on the 1st running candle out of a tight coil")
+    ly.add_argument(
+        "--pullback-reclaim-alerts",
+        action="store_true",
+        default=True,
+        help="Enable informational Telegram '2nd-Chance Pullback Watch / Reclaim' (VP12) alerts strictly for Volscan stocks (ON by default; never consumes V00 daily cap)",
+    )
+    ly.add_argument(
+        "--no-pullback-reclaim-alerts",
+        action="store_true",
+        help="Disable informational Telegram '2nd-Chance Pullback Watch / Reclaim' (VP12) alerts",
+    )
     ly.add_argument("--intrabar-min-elapsed", type=float, default=45.0, help="Min seconds elapsed into a running 5m bar before live intrabar alerts can fire (default 45s)")
     ly.add_argument("--telegram", action="store_true", help="Send instant Telegram alerts via TELEGRAM_BOT_TOKEN & TELEGRAM_CHAT_ID")
     ly.add_argument("--test-telegram", action="store_true", help="Send an immediate Telegram test ping and exit")

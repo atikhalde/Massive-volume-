@@ -1923,6 +1923,1334 @@ def run_extension_study(
     return out
 
 
+def run_pullback_reclaim_study(bars: pd.DataFrame, out_json: str | Path) -> dict:
+    """Full-NSE no-lookahead backtest of Intraday Impulse -> Pullback (Fib/EMA/VWAP) -> Next-Candle Reclaim.
+
+    Tests 22 systematic variants across 3 impulse pools:
+      - Broad NSE massive-volume impulses (large statistical N)
+      - Coiled quiet-base impulses (V00 dry<=0.65x universe)
+      - Giant/overextended impulses (>=4.5% range, e.g. FINEORG 6.3% blocked from direct chasing)
+    Plus exact bar-by-bar Fib/EMA/VWAP pullback audit of FINEORG (2026-12-24 13:45-15:15 IST).
+    """
+    import math
+    from .indicators import MULTIDAY_TIMEFRAMES
+
+    base = StrategyConfig()
+    df_all = prepare_bars(bars)
+    if len(df_all) == 0:
+        out = {"symbols_evaluated": 0, "variants": [], "fineorg_pullback_audit": {}}
+        Path(out_json).parent.mkdir(parents=True, exist_ok=True)
+        Path(out_json).write_text(json.dumps(out, indent=2))
+        return out
+
+    # Precompute features & pre-extract ONLY candidate sessions with at least one superset impulse bar (50x speedup)
+    symbols_evaluated = 0
+    cand_sessions: list[dict] = []
+    fineorg_df: pd.DataFrame | None = None
+    for (sym, tf), raw_grp in df_all.groupby(["symbol", "timeframe"], sort=False):
+        if len(raw_grp) < 30 or str(tf).lower() in MULTIDAY_TIMEFRAMES:
+            continue
+        feat = add_features(raw_grp, base)
+        symbols_evaluated += 1
+        if str(sym) == "FINEORG":
+            fineorg_df = feat
+        has_md = int(feat["session"].nunique()) >= 6
+        imp_mask = (
+            feat["rvol"].notna()
+            & (feat["rvol"] >= 15.0)
+            & (feat["turnover"] >= 5_000_000.0)
+            & (feat["body_pct"] >= 0.015)
+            & (feat["close"] >= 20.0)
+            & feat["above_all3"]
+        )
+        if not bool(imp_mask.any()):
+            continue
+        hit_sessions = set(feat.loc[imp_mask, "session"].unique())
+        sub_feat = feat[feat["session"].isin(hit_sessions)]
+        for sess, sdf in sub_feat.groupby("session", sort=False):
+            if len(sdf) < 15:
+                continue
+            slots = sdf["clock_slot"].astype(str).to_numpy()
+            eod_candidates = np.where(slots <= "15:10")[0]
+            if len(eod_candidates) == 0:
+                continue
+            cand_sessions.append({
+                "sym": str(sym),
+                "sess": str(sess),
+                "has_md": has_md,
+                "eod_idx": int(eod_candidates[-1]),
+                "opens": sdf["open"].to_numpy(dtype=float),
+                "highs": sdf["high"].to_numpy(dtype=float),
+                "lows": sdf["low"].to_numpy(dtype=float),
+                "closes": sdf["close"].to_numpy(dtype=float),
+                "vols": sdf["volume"].to_numpy(dtype=float),
+                "turns": sdf["turnover"].to_numpy(dtype=float),
+                "rvols": sdf["rvol"].to_numpy(dtype=float),
+                "vwaps": sdf["vwap"].to_numpy(dtype=float),
+                "ema9s": sdf["ema9"].to_numpy(dtype=float),
+                "ema15s": sdf["ema15"].to_numpy(dtype=float),
+                "ema20s": sdf["ema20"].to_numpy(dtype=float),
+                "body_pcts": sdf["body_pct"].to_numpy(dtype=float),
+                "crng_pcts": sdf["candle_range_pct"].to_numpy(dtype=float),
+                "pr_hi": sdf["prior_range_high"].to_numpy(dtype=float),
+                "sh_hi": sdf["prior_session_high_ex_open"].to_numpy(dtype=float),
+                "sh_full": sdf["prior_session_high"].to_numpy(dtype=float),
+                "dry5": sdf["prior_vol_dry_ratio"].to_numpy(dtype=float),
+                "dry3": sdf["prior_vol_dry_ratio_3d"].to_numpy(dtype=float),
+                "pdr": sdf["prev_day_range_pct"].to_numpy(dtype=float),
+                "adt": sdf["avg_daily_turnover_cr"].to_numpy(dtype=float),
+                "dg": sdf["day_gain_from_prev_close_pct"].to_numpy(dtype=float),
+                "slots": slots,
+                "times": sdf["timestamp"].to_numpy(),
+            })
+
+    def _simulate_variant(
+        name: str,
+        desc: str,
+        *,
+        # Impulse definition
+        imp_min_rvol: float = 15.0,
+        imp_min_turnover: float = 5_000_000.0,
+        imp_min_body_pct: float = 0.015,
+        imp_min_range_pct: float | None = None,
+        imp_max_dry_ratio: float | None = None,
+        imp_min_pdr_pct: float | None = None,
+        imp_start_time: str = "09:30",
+        imp_end_time: str = "14:00",
+        # Pullback support zone
+        zone: str = "fib_ema",  # 'ema9', 'ema15', 'vwap', 'fib38_62', 'fib_ema', 'ema9_or_15'
+        fib_min: float = 0.30,
+        fib_max: float = 0.65,
+        max_pb_bars: int = 18,
+        max_pb_vol_ratio: float | None = None,  # avg pullback vol <= ratio * impulse vol
+        require_hold_above_vwap: bool = True,
+        # Reclaim trigger
+        reclaim_mode: str = "green_above_ema9",  # 'green_above_ema9', 'green_after_dip', 'green_prev_high', 'confirm_high'
+        min_reclaim_close_pos: float = 0.55,
+        require_reclaim_vol_expand: bool = False,
+        entry_end_time: str = "14:40",
+        # Stop-loss & target management
+        sl_buffer_pct: float = 0.0012,
+        min_risk_pct: float = 0.0045,
+        max_risk_pct: float = 0.025,
+        exit_style: str = "tp1_2r_ema9",  # 'tp1_2r_ema9', 'tp1_2r_no_be', 'fixed_2r', 'fixed_3r', 'swing_high', 'swing_high_half_trail'
+        be_trigger_r: float | None = 1.0,
+        momentum_timeout_bars: int | None = 14,
+        max_trades_per_day: int = 3,
+        cost_bps: float = 20.0,
+    ) -> tuple[dict, list[dict]]:
+        cost_frac = cost_bps / 10_000.0
+        raw_trades: list[dict] = []
+
+        for cs in cand_sessions:
+            sym = cs["sym"]
+            sess = cs["sess"]
+            has_md = cs["has_md"]
+            eod_idx = cs["eod_idx"]
+            opens = cs["opens"]
+            highs = cs["highs"]
+            lows = cs["lows"]
+            closes = cs["closes"]
+            vols = cs["vols"]
+            turns = cs["turns"]
+            rvols = cs["rvols"]
+            vwaps = cs["vwaps"]
+            ema9s = cs["ema9s"]
+            ema15s = cs["ema15s"]
+            ema20s = cs["ema20s"]
+            body_pcts = cs["body_pcts"]
+            crng_pcts = cs["crng_pcts"]
+            pr_hi = cs["pr_hi"]
+            sh_hi = cs["sh_hi"]
+            sh_full = cs["sh_full"]
+            dry5 = cs["dry5"]
+            dry3 = cs["dry3"]
+            pdr = cs["pdr"]
+            adt = cs["adt"]
+            dg = cs["dg"]
+            slots = cs["slots"]
+            times = cs["times"]
+
+            if True:
+                traded_today = False
+                i = 1
+                while i < eod_idx - 3 and not traded_today:
+                    slot_i = slots[i]
+                    if slot_i < imp_start_time or slot_i > imp_end_time:
+                        i += 1
+                        continue
+                    # Liquidity & safety guards (match V00 universe rules)
+                    if closes[i] < 20.0:
+                        i += 1
+                        continue
+                    if has_md and np.isfinite(adt[i]) and adt[i] < 0.50:
+                        i += 1
+                        continue
+                    if np.isfinite(dg[i]) and dg[i] > 0.14:
+                        i += 1
+                        continue
+                    if imp_max_dry_ratio is not None and has_md:
+                        eff_d = np.fmin(dry5[i], dry3[i])
+                        if not np.isfinite(eff_d) or eff_d > imp_max_dry_ratio:
+                            i += 1
+                            continue
+                    if imp_min_pdr_pct is not None and has_md:
+                        if not np.isfinite(pdr[i]) or pdr[i] < imp_min_pdr_pct:
+                            i += 1
+                            continue
+
+                    # Impulse candle check (strictly at bar i close)
+                    sh_ref = sh_hi[i] if np.isfinite(sh_hi[i]) else sh_full[i]
+                    is_imp = (
+                        np.isfinite(rvols[i])
+                        and rvols[i] >= imp_min_rvol
+                        and turns[i] >= imp_min_turnover
+                        and body_pcts[i] >= imp_min_body_pct
+                        and np.isfinite(pr_hi[i])
+                        and closes[i] > pr_hi[i]
+                        and np.isfinite(sh_ref)
+                        and closes[i] > sh_ref
+                        and closes[i] > vwaps[i]
+                        and closes[i] > ema9s[i]
+                        and closes[i] > ema15s[i]
+                        and ema9s[i] >= ema20s[i]
+                    )
+                    if is_imp and imp_min_range_pct is not None:
+                        is_imp = np.isfinite(crng_pcts[i]) and crng_pcts[i] >= imp_min_range_pct
+
+                    if not is_imp:
+                        i += 1
+                        continue
+
+                    # Valid institutional impulse detected at bar i!
+                    imp_base_low = float(min(lows[max(0, i - 1)], lows[i]))
+                    imp_vol = float(vols[i])
+                    imp_range_pct = float(crng_pcts[i]) * 100.0
+                    swing_high = float(highs[i])
+                    peak_idx = i
+                    dip_seen = False
+                    dip_idx = -1
+                    pb_low = float("inf")
+                    pb_vols: list[float] = []
+                    dip_retrace_pct = 0.0
+
+                    max_k = min(eod_idx - 1, i + max_pb_bars)
+                    k = i + 1
+                    while k <= max_k and not traded_today:
+                        if slots[k] > entry_end_time:
+                            break
+
+                        # While still running up before any dip, update running swing high (strictly <= k)
+                        if not dip_seen and highs[k] >= swing_high:
+                            swing_high = float(highs[k])
+                            peak_idx = k
+                            pb_low = float("inf")
+                            pb_vols = []
+                            k += 1
+                            continue
+
+                        imp_leg = swing_high - imp_base_low
+                        if imp_leg <= 0:
+                            break
+
+                        # Hard invalidation: impulse failed completely
+                        if closes[k] < imp_base_low:
+                            break
+                        cur_retrace_low = (swing_high - lows[k]) / imp_leg
+                        cur_retrace_close = (swing_high - closes[k]) / imp_leg
+                        if cur_retrace_low > max(0.786, fib_max + 0.10) or cur_retrace_close > max(0.68, fib_max + 0.05):
+                            break
+
+                        # Track pullback stats after peak_idx
+                        if k > peak_idx:
+                            pb_vols.append(float(vols[k]))
+                            if lows[k] < pb_low:
+                                pb_low = float(lows[k])
+
+                        # Support zone check at bar k
+                        e9 = ema9s[k]
+                        e15 = ema15s[k]
+                        vw = vwaps[k]
+                        in_zone = False
+                        if zone == "ema9":
+                            in_zone = lows[k] <= e9 * 1.003 and closes[k] >= e15 * 0.992
+                        elif zone == "ema15":
+                            in_zone = lows[k] <= e15 * 1.004 and closes[k] >= vw * 0.992
+                        elif zone == "vwap":
+                            in_zone = lows[k] <= vw * 1.005 and closes[k] >= vw * 0.992
+                        elif zone == "fib38_62":
+                            in_zone = (fib_min <= cur_retrace_low <= fib_max) and (cur_retrace_close <= fib_max)
+                        elif zone == "ema9_or_15":
+                            in_zone = lows[k] <= e9 * 1.003 and lows[k] >= vw * 0.990
+                        else:  # 'fib_ema' confluence (FINEORG profile!)
+                            touches_ma = (
+                                lows[k] <= e9 * 1.004
+                                or lows[k] <= e15 * 1.005
+                                or lows[k] <= vw * 1.006
+                            )
+                            in_zone = touches_ma and (fib_min <= cur_retrace_low <= fib_max) and (cur_retrace_close <= fib_max)
+
+                        if require_hold_above_vwap and closes[k] < vw * 0.995:
+                            in_zone = False
+
+                        # Check if bar k IS a reclaim candle AFTER a prior dip bar, OR marks the dip itself
+                        triggered = False
+                        entry_idx = -1
+                        entry_price = 0.0
+                        if dip_seen and k > dip_idx:
+                            # Pullback volume contraction check (prior pullback bars excluding current reclaim bar)
+                            prior_pb_vols = pb_vols[:-1] if len(pb_vols) > 1 else pb_vols
+                            pb_vol_ratio = (float(np.mean(prior_pb_vols)) / imp_vol) if (imp_vol > 0 and prior_pb_vols) else 1.0
+                            vol_ok = True if max_pb_vol_ratio is None else (pb_vol_ratio <= max_pb_vol_ratio)
+
+                            bar_rng = highs[k] - lows[k]
+                            cpos = ((closes[k] - lows[k]) / bar_rng) if bar_rng > 0 else 0.0
+                            is_green = closes[k] > opens[k] and cpos >= min_reclaim_close_pos
+                            rec_vol_ok = (not require_reclaim_vol_expand) or (vols[k] >= 1.15 * vols[k - 1])
+
+                            reclaim_ok = False
+                            if vol_ok and is_green and rec_vol_ok:
+                                if reclaim_mode == "green_after_dip":
+                                    # Tight early reclaim right off support (like FINEORG 14:25 green bar!)
+                                    reclaim_ok = closes[k] > vw and lows[k] >= pb_low * 0.998
+                                elif reclaim_mode == "green_prev_high":
+                                    reclaim_ok = closes[k] > highs[k - 1] and closes[k] > vw
+                                elif reclaim_mode == "confirm_high":
+                                    reclaim_ok = closes[k] > vw and (closes[k] > e9 or closes[k] > highs[k - 1])
+                                else:  # 'green_above_ema9'
+                                    reclaim_ok = closes[k] > e9 and closes[k] > vw and closes[k] > closes[k - 1]
+
+                            if reclaim_ok:
+                                if reclaim_mode == "confirm_high":
+                                    if k + 1 <= eod_idx and highs[k + 1] > highs[k] and opens[k + 1] <= highs[k] * 1.015:
+                                        entry_idx = k + 1
+                                        entry_price = float(max(opens[k + 1], highs[k]))
+                                        triggered = True
+                                else:
+                                    entry_idx = k
+                                    entry_price = float(closes[k])
+                                    triggered = True
+
+                        if not triggered and in_zone:
+                            dip_seen = True
+                            if dip_idx < 0:
+                                dip_idx = k
+                            dip_retrace_pct = max(dip_retrace_pct, cur_retrace_low * 100.0)
+
+                        if triggered:
+                            # Compute pullback swing-low SL
+                            eff_pb_low = min(pb_low, float(lows[k]))
+                            stop_price = eff_pb_low * (1.0 - sl_buffer_pct)
+                            raw_risk = entry_price - stop_price
+                            risk_pct = raw_risk / entry_price if entry_price > 0 else 0.0
+                            if risk_pct < min_risk_pct or risk_pct > max_risk_pct or raw_risk <= 0:
+                                k += 1
+                                continue
+
+                            # Target & exit simulation (strictly entry_idx + 1 .. eod_idx)
+                            if exit_style == "fixed_2r":
+                                tp1_price = entry_price + 2.0 * raw_risk
+                                tp1_partial = 1.0
+                                eff_be_r = None
+                                trail_ema = False
+                            elif exit_style == "fixed_3r":
+                                tp1_price = entry_price + 3.0 * raw_risk
+                                tp1_partial = 1.0
+                                eff_be_r = be_trigger_r
+                                trail_ema = False
+                            elif exit_style == "swing_high":
+                                # Target = prior impulse swing high (user's exact FINEORG ₹7,351 box!)
+                                sh_rr = (swing_high - entry_price) / raw_risk
+                                if sh_rr < 1.2:
+                                    k += 1
+                                    continue
+                                tp1_price = swing_high
+                                tp1_partial = 1.0
+                                eff_be_r = be_trigger_r
+                                trail_ema = False
+                            elif exit_style == "swing_high_half_trail":
+                                sh_rr = (swing_high - entry_price) / raw_risk
+                                if sh_rr < 1.2:
+                                    k += 1
+                                    continue
+                                tp1_price = swing_high
+                                tp1_partial = 0.5
+                                eff_be_r = be_trigger_r
+                                trail_ema = True
+                            elif exit_style == "tp1_2r_no_be":
+                                tp1_price = entry_price + 2.0 * raw_risk
+                                tp1_partial = 0.0
+                                eff_be_r = None
+                                trail_ema = True
+                            else:  # 'tp1_2r_ema9'
+                                tp1_price = entry_price + 2.0 * raw_risk
+                                tp1_partial = 0.0
+                                eff_be_r = be_trigger_r
+                                trail_ema = True
+
+                            active_stop = stop_price
+                            be_price = (entry_price + eff_be_r * raw_risk) if eff_be_r is not None else None
+                            be_stop_level = entry_price * (1.0 + cost_frac)
+                            tp1_hit = False
+                            be_armed = False
+                            realized_frac = 0.0
+                            exit_idx = eod_idx
+                            runner_exit = float(closes[eod_idx])
+                            exit_reason = "eod"
+                            max_hi = entry_price
+                            min_lo = entry_price
+
+                            for j in range(entry_idx + 1, eod_idx + 1):
+                                op_j = float(opens[j])
+                                hi_j = float(highs[j])
+                                lo_j = float(lows[j])
+                                cl_j = float(closes[j])
+                                max_hi = max(max_hi, hi_j)
+                                min_lo = min(min_lo, lo_j)
+
+                                # 1) Hard SL first (gap-down aware)
+                                if lo_j <= active_stop:
+                                    exit_idx = j
+                                    runner_exit = min(op_j, active_stop) if op_j > 0 else active_stop
+                                    exit_reason = "be_stop" if (be_armed and active_stop >= entry_price) else "stop"
+                                    break
+
+                                # 2) TP1 / fixed target check
+                                if (not tp1_hit) and hi_j >= tp1_price:
+                                    tp1_hit = True
+                                    if tp1_partial >= 1.0:
+                                        exit_idx = j
+                                        runner_exit = tp1_price
+                                        exit_reason = "target"
+                                        break
+                                    elif tp1_partial > 0.0:
+                                        realized_frac = tp1_partial
+                                        active_stop = max(active_stop, be_stop_level)
+                                        be_armed = True
+
+                                # 3) BE arm check
+                                if (not be_armed) and be_price is not None and hi_j >= be_price:
+                                    be_armed = True
+                                    active_stop = max(active_stop, be_stop_level)
+
+                                # 4) EMA9 trail after TP1
+                                if trail_ema and tp1_hit and cl_j < float(ema9s[j]):
+                                    exit_idx = j
+                                    runner_exit = cl_j
+                                    exit_reason = "ema9_trail"
+                                    break
+
+                                # 5) Momentum timeout
+                                held = j - entry_idx
+                                if (
+                                    momentum_timeout_bars is not None
+                                    and (not tp1_hit)
+                                    and held >= momentum_timeout_bars
+                                    and max_hi < (entry_price + 1.0 * raw_risk)
+                                ):
+                                    exit_idx = j
+                                    runner_exit = cl_j
+                                    exit_reason = "time_stop"
+                                    break
+
+                            if exit_reason == "target":
+                                eff_exit = tp1_price
+                            elif realized_frac > 0.0:
+                                eff_exit = realized_frac * tp1_price + (1.0 - realized_frac) * runner_exit
+                            else:
+                                eff_exit = runner_exit
+
+                            gross_ret = (eff_exit - entry_price) / entry_price
+                            net_ret = gross_ret - cost_frac
+                            net_r = (net_ret * entry_price) / raw_risk
+                            mfe_pct = (max_hi - entry_price) / entry_price
+                            mae_pct = (min_lo - entry_price) / entry_price
+                            mfe_r = (max_hi - entry_price) / raw_risk
+
+                            prior_pb_vols = pb_vols[:-1] if len(pb_vols) > 1 else pb_vols
+                            pb_vol_ratio = (float(np.mean(prior_pb_vols)) / imp_vol) if (imp_vol > 0 and prior_pb_vols) else 1.0
+
+                            raw_trades.append({
+                                "symbol": sym,
+                                "session": str(sess),
+                                "imp_time": str(pd.Timestamp(times[i]))[:16],
+                                "entry_time": str(pd.Timestamp(times[entry_idx]))[:16],
+                                "exit_time": str(pd.Timestamp(times[exit_idx]))[:16],
+                                "entry_slot": str(slots[entry_idx]),
+                                "entry_price": round(entry_price, 2),
+                                "stop_price": round(stop_price, 2),
+                                "swing_high": round(swing_high, 2),
+                                "exit_price": round(eff_exit, 2),
+                                "risk_pct": round(risk_pct * 100.0, 2),
+                                "imp_range_pct": round(imp_range_pct, 2),
+                                "imp_rvol": round(float(rvols[i]), 1),
+                                "retrace_pct": round(dip_retrace_pct, 1),
+                                "pb_vol_ratio": round(pb_vol_ratio, 2),
+                                "pb_bars": int(k - peak_idx),
+                                "tp1_hit": bool(tp1_hit),
+                                "exit_reason": exit_reason,
+                                "net_return_pct": round(net_ret * 100.0, 2),
+                                "net_r": round(net_r, 2),
+                                "mfe_pct": round(mfe_pct * 100.0, 2),
+                                "mae_pct": round(mae_pct * 100.0, 2),
+                                "mfe_r": round(mfe_r, 2),
+                            })
+                            traded_today = True
+                            break
+
+                        k += 1
+                    i = max(i + 1, k)
+
+        # Sort chronologically and apply optional max_trades_per_day cap
+        raw_trades.sort(key=lambda x: (x["entry_time"], x["symbol"]))
+        if max_trades_per_day and max_trades_per_day > 0:
+            per_day: dict[str, int] = {}
+            trades: list[dict] = []
+            for tr in raw_trades:
+                d = tr["session"]
+                if per_day.get(d, 0) < max_trades_per_day:
+                    per_day[d] = per_day.get(d, 0) + 1
+                    trades.append(tr)
+        else:
+            trades = raw_trades
+
+        n_tr = len(trades)
+        if n_tr == 0:
+            summary = {
+                "name": name,
+                "desc": desc,
+                "raw_candidates": len(raw_trades),
+                "trades": 0,
+                "wins": 0,
+                "losses": 0,
+                "win_rate_pct": 0.0,
+                "tp1_rate_pct": 0.0,
+                "stop_rate_pct": 0.0,
+                "profit_factor": 0.0,
+                "total_net_pct": 0.0,
+                "avg_net_pct": 0.0,
+                "avg_net_r": 0.0,
+                "avg_risk_pct": 0.0,
+                "avg_mfe_r": 0.0,
+                "max_dd_pct": 0.0,
+                "fineorg_trade": None,
+            }
+            return summary, []
+
+        wins = sum(1 for x in trades if x["net_return_pct"] > 0)
+        losses = sum(1 for x in trades if x["net_return_pct"] < 0)
+        tp1s = sum(1 for x in trades if x["tp1_hit"])
+        stops = sum(1 for x in trades if x["exit_reason"] == "stop")
+        gp = sum(x["net_return_pct"] for x in trades if x["net_return_pct"] > 0)
+        gl = abs(sum(x["net_return_pct"] for x in trades if x["net_return_pct"] < 0))
+        pf = (gp / gl) if gl > 0 else (float("inf") if gp > 0 else 0.0)
+
+        # Max drawdown on fixed-notional equity curve
+        eq = 0.0
+        peak_eq = 0.0
+        max_dd = 0.0
+        for x in trades:
+            eq += x["net_return_pct"]
+            peak_eq = max(peak_eq, eq)
+            max_dd = max(max_dd, peak_eq - eq)
+
+        fo_tr = next((x for x in raw_trades if x["symbol"] == "FINEORG" and x["session"] == "2026-12-24"), None)
+        summary = {
+            "name": name,
+            "desc": desc,
+            "raw_candidates": len(raw_trades),
+            "trades": n_tr,
+            "wins": wins,
+            "losses": losses,
+            "win_rate_pct": round(wins / n_tr * 100.0, 2),
+            "tp1_rate_pct": round(tp1s / n_tr * 100.0, 2),
+            "stop_rate_pct": round(stops / n_tr * 100.0, 2),
+            "profit_factor": None if not math.isfinite(pf) else round(pf, 2),
+            "pf_is_inf": bool(math.isinf(pf)),
+            "total_net_pct": round(sum(x["net_return_pct"] for x in trades), 2),
+            "avg_net_pct": round(sum(x["net_return_pct"] for x in trades) / n_tr, 2),
+            "avg_net_r": round(sum(x["net_r"] for x in trades) / n_tr, 3),
+            "avg_risk_pct": round(sum(x["risk_pct"] for x in trades) / n_tr, 2),
+            "avg_mfe_r": round(sum(x["mfe_r"] for x in trades) / n_tr, 2),
+            "max_dd_pct": round(max_dd, 2),
+            "fineorg_trade": fo_tr,
+        }
+        return summary, trades
+
+    specs: list[tuple[str, str, dict]] = [
+        # Block 1: Broad NSE Massive-Volume Impulses (RVOL>=15x, Turn>=₹50L, NO dry cap) -> large statistical N!
+        ("P01_broad_ema9_reclaim", "Broad Impulse -> EMA9 Dip + Green Reclaim above EMA9 (TP1 2R + EMA9 trail)", dict(zone="ema9", reclaim_mode="green_above_ema9", max_trades_per_day=0)),
+        ("P02_broad_ema15_reclaim", "Broad Impulse -> EMA15 Dip + Green Reclaim above EMA9", dict(zone="ema15", reclaim_mode="green_above_ema9", max_trades_per_day=0)),
+        ("P03_broad_vwap_reclaim", "Broad Impulse -> VWAP Dip + Green Reclaim above EMA9", dict(zone="vwap", reclaim_mode="green_above_ema9", max_trades_per_day=0)),
+        ("P04_broad_fib38_62_reclaim", "Broad Impulse -> Fib 38.2%-61.8% Dip + Green Reclaim above EMA9", dict(zone="fib38_62", fib_min=0.35, fib_max=0.65, reclaim_mode="green_above_ema9", max_trades_per_day=0)),
+        ("P05_broad_fib_ema_confl", "Broad Impulse -> Fib(30-65%)+EMA/VWAP Confluence + Green Reclaim", dict(zone="fib_ema", fib_min=0.30, fib_max=0.65, reclaim_mode="green_above_ema9", max_trades_per_day=0)),
+        ("P06_broad_fib_ema_drypb", "Broad Impulse -> Fib+EMA Confluence + Quiet Pullback (<50% vol) + Reclaim", dict(zone="fib_ema", max_pb_vol_ratio=0.50, reclaim_mode="green_above_ema9", max_trades_per_day=0)),
+        ("P07_broad_fib_ema_drypb_early", "Broad Impulse -> Fib+EMA + Quiet PB (<50%) + Early Green Reclaim off dip (FINEORG 14:25 style)", dict(zone="fib_ema", max_pb_vol_ratio=0.50, reclaim_mode="green_after_dip", max_trades_per_day=0)),
+        ("P08_broad_fib_ema_drypb_prevhi", "Broad Impulse -> Fib+EMA + Quiet PB (<50%) + Close > Prev Bar High", dict(zone="fib_ema", max_pb_vol_ratio=0.50, reclaim_mode="green_prev_high", max_trades_per_day=0)),
+        ("P09_broad_fib_ema_drypb_confirm", "Broad Impulse -> Fib+EMA + Quiet PB (<50%) + Confirm High Next Bar", dict(zone="fib_ema", max_pb_vol_ratio=0.50, reclaim_mode="confirm_high", max_trades_per_day=0)),
+        ("P10_broad_fib_ema_drypb_swinghi", "Broad Impulse -> Fib+EMA + Quiet PB + Target = Prior Swing High (FINEORG box)", dict(zone="fib_ema", max_pb_vol_ratio=0.50, reclaim_mode="green_after_dip", exit_style="swing_high", max_trades_per_day=0)),
+        ("P11_broad_fib_ema_drypb_sh_half", "Broad Impulse -> Fib+EMA + Quiet PB + 50% at Swing High + 50% EMA9 Trail", dict(zone="fib_ema", max_pb_vol_ratio=0.50, reclaim_mode="green_after_dip", exit_style="swing_high_half_trail", max_trades_per_day=0)),
+        ("P12_broad_fib_ema_drypb_noBE", "Broad Impulse -> Fib+EMA + Quiet PB + NO BE Stop (TP1 2R + EMA9 trail)", dict(zone="fib_ema", max_pb_vol_ratio=0.50, reclaim_mode="green_above_ema9", exit_style="tp1_2r_no_be", max_trades_per_day=0)),
+        ("P13_broad_fib_ema_drypb_fix2R", "Broad Impulse -> Fib+EMA + Quiet PB + Fixed 1:2 Target", dict(zone="fib_ema", max_pb_vol_ratio=0.50, reclaim_mode="green_above_ema9", exit_style="fixed_2r", max_trades_per_day=0)),
+        ("P14_broad_fib_ema_drypb_fix3R", "Broad Impulse -> Fib+EMA + Quiet PB + Fixed 1:3 Target", dict(zone="fib_ema", max_pb_vol_ratio=0.50, reclaim_mode="green_above_ema9", exit_style="fixed_3r", max_trades_per_day=0)),
+        ("P15_broad_turn1cr_drypb", "Institutional Impulse (Turn>=₹1Cr) -> Fib+EMA + Quiet PB (<40%) + Reclaim", dict(imp_min_turnover=10_000_000.0, zone="fib_ema", max_pb_vol_ratio=0.40, reclaim_mode="green_above_ema9", max_trades_per_day=0)),
+
+        # Block 2: Coiled Quiet-Base Impulses (V00 Universe: dry<=0.65x, pdr>=2.0%)
+        ("P16_coiled_ema9_reclaim", "Coiled Base (dry<=0.65x) -> EMA9 Dip + Reclaim", dict(imp_max_dry_ratio=0.65, imp_min_pdr_pct=0.020, zone="ema9", reclaim_mode="green_above_ema9", max_trades_per_day=3)),
+        ("P17_coiled_fib_ema_drypb", "Coiled Base (dry<=0.65x) -> Fib+EMA + Quiet PB (<50%) + Reclaim above EMA9", dict(imp_max_dry_ratio=0.65, imp_min_pdr_pct=0.020, zone="fib_ema", max_pb_vol_ratio=0.50, reclaim_mode="green_above_ema9", max_trades_per_day=3)),
+        ("P18_coiled_fib_ema_early_sh", "Coiled Base (dry<=0.65x) -> Fib+EMA + Early Reclaim + Swing High Target (FINEORG exact)", dict(imp_max_dry_ratio=0.65, imp_min_pdr_pct=0.020, zone="fib_ema", max_pb_vol_ratio=0.50, reclaim_mode="green_after_dip", exit_style="swing_high", max_trades_per_day=3)),
+        ("P19_coiled_fib_ema_early_2r", "Coiled Base (dry<=0.65x) -> Fib+EMA + Early Reclaim + TP1 2R & EMA9 Trail", dict(imp_max_dry_ratio=0.65, imp_min_pdr_pct=0.020, zone="fib_ema", max_pb_vol_ratio=0.50, reclaim_mode="green_after_dip", exit_style="tp1_2r_ema9", max_trades_per_day=3)),
+        ("P20_coiled_fib_ema_confirm", "Coiled Base (dry<=0.65x) -> Fib+EMA + Quiet PB + Confirm High Next Bar", dict(imp_max_dry_ratio=0.65, imp_min_pdr_pct=0.020, zone="fib_ema", max_pb_vol_ratio=0.50, reclaim_mode="confirm_high", max_trades_per_day=3)),
+
+        # Block 3: Giant / Over-Extended Impulse Pool (>=4.5% candle range, e.g. FINEORG 6.3% blocked from chasing!)
+        ("P21_giant_broad_fib_ema_early", "Giant Impulse (>=4.5% range) -> Fib+EMA + Quiet PB + Early Reclaim (TP1 2R+EMA9)", dict(imp_min_range_pct=0.045, zone="fib_ema", max_pb_vol_ratio=0.50, reclaim_mode="green_after_dip", max_trades_per_day=0)),
+        ("P22_giant_coiled_fib_ema_early", "Coiled Giant Impulse (>=4.5% range, dry<=0.65x like FINEORG) -> Fib+EMA + Early Reclaim", dict(imp_min_range_pct=0.045, imp_max_dry_ratio=0.65, imp_min_pdr_pct=0.020, zone="fib_ema", max_pb_vol_ratio=0.50, reclaim_mode="green_after_dip", max_trades_per_day=3)),
+    ]
+
+    variant_summaries: list[dict] = []
+    stored_trades: dict[str, list[dict]] = {}
+    for vname, vdesc, kw in specs:
+        summ, trs = _simulate_variant(vname, vdesc, **kw)
+        variant_summaries.append(summ)
+        if vname in (
+            "P06_broad_fib_ema_drypb",
+            "P07_broad_fib_ema_drypb_early",
+            "P17_coiled_fib_ema_drypb",
+            "P18_coiled_fib_ema_early_sh",
+            "P19_coiled_fib_ema_early_2r",
+            "P21_giant_broad_fib_ema_early",
+            "P22_giant_coiled_fib_ema_early",
+        ):
+            stored_trades[vname] = trs
+
+    # Diagnostic bucket breakdowns on flagship broad pullback pool (P06 & P07)
+    def _pb_buckets(trs: list[dict], field: str, edges: list[tuple[str, float, float]]) -> list[dict]:
+        rows = []
+        for label, lo_v, hi_v in edges:
+            sub = [x for x in trs if x.get(field) is not None and lo_v <= float(x[field]) < hi_v]
+            n = len(sub)
+            if n == 0:
+                rows.append({"bucket": label, "trades": 0})
+                continue
+            wins = sum(1 for x in sub if x["net_return_pct"] > 0)
+            stops = sum(1 for x in sub if x["exit_reason"] == "stop")
+            tp1s = sum(1 for x in sub if x["tp1_hit"])
+            rows.append({
+                "bucket": label,
+                "trades": n,
+                "win_rate_pct": round(wins / n * 100.0, 1),
+                "tp1_rate_pct": round(tp1s / n * 100.0, 1),
+                "stop_rate_pct": round(stops / n * 100.0, 1),
+                "avg_net_pct": round(sum(x["net_return_pct"] for x in sub) / n, 2),
+                "total_net_pct": round(sum(x["net_return_pct"] for x in sub), 2),
+                "avg_net_r": round(sum(x["net_r"] for x in sub) / n, 2),
+            })
+        return rows
+
+    p06_trs = stored_trades.get("P06_broad_fib_ema_drypb", [])
+    p07_trs = stored_trades.get("P07_broad_fib_ema_drypb_early", [])
+    diagnostics = {
+        "p06_by_retrace_fib": _pb_buckets(p06_trs, "retrace_pct", [("30-40%", 30, 40), ("40-50%", 40, 50), ("50-65%", 50, 70)]),
+        "p06_by_pb_vol_ratio": _pb_buckets(p06_trs, "pb_vol_ratio", [("<0.25x", 0, 0.25), ("0.25-0.40x", 0.25, 0.40), ("0.40-0.50x", 0.40, 0.51)]),
+        "p06_by_imp_range": _pb_buckets(p06_trs, "imp_range_pct", [("<3.5%", 0, 3.5), ("3.5-5.0%", 3.5, 5.0), (">=5.0%", 5.0, 999)]),
+        "p07_by_retrace_fib": _pb_buckets(p07_trs, "retrace_pct", [("30-40%", 30, 40), ("40-50%", 40, 50), ("50-65%", 50, 70)]),
+        "p07_by_imp_range": _pb_buckets(p07_trs, "imp_range_pct", [("<3.5%", 0, 3.5), ("3.5-5.0%", 3.5, 5.0), (">=5.0%", 5.0, 999)]),
+    }
+
+    # Exact bar-by-bar audit of FINEORG 2026-12-24 13:45-15:15 IST
+    fineorg_audit: dict = {}
+    if fineorg_df is not None:
+        sub_fo = fineorg_df[
+            (fineorg_df["session"].astype(str) == "2026-12-24")
+            & (fineorg_df["clock_slot"] >= "13:45")
+            & (fineorg_df["clock_slot"] <= "15:15")
+        ]
+        if len(sub_fo) > 0:
+            base_lo = float(sub_fo["low"].iloc[:2].min())
+            run_hi = base_lo
+            bars_out = []
+            for _, r in sub_fo.iterrows():
+                run_hi = max(run_hi, float(r["high"]))
+                leg = run_hi - base_lo
+                fib_382 = round(run_hi - 0.382 * leg, 2) if leg > 0 else None
+                fib_500 = round(run_hi - 0.500 * leg, 2) if leg > 0 else None
+                fib_618 = round(run_hi - 0.618 * leg, 2) if leg > 0 else None
+                retr_lo = round((run_hi - float(r["low"])) / leg * 100.0, 1) if leg > 0 else 0.0
+                bars_out.append({
+                    "slot": str(r["clock_slot"]),
+                    "O": round(float(r["open"]), 2),
+                    "H": round(float(r["high"]), 2),
+                    "L": round(float(r["low"]), 2),
+                    "C": round(float(r["close"]), 2),
+                    "V": int(r["volume"]),
+                    "ema9": round(float(r["ema9"]), 2),
+                    "ema15": round(float(r["ema15"]), 2),
+                    "vwap": round(float(r["vwap"]), 2),
+                    "run_hi": round(run_hi, 2),
+                    "fib_382": fib_382,
+                    "fib_500": fib_500,
+                    "fib_618": fib_618,
+                    "retr_low_pct": retr_lo,
+                })
+            fineorg_audit = {"base_low": round(base_lo, 2), "bars": bars_out}
+
+    out = {
+        "symbols_evaluated": symbols_evaluated,
+        "candidate_impulse_sessions": len(cand_sessions),
+        "variants": variant_summaries,
+        "diagnostics": diagnostics,
+        "coiled_trades": {
+            k: stored_trades[k]
+            for k in (
+                "P17_coiled_fib_ema_drypb",
+                "P18_coiled_fib_ema_early_sh",
+                "P19_coiled_fib_ema_early_2r",
+                "P22_giant_coiled_fib_ema_early",
+            )
+            if k in stored_trades
+        },
+        "broad_top_samples": {
+            "P06_sample": p06_trs[:25],
+            "P07_sample": p07_trs[:25],
+            "P21_giant_sample": stored_trades.get("P21_giant_broad_fib_ema_early", [])[:25],
+        },
+        "fineorg_pullback_audit": fineorg_audit,
+    }
+    Path(out_json).parent.mkdir(parents=True, exist_ok=True)
+    Path(out_json).write_text(json.dumps(out, indent=2))
+    return out
+
+
+def run_volscan_pullback_study(bars: pd.DataFrame, out_json: str | Path) -> dict:
+    """Backtest Pullback (Fib / EMA9 / EMA15 / VWAP) + Next-Candle Reclaim STRICTLY on actual Volscan signal stocks.
+
+    Evaluates 3 exact Volscan signal pools on their volume breakout day (no generic non-Volscan noise):
+      1. V00_prod: Current production Volscan signals (max_candle_range_pct = 5.0%, ~15 stocks)
+      2. V00_plus_giant_range: V00 signals with ONLY max_candle_range_pct=None (adds FINEORG 6.3% & blocked giant Volscan bars)
+      3. V00_uncapped_all: Full coiled Volscan signals with upper range/risk/VWAP caps removed (~26 true coiled Volscan rockets)
+
+    For every single Volscan stock-day, compares:
+      - Direct Volscan entry (baseline)
+      - Multiple Pullback + Reclaim strategies (EMA9, EMA15/VWAP, Fib 38.2-61.8%, Fib+EMA confluence,
+        next-bar break of dip high [exact FINEORG ₹7,109.5 entry!], green reclaim close, confirm_high,
+        Swing-High target, TP1 2R + EMA9 trail, No-BE, Fixed 2R/3R)
+      - Hybrid: V00 Direct on <5% signals + Pullback-Reclaim ONLY on blocked >=5% giant Volscan signals (like FINEORG!)
+      - Stock-by-stock diagnostic table showing every single Volscan stock (including which rockets NEVER pulled back).
+    """
+    import math
+    from .config import build_early_escalation_config
+    from .indicators import MULTIDAY_TIMEFRAMES
+
+    v00_prod = StrategyConfig()
+    v00_plus_giant = replace(v00_prod, max_candle_range_pct=None)
+    v00_uncapped_core = replace(
+        v00_prod,
+        enable_early_escalation_track=False,
+        max_candle_range_pct=None,
+        max_risk_pct=0.25,
+        max_vwap_ext_pct=None,
+        enforce_entry_risk_cap=False,
+        max_trades_per_day=0,
+    )
+    v00_uncapped_early = replace(
+        build_early_escalation_config(v00_prod),
+        max_candle_range_pct=None,
+        max_risk_pct=0.25,
+        max_vwap_ext_pct=None,
+        enforce_entry_risk_cap=False,
+        max_trades_per_day=0,
+    )
+
+    df_all = prepare_bars(bars)
+    if len(df_all) == 0:
+        out = {"symbols_evaluated": 0, "pools": {}}
+        Path(out_json).parent.mkdir(parents=True, exist_ok=True)
+        Path(out_json).write_text(json.dumps(out, indent=2))
+        return out
+
+    # Single-pass feature precomputation per symbol
+    groups: list[tuple[str, str, pd.DataFrame]] = []
+    feat_by_sym: dict[str, pd.DataFrame] = {}
+    for (sym, tf), raw_grp in df_all.groupby(["symbol", "timeframe"], sort=False):
+        if len(raw_grp) < 30 or str(tf).lower() in MULTIDAY_TIMEFRAMES:
+            continue
+        feat = add_features(raw_grp, v00_prod)
+        groups.append((str(sym), str(tf), feat))
+        feat_by_sym[str(sym)] = feat
+
+    def _collect_signal_days(cfg_list: list[StrategyConfig], label: str) -> list[dict]:
+        """Collect unique (symbol, session) Volscan signal days with exact first signal bar & baseline direct result."""
+        # Run direct backtest for baseline comparison
+        direct_by_key: dict[tuple[str, str], dict] = {}
+        for cfg in cfg_list:
+            tr, _ = run_backtest(bars, cfg, precomputed_groups=groups)
+            for _, r in tr.iterrows():
+                k = (str(r["symbol"]), str(r["signal_time"])[:10])
+                if k not in direct_by_key:
+                    direct_by_key[k] = {
+                        "signal_time": str(r["signal_time"])[:16],
+                        "track": str(r["signal_track"]),
+                        "entry_price": round(float(r["entry_price"]), 2),
+                        "exit_price": round(float(r["exit_price"]), 2),
+                        "exit_reason": str(r["exit_reason"]),
+                        "tp1_hit": bool(r["tp1_hit"]),
+                        "net_return_pct": round(float(r["net_return"]) * 100.0, 2),
+                        "net_r": round(float(r["net_r"]), 2),
+                        "mfe_pct": round(float(r["mfe_pct"]) * 100.0, 2),
+                    }
+
+        # Extract exact qualifying signal bars from features
+        sig_days: dict[tuple[str, str], dict] = {}
+        for sym, tf, feat in groups:
+            sig_mask = pd.Series(False, index=feat.index, dtype=bool)
+            track_arr = pd.Series("", index=feat.index, dtype=object)
+            for cfg in cfg_list:
+                cm = qualify_signals(feat, cfg)
+                if getattr(cfg, "enable_early_escalation_track", False):
+                    em = qualify_signals(feat, build_early_escalation_config(cfg))
+                else:
+                    em = pd.Series(False, index=feat.index, dtype=bool)
+                track_arr = track_arr.where(~em | (track_arr != ""), "early_2bar_close")
+                track_arr = track_arr.where(~cm | (track_arr != ""), f"core_{cfg.entry_mode}")
+                sig_mask |= (cm | em)
+
+            if not bool(sig_mask.any()):
+                continue
+            hit_rows = feat.loc[sig_mask]
+            for sess, s_hits in hit_rows.groupby("session", sort=False):
+                k = (sym, str(sess))
+                if k in sig_days:
+                    continue
+                first_row = s_hits.iloc[0]
+                first_ts = first_row["timestamp"]
+                sdf = feat[feat["session"] == sess].reset_index(drop=True)
+                pos_arr = np.where(sdf["timestamp"].to_numpy() == first_ts)[0]
+                if len(pos_arr) == 0:
+                    continue
+                sig_idx = int(pos_arr[0])
+                crng = float(first_row["candle_range_pct"]) * 100.0 if pd.notna(first_row.get("candle_range_pct")) else 0.0
+                sig_days[k] = {
+                    "symbol": sym,
+                    "session": str(sess),
+                    "signal_time": str(pd.Timestamp(first_ts))[:16],
+                    "signal_slot": str(first_row["clock_slot"]),
+                    "sig_idx": sig_idx,
+                    "track": str(track_arr.loc[first_row.name]),
+                    "sig_range_pct": round(crng, 2),
+                    "sig_body_pct": round(float(first_row["body_pct"]) * 100.0, 2),
+                    "sig_rvol": round(float(first_row["rvol"]), 1),
+                    "direct_trade": direct_by_key.get(k),
+                    "sdf": sdf,
+                }
+        return sorted(sig_days.values(), key=lambda x: (x["signal_time"], x["symbol"]))
+
+    pool_prod = _collect_signal_days([v00_prod], "V00_prod")
+    pool_plus_giant = _collect_signal_days([v00_plus_giant], "V00_plus_giant_range")
+    pool_uncapped = _collect_signal_days([v00_uncapped_early, v00_uncapped_core], "V00_uncapped_all")
+
+    def _sim_pullback_on_pool(
+        sig_days: list[dict],
+        name: str,
+        desc: str,
+        *,
+        zone: str = "ema9_or_fib",  # 'ema9', 'ema15_vwap', 'fib38_62', 'fib_ema_confl', 'ema9_or_fib'
+        fib_min: float = 0.30,
+        fib_max: float = 0.65,
+        max_pb_bars: int = 30,
+        max_pb_vol_ratio: float | None = None,
+        require_hold_above_vwap: bool = True,
+        reclaim_mode: str = "confirm_dip_high",  # 'confirm_dip_high', 'green_after_dip', 'green_above_ema9', 'green_prev_high', 'confirm_green_high'
+        min_reclaim_close_pos: float = 0.35,
+        entry_end_time: str = "14:50",
+        sl_buffer_pct: float = 0.0012,
+        min_risk_pct: float = 0.0040,
+        max_risk_pct: float = 0.030,
+        exit_style: str = "tp1_2r_ema9",  # 'tp1_2r_ema9', 'tp1_2r_no_be', 'fixed_2r', 'fixed_3r', 'swing_high', 'swing_high_half_trail'
+        be_trigger_r: float | None = 1.0,
+        momentum_timeout_bars: int | None = 14,
+        only_giant_range_ge: float | None = None,
+        cost_bps: float = 20.0,
+    ) -> tuple[dict, list[dict], list[dict]]:
+        cost_frac = cost_bps / 10_000.0
+        trades: list[dict] = []
+        stock_audit: list[dict] = []
+
+        for sd in sig_days:
+            if only_giant_range_ge is not None and sd["sig_range_pct"] < only_giant_range_ge:
+                continue
+            sdf = sd["sdf"]
+            i = sd["sig_idx"]
+            opens = sdf["open"].to_numpy(dtype=float)
+            highs = sdf["high"].to_numpy(dtype=float)
+            lows = sdf["low"].to_numpy(dtype=float)
+            closes = sdf["close"].to_numpy(dtype=float)
+            vols = sdf["volume"].to_numpy(dtype=float)
+            vwaps = sdf["vwap"].to_numpy(dtype=float)
+            ema9s = sdf["ema9"].to_numpy(dtype=float)
+            ema15s = sdf["ema15"].to_numpy(dtype=float)
+            slots = sdf["clock_slot"].astype(str).to_numpy()
+            times = sdf["timestamp"].to_numpy()
+
+            eod_cands = np.where(slots <= "15:10")[0]
+            if len(eod_cands) == 0:
+                continue
+            eod_idx = int(eod_cands[-1])
+            if i >= eod_idx - 2:
+                stock_audit.append({
+                    "symbol": sd["symbol"], "session": sd["session"], "sig_time": sd["signal_time"],
+                    "sig_range_pct": sd["sig_range_pct"], "direct_net_pct": (sd["direct_trade"] or {}).get("net_return_pct"),
+                    "pb_status": "too_late_for_pullback",
+                })
+                continue
+
+            imp_base_low = float(min(lows[max(0, i - 1)], lows[i]))
+            imp_vol = float(vols[i])
+            swing_high = float(highs[i])
+            peak_idx = i
+            dip_seen = False
+            dip_idx = -1
+            dip_bar_high = float("inf")
+            pb_low = float("inf")
+            pb_vols: list[float] = []
+            max_retrace_seen = 0.0
+            ever_touched_ema9 = False
+            ever_touched_ema15 = False
+            ever_touched_vwap = False
+            ever_hit_fib38 = False
+
+            max_k = min(eod_idx - 1, i + max_pb_bars)
+            k = i + 1
+            trade_rec: dict | None = None
+            status = "never_pulled_back"
+
+            while k <= max_k:
+                if slots[k] > entry_end_time:
+                    break
+
+                # Before dip is seen, advance running swing high strictly <= k
+                if not dip_seen and highs[k] >= swing_high:
+                    swing_high = float(highs[k])
+                    peak_idx = k
+                    pb_low = float("inf")
+                    pb_vols = []
+                    k += 1
+                    continue
+
+                imp_leg = swing_high - imp_base_low
+                if imp_leg <= 0:
+                    break
+
+                if closes[k] < imp_base_low:
+                    status = "broke_impulse_base"
+                    break
+
+                cur_retrace_low = (swing_high - lows[k]) / imp_leg
+                cur_retrace_close = (swing_high - closes[k]) / imp_leg
+                max_retrace_seen = max(max_retrace_seen, cur_retrace_low * 100.0)
+
+                e9 = float(ema9s[k])
+                e15 = float(ema15s[k])
+                vw = float(vwaps[k])
+                if lows[k] <= e9 * 1.003:
+                    ever_touched_ema9 = True
+                if lows[k] <= e15 * 1.004:
+                    ever_touched_ema15 = True
+                if lows[k] <= vw * 1.005:
+                    ever_touched_vwap = True
+                if cur_retrace_low >= 0.35:
+                    ever_hit_fib38 = True
+
+                if cur_retrace_low > max(0.786, fib_max + 0.12) or cur_retrace_close > max(0.68, fib_max + 0.05):
+                    status = "pullback_too_deep"
+                    break
+
+                if k > peak_idx:
+                    pb_vols.append(float(vols[k]))
+                    if lows[k] < pb_low:
+                        pb_low = float(lows[k])
+
+                # Check support dip zone
+                touches_ma = (lows[k] <= e9 * 1.004) or (lows[k] <= e15 * 1.005) or (lows[k] <= vw * 1.006)
+                if zone == "ema9":
+                    in_zone = lows[k] <= e9 * 1.004 and closes[k] >= vw * 0.992
+                elif zone == "ema15_vwap":
+                    in_zone = (lows[k] <= e15 * 1.005 or lows[k] <= vw * 1.006) and closes[k] >= vw * 0.990
+                elif zone == "fib38_62":
+                    in_zone = (fib_min <= cur_retrace_low <= fib_max) and (cur_retrace_close <= fib_max)
+                elif zone == "fib_ema_confl":
+                    in_zone = touches_ma and (fib_min <= cur_retrace_low <= fib_max) and (cur_retrace_close <= fib_max)
+                else:  # 'ema9_or_fib' (either touches EMA9/15/VWAP OR dips into Fib 30-65%)
+                    in_zone = (touches_ma and cur_retrace_low >= 0.22) or (fib_min <= cur_retrace_low <= fib_max)
+
+                if require_hold_above_vwap and closes[k] < vw * 0.995:
+                    in_zone = False
+
+                # Check reclaim trigger AFTER dip_seen
+                triggered = False
+                entry_idx = -1
+                entry_price = 0.0
+                if dip_seen and k > dip_idx:
+                    prior_pb_vols = pb_vols[:-1] if len(pb_vols) > 1 else pb_vols
+                    pb_vol_ratio = (float(np.mean(prior_pb_vols)) / imp_vol) if (imp_vol > 0 and prior_pb_vols) else 1.0
+                    vol_ok = True if max_pb_vol_ratio is None else (pb_vol_ratio <= max_pb_vol_ratio)
+
+                    bar_rng = highs[k] - lows[k]
+                    cpos = ((closes[k] - lows[k]) / bar_rng) if bar_rng > 0 else 0.0
+                    is_green = closes[k] > opens[k] and cpos >= min_reclaim_close_pos
+
+                    if vol_ok:
+                        if reclaim_mode == "confirm_dip_high":
+                            # Next bar breaks above prior dip candle's high (EXACT FINEORG 14:25 ₹7,109.5 entry!)
+                            if highs[k] > dip_bar_high and opens[k] <= dip_bar_high * 1.015 and lows[k] > pb_low * 0.990:
+                                entry_idx = k
+                                entry_price = float(max(opens[k], dip_bar_high))
+                                triggered = True
+                            elif in_zone and highs[k] < dip_bar_high:
+                                # Tighten trigger to lower high of continued dip
+                                dip_bar_high = float(highs[k])
+                                dip_idx = k
+                        elif reclaim_mode == "green_after_dip":
+                            if is_green and closes[k] > vw:
+                                entry_idx = k
+                                entry_price = float(closes[k])
+                                triggered = True
+                        elif reclaim_mode == "green_above_ema9":
+                            if is_green and closes[k] > e9 and closes[k] > vw and closes[k] > closes[k - 1]:
+                                entry_idx = k
+                                entry_price = float(closes[k])
+                                triggered = True
+                        elif reclaim_mode == "green_prev_high":
+                            if is_green and closes[k] > highs[k - 1] and closes[k] > vw:
+                                entry_idx = k
+                                entry_price = float(closes[k])
+                                triggered = True
+                        elif reclaim_mode == "confirm_green_high":
+                            if is_green and closes[k] > vw and (closes[k] > e9 or closes[k] > highs[k - 1]):
+                                if k + 1 <= eod_idx and highs[k + 1] > highs[k] and opens[k + 1] <= highs[k] * 1.015:
+                                    entry_idx = k + 1
+                                    entry_price = float(max(opens[k + 1], highs[k]))
+                                    triggered = True
+
+                if not triggered and in_zone:
+                    if not dip_seen:
+                        dip_seen = True
+                        dip_idx = k
+                        dip_bar_high = float(highs[k])
+                        status = "dipped_no_reclaim"
+                    elif reclaim_mode == "confirm_dip_high" and highs[k] < dip_bar_high:
+                        dip_bar_high = float(highs[k])
+                        dip_idx = k
+
+                if triggered:
+                    eff_pb_low = min(pb_low, float(lows[k]))
+                    stop_price = eff_pb_low * (1.0 - sl_buffer_pct)
+                    raw_risk = entry_price - stop_price
+                    risk_pct = raw_risk / entry_price if entry_price > 0 else 0.0
+                    if risk_pct < min_risk_pct or risk_pct > max_risk_pct or raw_risk <= 0:
+                        status = f"risk_out_of_bounds({risk_pct*100:.2f}%)"
+                        k += 1
+                        continue
+
+                    if exit_style == "fixed_2r":
+                        tp1_price = entry_price + 2.0 * raw_risk
+                        tp1_partial = 1.0
+                        eff_be_r = None
+                        trail_ema = False
+                    elif exit_style == "fixed_3r":
+                        tp1_price = entry_price + 3.0 * raw_risk
+                        tp1_partial = 1.0
+                        eff_be_r = be_trigger_r
+                        trail_ema = False
+                    elif exit_style == "swing_high":
+                        if (swing_high - entry_price) / raw_risk < 1.1:
+                            status = "swing_high_rr_too_low"
+                            k += 1
+                            continue
+                        tp1_price = swing_high
+                        tp1_partial = 1.0
+                        eff_be_r = be_trigger_r
+                        trail_ema = False
+                    elif exit_style == "swing_high_half_trail":
+                        if (swing_high - entry_price) / raw_risk < 1.1:
+                            status = "swing_high_rr_too_low"
+                            k += 1
+                            continue
+                        tp1_price = swing_high
+                        tp1_partial = 0.5
+                        eff_be_r = be_trigger_r
+                        trail_ema = True
+                    elif exit_style == "tp1_2r_no_be":
+                        tp1_price = entry_price + 2.0 * raw_risk
+                        tp1_partial = 0.0
+                        eff_be_r = None
+                        trail_ema = True
+                    else:  # 'tp1_2r_ema9'
+                        tp1_price = entry_price + 2.0 * raw_risk
+                        tp1_partial = 0.0
+                        eff_be_r = be_trigger_r
+                        trail_ema = True
+
+                    active_stop = stop_price
+                    be_price = (entry_price + eff_be_r * raw_risk) if eff_be_r is not None else None
+                    be_stop_level = entry_price * (1.0 + cost_frac)
+                    tp1_hit = False
+                    be_armed = False
+                    realized_frac = 0.0
+                    exit_idx = eod_idx
+                    runner_exit = float(closes[eod_idx])
+                    exit_reason = "eod"
+                    max_hi = entry_price
+                    min_lo = entry_price
+
+                    # For intrabar entry (confirm_dip_high on bar k), check bar k remainder conservatively if close < stop
+                    start_j = entry_idx + 1
+                    for j in range(start_j, eod_idx + 1):
+                        op_j = float(opens[j])
+                        hi_j = float(highs[j])
+                        lo_j = float(lows[j])
+                        cl_j = float(closes[j])
+                        max_hi = max(max_hi, hi_j)
+                        min_lo = min(min_lo, lo_j)
+
+                        if lo_j <= active_stop:
+                            exit_idx = j
+                            runner_exit = min(op_j, active_stop) if op_j > 0 else active_stop
+                            exit_reason = "be_stop" if (be_armed and active_stop >= entry_price) else "stop"
+                            break
+
+                        if (not tp1_hit) and hi_j >= tp1_price:
+                            tp1_hit = True
+                            if tp1_partial >= 1.0:
+                                exit_idx = j
+                                runner_exit = tp1_price
+                                exit_reason = "target"
+                                break
+                            elif tp1_partial > 0.0:
+                                realized_frac = tp1_partial
+                                active_stop = max(active_stop, be_stop_level)
+                                be_armed = True
+
+                        if (not be_armed) and be_price is not None and hi_j >= be_price:
+                            be_armed = True
+                            active_stop = max(active_stop, be_stop_level)
+
+                        if trail_ema and tp1_hit and cl_j < float(ema9s[j]):
+                            exit_idx = j
+                            runner_exit = cl_j
+                            exit_reason = "ema9_trail"
+                            break
+
+                        held = j - entry_idx
+                        if (
+                            momentum_timeout_bars is not None
+                            and (not tp1_hit)
+                            and held >= momentum_timeout_bars
+                            and max_hi < (entry_price + 1.0 * raw_risk)
+                        ):
+                            exit_idx = j
+                            runner_exit = cl_j
+                            exit_reason = "time_stop"
+                            break
+
+                    if exit_reason == "target":
+                        eff_exit = tp1_price
+                    elif realized_frac > 0.0:
+                        eff_exit = realized_frac * tp1_price + (1.0 - realized_frac) * runner_exit
+                    else:
+                        eff_exit = runner_exit
+
+                    gross_ret = (eff_exit - entry_price) / entry_price
+                    net_ret = gross_ret - cost_frac
+                    net_r = (net_ret * entry_price) / raw_risk
+                    mfe_pct = (max_hi - entry_price) / entry_price
+                    mfe_r = (max_hi - entry_price) / raw_risk
+                    prior_pb_vols = pb_vols[:-1] if len(pb_vols) > 1 else pb_vols
+                    pb_vol_ratio = (float(np.mean(prior_pb_vols)) / imp_vol) if (imp_vol > 0 and prior_pb_vols) else 1.0
+
+                    trade_rec = {
+                        "symbol": sd["symbol"],
+                        "session": sd["session"],
+                        "sig_time": sd["signal_time"],
+                        "sig_range_pct": sd["sig_range_pct"],
+                        "entry_time": str(pd.Timestamp(times[entry_idx]))[:16],
+                        "exit_time": str(pd.Timestamp(times[exit_idx]))[:16],
+                        "entry_price": round(entry_price, 2),
+                        "stop_price": round(stop_price, 2),
+                        "swing_high": round(swing_high, 2),
+                        "exit_price": round(eff_exit, 2),
+                        "risk_pct": round(risk_pct * 100.0, 2),
+                        "retrace_pct": round(max_retrace_seen, 1),
+                        "pb_vol_ratio": round(pb_vol_ratio, 2),
+                        "tp1_hit": bool(tp1_hit),
+                        "exit_reason": exit_reason,
+                        "net_return_pct": round(net_ret * 100.0, 2),
+                        "net_r": round(net_r, 2),
+                        "mfe_pct": round(mfe_pct * 100.0, 2),
+                        "mfe_r": round(mfe_r, 2),
+                        "direct_net_pct": (sd["direct_trade"] or {}).get("net_return_pct"),
+                    }
+                    trades.append(trade_rec)
+                    status = f"TRADED({exit_reason} {net_ret*100:+.2f}%)"
+                    break
+
+                k += 1
+
+            stock_audit.append({
+                "symbol": sd["symbol"],
+                "session": sd["session"],
+                "sig_time": sd["signal_time"],
+                "track": sd["track"],
+                "sig_range_pct": sd["sig_range_pct"],
+                "direct_net_pct": (sd["direct_trade"] or {}).get("net_return_pct"),
+                "direct_exit": (sd["direct_trade"] or {}).get("exit_reason"),
+                "max_retrace_pct": round(max_retrace_seen, 1),
+                "touched_ema9": ever_touched_ema9,
+                "touched_ema15": ever_touched_ema15,
+                "touched_vwap": ever_touched_vwap,
+                "hit_fib38": ever_hit_fib38,
+                "pb_status": status,
+                "pb_trade": trade_rec,
+            })
+
+        n_tr = len(trades)
+        if n_tr == 0:
+            summ = {
+                "name": name, "desc": desc, "pool_signal_days": len(sig_days), "trades": 0,
+                "wins": 0, "losses": 0, "win_rate_pct": 0.0, "tp1_rate_pct": 0.0, "stop_rate_pct": 0.0,
+                "profit_factor": 0.0, "total_net_pct": 0.0, "avg_net_pct": 0.0, "avg_net_r": 0.0,
+                "avg_risk_pct": 0.0, "max_dd_pct": 0.0, "fineorg_trade": None,
+            }
+            return summ, [], stock_audit
+
+        wins = sum(1 for x in trades if x["net_return_pct"] > 0)
+        losses = sum(1 for x in trades if x["net_return_pct"] < 0)
+        tp1s = sum(1 for x in trades if x["tp1_hit"])
+        stops = sum(1 for x in trades if x["exit_reason"] == "stop")
+        gp = sum(x["net_return_pct"] for x in trades if x["net_return_pct"] > 0)
+        gl = abs(sum(x["net_return_pct"] for x in trades if x["net_return_pct"] < 0))
+        pf = (gp / gl) if gl > 0 else (float("inf") if gp > 0 else 0.0)
+        eq = 0.0
+        peak_eq = 0.0
+        max_dd = 0.0
+        for x in trades:
+            eq += x["net_return_pct"]
+            peak_eq = max(peak_eq, eq)
+            max_dd = max(max_dd, peak_eq - eq)
+
+        fo_tr = next((x for x in trades if x["symbol"] == "FINEORG" and x["session"] == "2026-12-24"), None)
+        summ = {
+            "name": name,
+            "desc": desc,
+            "pool_signal_days": len(sig_days),
+            "trades": n_tr,
+            "wins": wins,
+            "losses": losses,
+            "win_rate_pct": round(wins / n_tr * 100.0, 2),
+            "tp1_rate_pct": round(tp1s / n_tr * 100.0, 2),
+            "stop_rate_pct": round(stops / n_tr * 100.0, 2),
+            "profit_factor": None if not math.isfinite(pf) else round(pf, 2),
+            "pf_is_inf": bool(math.isinf(pf)),
+            "total_net_pct": round(sum(x["net_return_pct"] for x in trades), 2),
+            "avg_net_pct": round(sum(x["net_return_pct"] for x in trades) / n_tr, 2),
+            "avg_net_r": round(sum(x["net_r"] for x in trades) / n_tr, 3),
+            "avg_risk_pct": round(sum(x["risk_pct"] for x in trades) / n_tr, 2),
+            "max_dd_pct": round(max_dd, 2),
+            "fineorg_trade": fo_tr,
+        }
+        return summ, trades, stock_audit
+
+    def _baseline_summary(sig_days: list[dict], label: str) -> dict:
+        trs = [sd["direct_trade"] for sd in sig_days if sd["direct_trade"] is not None]
+        n = len(trs)
+        if n == 0:
+            return {"label": label, "signal_days": len(sig_days), "trades": 0}
+        wins = sum(1 for x in trs if x["net_return_pct"] > 0)
+        losses = sum(1 for x in trs if x["net_return_pct"] < 0)
+        tp1s = sum(1 for x in trs if x["tp1_hit"])
+        gp = sum(x["net_return_pct"] for x in trs if x["net_return_pct"] > 0)
+        gl = abs(sum(x["net_return_pct"] for x in trs if x["net_return_pct"] < 0))
+        pf = (gp / gl) if gl > 0 else float("inf")
+        return {
+            "label": label,
+            "signal_days": len(sig_days),
+            "trades": n,
+            "wins": wins,
+            "losses": losses,
+            "win_rate_pct": round(wins / n * 100.0, 2),
+            "tp1_rate_pct": round(tp1s / n * 100.0, 2),
+            "profit_factor": None if not math.isfinite(pf) else round(pf, 2),
+            "pf_is_inf": bool(math.isinf(pf)),
+            "total_net_pct": round(sum(x["net_return_pct"] for x in trs), 2),
+            "avg_net_pct": round(sum(x["net_return_pct"] for x in trs) / n, 2),
+            "avg_net_r": round(sum(x["net_r"] for x in trs) / n, 3),
+        }
+
+    variant_defs: list[tuple[str, str, dict]] = [
+        ("VP01_ema9_dip_high_2r", "EMA9 dip -> Next bar breaks dip high (TP1 2R + EMA9 trail)", dict(zone="ema9", reclaim_mode="confirm_dip_high", exit_style="tp1_2r_ema9")),
+        ("VP02_ema9_dip_high_noBE", "EMA9 dip -> Next bar breaks dip high (NO BE, TP1 2R + EMA9 trail)", dict(zone="ema9", reclaim_mode="confirm_dip_high", exit_style="tp1_2r_no_be")),
+        ("VP03_ema9_dip_high_sh", "EMA9 dip -> Next bar breaks dip high (Target = Prior Swing High)", dict(zone="ema9", reclaim_mode="confirm_dip_high", exit_style="swing_high")),
+        ("VP04_ema9_green_close_2r", "EMA9 dip -> Green reclaim close above EMA9 (TP1 2R + EMA9 trail)", dict(zone="ema9", reclaim_mode="green_above_ema9", exit_style="tp1_2r_ema9")),
+        ("VP05_fib_ema_dip_high_2r", "Fib(30-65%)+EMA/VWAP dip -> Next bar breaks dip high (FINEORG exact, TP1 2R+EMA9)", dict(zone="fib_ema_confl", reclaim_mode="confirm_dip_high", exit_style="tp1_2r_ema9")),
+        ("VP06_fib_ema_dip_high_sh", "Fib(30-65%)+EMA/VWAP dip -> Next bar breaks dip high (FINEORG Swing High target)", dict(zone="fib_ema_confl", reclaim_mode="confirm_dip_high", exit_style="swing_high")),
+        ("VP07_fib_ema_dip_high_noBE", "Fib(30-65%)+EMA/VWAP dip -> Next bar breaks dip high (NO BE, TP1 2R+EMA9)", dict(zone="fib_ema_confl", reclaim_mode="confirm_dip_high", exit_style="tp1_2r_no_be")),
+        ("VP08_fib_ema_dip_high_fix2r", "Fib(30-65%)+EMA/VWAP dip -> Next bar breaks dip high (Fixed 1:2 target)", dict(zone="fib_ema_confl", reclaim_mode="confirm_dip_high", exit_style="fixed_2r")),
+        ("VP09_fib_ema_early_green_2r", "Fib(30-65%)+EMA/VWAP dip -> Early green reclaim close (TP1 2R+EMA9)", dict(zone="fib_ema_confl", reclaim_mode="green_after_dip", exit_style="tp1_2r_ema9")),
+        ("VP10_fib_ema_early_green_sh", "Fib(30-65%)+EMA/VWAP dip -> Early green reclaim close (Swing High target)", dict(zone="fib_ema_confl", reclaim_mode="green_after_dip", exit_style="swing_high")),
+        ("VP11_fib_ema_above_ema9_2r", "Fib(30-65%)+EMA/VWAP dip -> Green reclaim > EMA9 (TP1 2R+EMA9)", dict(zone="fib_ema_confl", reclaim_mode="green_above_ema9", exit_style="tp1_2r_ema9")),
+        ("VP12_fib_ema_drypb50_dh_2r", "Fib+EMA + Quiet PB (<50% vol) -> Next bar breaks dip high (TP1 2R+EMA9)", dict(zone="fib_ema_confl", max_pb_vol_ratio=0.50, reclaim_mode="confirm_dip_high", exit_style="tp1_2r_ema9")),
+        ("VP13_ema15_vwap_dip_high_2r", "Deep EMA15/VWAP dip -> Next bar breaks dip high (TP1 2R+EMA9)", dict(zone="ema15_vwap", reclaim_mode="confirm_dip_high", exit_style="tp1_2r_ema9")),
+        ("VP14_ema9_or_fib_dh_2r", "ANY EMA9/15/VWAP or Fib(30-65%) dip -> Next bar breaks dip high (TP1 2R+EMA9)", dict(zone="ema9_or_fib", reclaim_mode="confirm_dip_high", exit_style="tp1_2r_ema9")),
+        ("VP15_ema9_or_fib_dh_noBE", "ANY EMA9/15/VWAP or Fib(30-65%) dip -> Next bar breaks dip high (NO BE)", dict(zone="ema9_or_fib", reclaim_mode="confirm_dip_high", exit_style="tp1_2r_no_be")),
+        ("VP16_ema9_or_fib_sh_half", "ANY EMA9/15/VWAP or Fib dip -> 50% Swing High + 50% EMA9 trail", dict(zone="ema9_or_fib", reclaim_mode="confirm_dip_high", exit_style="swing_high_half_trail")),
+    ]
+
+    pools_out: dict[str, dict] = {}
+    for pool_name, pool_days in [
+        ("V00_prod", pool_prod),
+        ("V00_plus_giant_range", pool_plus_giant),
+        ("V00_uncapped_all", pool_uncapped),
+    ]:
+        v_summaries = []
+        v_trades: dict[str, list[dict]] = {}
+        audit_table: list[dict] = []
+        for vn, vd, kw in variant_defs:
+            s, trs, aud = _sim_pullback_on_pool(pool_days, vn, vd, **kw)
+            v_summaries.append(s)
+            if vn in ("VP01_ema9_dip_high_2r", "VP05_fib_ema_dip_high_2r", "VP06_fib_ema_dip_high_sh", "VP14_ema9_or_fib_dh_2r", "VP15_ema9_or_fib_dh_noBE"):
+                v_trades[vn] = trs
+            if vn == "VP05_fib_ema_dip_high_2r":
+                audit_table = aud
+
+        # Also test Hybrid (blocked giant >=5.0% candles ONLY!)
+        giant_only_variants = []
+        for vn, vd, kw in [
+            ("HYB_giant_fib_ema_dh_2r", "ONLY blocked >=5% Volscan giants -> Fib+EMA dip high break (TP1 2R+EMA9)", dict(zone="fib_ema_confl", reclaim_mode="confirm_dip_high", exit_style="tp1_2r_ema9", only_giant_range_ge=5.0)),
+            ("HYB_giant_fib_ema_dh_sh", "ONLY blocked >=5% Volscan giants -> Fib+EMA dip high break (Swing High)", dict(zone="fib_ema_confl", reclaim_mode="confirm_dip_high", exit_style="swing_high", only_giant_range_ge=5.0)),
+            ("HYB_giant_ema9_dh_noBE", "ONLY blocked >=5% Volscan giants -> EMA9/Fib dip high break (NO BE)", dict(zone="ema9_or_fib", reclaim_mode="confirm_dip_high", exit_style="tp1_2r_no_be", only_giant_range_ge=5.0)),
+        ]:
+            gs, gtrs, _ = _sim_pullback_on_pool(pool_days, vn, vd, **kw)
+            gs["trades_list"] = gtrs
+            giant_only_variants.append(gs)
+
+        pools_out[pool_name] = {
+            "baseline_direct": _baseline_summary(pool_days, f"{pool_name}_direct"),
+            "variants": v_summaries,
+            "giant_only_hybrid": giant_only_variants,
+            "key_trades": v_trades,
+            "stock_by_stock_audit": audit_table,
+        }
+
+    out = {
+        "symbols_evaluated": len(groups),
+        "pools": pools_out,
+    }
+    Path(out_json).parent.mkdir(parents=True, exist_ok=True)
+    Path(out_json).write_text(json.dumps(out, indent=2))
+    return out
+
+
+
+
 
 
 
