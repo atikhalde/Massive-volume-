@@ -1,88 +1,88 @@
 {
-  "total_signals": 22,
-  "trades": 16,
-  "signal_conversion_rate": 0.7272727272727273,
-  "wins": 15,
+  "total_signals": 21,
+  "trades": 15,
+  "signal_conversion_rate": 0.7142857142857143,
+  "wins": 14,
   "losses": 1,
   "breakeven": 0,
-  "win_rate": 0.9375,
-  "gross_win_rate": 0.9375,
-  "tp1_hits": 14,
-  "tp1_hit_rate": 0.875,
-  "directional_accuracy": 0.9375,
-  "profit_factor": 88.6686332001659,
-  "payoff_ratio": 5.911242213344393,
-  "expectancy_pct": 0.039369914528465305,
-  "expectancy_r": 1.6700621704190979,
-  "avg_gross_return": 0.04136991452846531,
-  "avg_net_return": 0.039369914528465305,
-  "avg_win_return": 0.04247359032780895,
+  "win_rate": 0.9333333333333333,
+  "gross_win_rate": 0.9333333333333333,
+  "tp1_hits": 13,
+  "tp1_hit_rate": 0.8666666666666667,
+  "directional_accuracy": 0.9333333333333333,
+  "profit_factor": 82.3283950488394,
+  "payoff_ratio": 5.8805996463456705,
+  "expectancy_pct": 0.03895750739187155,
+  "expectancy_r": 1.6599169242407137,
+  "avg_gross_return": 0.04095750739187155,
+  "avg_net_return": 0.03895750739187155,
+  "avg_win_return": 0.042253416667125905,
   "avg_loss_return": -0.0071852224616894425,
-  "total_gross_return": 0.6619186324554449,
-  "total_net_return": 0.6299186324554449,
-  "compounded_net_return": 0.8474313009855171,
-  "cost_drag_total": 0.03200000000000003,
-  "median_net_return": 0.04186545295578119,
+  "total_gross_return": 0.6143626108780733,
+  "total_net_return": 0.5843626108780733,
+  "compounded_net_return": 0.7669366947917351,
+  "cost_drag_total": 0.030000000000000027,
+  "median_net_return": 0.038174884334190834,
   "best_net_return": 0.07617622738213811,
   "worst_net_return": -0.0071852224616894425,
-  "avg_gross_r": 1.7549818692244599,
-  "avg_net_r": 1.6700621704190979,
-  "total_net_r": 26.720994726705566,
+  "avg_gross_r": 1.745164602966433,
+  "avg_net_r": 1.6599169242407137,
+  "total_net_r": 24.898753863610704,
   "max_drawdown": 0.007185222461689511,
-  "sharpe_trade": 1.6383843797052993,
-  "sortino_trade": 5.47928957501037,
-  "max_consecutive_wins": 15,
+  "sharpe_trade": 1.5699530249096003,
+  "sortino_trade": 5.42189300325596,
+  "max_consecutive_wins": 14,
   "max_consecutive_losses": 1,
-  "avg_holding_bars": 12.875,
-  "avg_risk_pct": 0.02365486030887195,
-  "sl_capped_trades": 6,
-  "avg_mfe_pct": 0.07678267062329719,
-  "avg_mae_pct": -0.008341426332275812,
-  "avg_mfe_r": 3.2633571086988042,
-  "avg_mae_r": -0.35123853121861764,
-  "capture_efficiency": 0.5127447926579385,
+  "avg_holding_bars": 12.6,
+  "avg_risk_pct": 0.023565184329463414,
+  "sl_capped_trades": 5,
+  "avg_mfe_pct": 0.07796280449945751,
+  "avg_mae_pct": -0.008703234118644635,
+  "avg_mfe_r": 3.323365815996345,
+  "avg_mae_r": -0.36688294120187626,
+  "capture_efficiency": 0.49969350951379166,
   "stop_exits": 0,
   "tp1_exits": 0,
-  "ema9_trail_exits": 11,
+  "ema9_trail_exits": 10,
   "time_stop_exits": 1,
   "eod_exits": 3,
   "end_of_data_exits": 0,
   "be_stop_exits": 1,
   "stop_after_tp1_exits": 0,
   "stop_rate": 0.0,
-  "ema9_trail_rate": 0.6875,
-  "eod_rate": 0.1875,
+  "ema9_trail_rate": 0.6666666666666666,
+  "eod_rate": 0.2,
   "stopped_then_tp1_count": 0,
   "stopped_then_tp1_rate": 0.0,
-  "start_date": "2026-11-11",
+  "start_date": "2026-11-16",
   "end_date": "2026-12-23",
   "by_year": [
     {
       "bucket": "2026",
-      "trades": 16,
+      "trades": 15,
       "share_pct": 1.0,
-      "win_rate": 0.9375,
-      "tp1_hit_rate": 0.875,
-      "avg_net_return": 0.039369914528465305,
-      "total_net_return": 0.6299186324554449,
-      "avg_net_r": 1.6700621704190979
+      "win_rate": 0.9333333333333333,
+      "tp1_hit_rate": 0.8666666666666667,
+      "avg_net_return": 0.03895750739187155,
+      "total_net_return": 0.5843626108780733,
+      "avg_net_r": 1.6599169242407137
     }
   ],
   "by_exit_reason": [
     {
       "bucket": "ema9_trail",
-      "trades": 11,
-      "share_pct": 0.6875,
+      "trades": 10,
+      "share_pct": 0.6666666666666666,
       "win_rate": 1.0,
       "tp1_hit_rate": 1.0,
-      "avg_net_return": 0.042439602466381295,
-      "total_net_return": 0.4668356271301943,
-      "avg_net_r": 1.7512427824955188
+      "avg_net_return": 0.04212796055528227,
+      "total_net_return": 0.42127960555282273,
+      "avg_net_r": 1.7441429744355847
     },
     {
       "bucket": "eod",
       "trades": 3,
-      "share_pct": 0.1875,
+      "share_pct": 0.2,
       "win_rate": 1.0,
       "tp1_hit_rate": 1.0,
       "avg_net_return": 0.05675607592898,
@@ -92,7 +92,7 @@
     {
       "bucket": "be_stop",
       "trades": 1,
-      "share_pct": 0.0625,
+      "share_pct": 0.06666666666666667,
       "win_rate": 1.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": 3.165870343657673e-17,
@@ -102,7 +102,7 @@
     {
       "bucket": "time_stop",
       "trades": 1,
-      "share_pct": 0.0625,
+      "share_pct": 0.06666666666666667,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.0071852224616894425,
@@ -114,7 +114,7 @@
     {
       "bucket": "09:15-10:15 (Open)",
       "trades": 2,
-      "share_pct": 0.125,
+      "share_pct": 0.13333333333333333,
       "win_rate": 1.0,
       "tp1_hit_rate": 1.0,
       "avg_net_return": 0.03705295940847472,
@@ -123,18 +123,18 @@
     },
     {
       "bucket": "10:15-13:00 (Mid)",
-      "trades": 11,
-      "share_pct": 0.6875,
-      "win_rate": 0.9090909090909091,
-      "tp1_hit_rate": 0.8181818181818182,
-      "avg_net_return": 0.035049498713777764,
-      "total_net_return": 0.3855444858515554,
-      "avg_net_r": 1.44865253626843
+      "trades": 10,
+      "share_pct": 0.6666666666666666,
+      "win_rate": 0.9,
+      "tp1_hit_rate": 0.8,
+      "avg_net_return": 0.033998846427418385,
+      "total_net_return": 0.33998846427418383,
+      "avg_net_r": 1.411293703585787
     },
     {
       "bucket": "13:00-14:30 (Afternoon)",
       "trades": 3,
-      "share_pct": 0.1875,
+      "share_pct": 0.2,
       "win_rate": 1.0,
       "tp1_hit_rate": 1.0,
       "avg_net_return": 0.05675607592898,
@@ -145,18 +145,18 @@
   "by_rvol_bucket": [
     {
       "bucket": "10x-25x",
-      "trades": 6,
-      "share_pct": 0.375,
+      "trades": 5,
+      "share_pct": 0.3333333333333333,
       "win_rate": 1.0,
-      "tp1_hit_rate": 0.8333333333333334,
-      "avg_net_return": 0.04136089132907524,
-      "total_net_return": 0.24816534797445144,
-      "avg_net_r": 1.6645326036329176
+      "tp1_hit_rate": 0.8,
+      "avg_net_return": 0.040521865279415974,
+      "total_net_return": 0.20260932639707988,
+      "avg_net_r": 1.6329909517405288
     },
     {
       "bucket": "25x-50x",
       "trades": 6,
-      "share_pct": 0.375,
+      "share_pct": 0.4,
       "win_rate": 0.8333333333333334,
       "tp1_hit_rate": 0.8333333333333334,
       "avg_net_return": 0.033546322803093956,
@@ -166,7 +166,7 @@
     {
       "bucket": "50x+",
       "trades": 4,
-      "share_pct": 0.25,
+      "share_pct": 0.26666666666666666,
       "win_rate": 1.0,
       "tp1_hit_rate": 1.0,
       "avg_net_return": 0.04511883691560742,
@@ -178,7 +178,7 @@
     {
       "bucket": "CMLL",
       "trades": 1,
-      "share_pct": 0.0625,
+      "share_pct": 0.06666666666666667,
       "win_rate": 1.0,
       "tp1_hit_rate": 1.0,
       "avg_net_return": 0.07617622738213811,
@@ -188,7 +188,7 @@
     {
       "bucket": "ARROWGREEN",
       "trades": 1,
-      "share_pct": 0.0625,
+      "share_pct": 0.06666666666666667,
       "win_rate": 1.0,
       "tp1_hit_rate": 1.0,
       "avg_net_return": 0.06848401446467968,
@@ -198,7 +198,7 @@
     {
       "bucket": "SPMLINFRA",
       "trades": 1,
-      "share_pct": 0.0625,
+      "share_pct": 0.06666666666666667,
       "win_rate": 1.0,
       "tp1_hit_rate": 1.0,
       "avg_net_return": 0.059596223831504945,
@@ -208,7 +208,7 @@
     {
       "bucket": "SUBROS",
       "trades": 1,
-      "share_pct": 0.0625,
+      "share_pct": 0.06666666666666667,
       "win_rate": 1.0,
       "tp1_hit_rate": 1.0,
       "avg_net_return": 0.057584314406514625,
@@ -218,7 +218,7 @@
     {
       "bucket": "SIGACHI",
       "trades": 1,
-      "share_pct": 0.0625,
+      "share_pct": 0.06666666666666667,
       "win_rate": 1.0,
       "tp1_hit_rate": 1.0,
       "avg_net_return": 0.057444267179622456,
@@ -228,7 +228,7 @@
     {
       "bucket": "NRAIL",
       "trades": 1,
-      "share_pct": 0.0625,
+      "share_pct": 0.06666666666666667,
       "win_rate": 1.0,
       "tp1_hit_rate": 1.0,
       "avg_net_return": 0.055239646200802926,
@@ -238,7 +238,7 @@
     {
       "bucket": "INDNIPPON",
       "trades": 1,
-      "share_pct": 0.0625,
+      "share_pct": 0.06666666666666667,
       "win_rate": 1.0,
       "tp1_hit_rate": 1.0,
       "avg_net_return": 0.04848764594586185,
@@ -246,19 +246,9 @@
       "avg_net_r": 2.072996747021838
     },
     {
-      "bucket": "AVANTEL",
-      "trades": 1,
-      "share_pct": 0.0625,
-      "win_rate": 1.0,
-      "tp1_hit_rate": 1.0,
-      "avg_net_return": 0.04555602157737155,
-      "total_net_return": 0.04555602157737155,
-      "avg_net_r": 1.8222408630948619
-    },
-    {
       "bucket": "JSWCEMENT",
       "trades": 1,
-      "share_pct": 0.0625,
+      "share_pct": 0.06666666666666667,
       "win_rate": 1.0,
       "tp1_hit_rate": 1.0,
       "avg_net_return": 0.038174884334190834,
@@ -268,7 +258,7 @@
     {
       "bucket": "SUVEN",
       "trades": 1,
-      "share_pct": 0.0625,
+      "share_pct": 0.06666666666666667,
       "win_rate": 1.0,
       "tp1_hit_rate": 1.0,
       "avg_net_return": 0.03593103448275862,
@@ -278,7 +268,7 @@
     {
       "bucket": "OAL",
       "trades": 1,
-      "share_pct": 0.0625,
+      "share_pct": 0.06666666666666667,
       "win_rate": 1.0,
       "tp1_hit_rate": 1.0,
       "avg_net_return": 0.03390516952691629,
@@ -288,7 +278,7 @@
     {
       "bucket": "BHARATCOAL",
       "trades": 1,
-      "share_pct": 0.0625,
+      "share_pct": 0.06666666666666667,
       "win_rate": 1.0,
       "tp1_hit_rate": 1.0,
       "avg_net_return": 0.028661990849245957,
@@ -298,7 +288,7 @@
     {
       "bucket": "RPSGVENT",
       "trades": 1,
-      "share_pct": 0.0625,
+      "share_pct": 0.06666666666666667,
       "win_rate": 1.0,
       "tp1_hit_rate": 1.0,
       "avg_net_return": 0.02064189649121126,
@@ -308,7 +298,7 @@
     {
       "bucket": "CENTENKA",
       "trades": 1,
-      "share_pct": 0.0625,
+      "share_pct": 0.06666666666666667,
       "win_rate": 1.0,
       "tp1_hit_rate": 1.0,
       "avg_net_return": 0.011220518244315178,
@@ -318,7 +308,7 @@
     {
       "bucket": "LINDEINDIA",
       "trades": 1,
-      "share_pct": 0.0625,
+      "share_pct": 0.06666666666666667,
       "win_rate": 1.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": 3.165870343657673e-17,
@@ -328,7 +318,7 @@
     {
       "bucket": "OSWALPUMPS",
       "trades": 1,
-      "share_pct": 0.0625,
+      "share_pct": 0.06666666666666667,
       "win_rate": 0.0,
       "tp1_hit_rate": 0.0,
       "avg_net_return": -0.0071852224616894425,
@@ -339,24 +329,14 @@
   "daily_volume_tail": {
     "SIGACHI": [
       {
-        "date": "2026-11-18",
-        "bars": 75,
-        "daily_volume": 877922.0,
-        "day_high": 28.780000686645508,
-        "day_close": 28.200000762939453,
-        "prior_5d_avg": 1643986.4,
-        "prior_20d_avg": 1883470.125,
-        "dry_ratio": 0.8728497352725464
-      },
-      {
         "date": "2026-11-19",
         "bars": 75,
         "daily_volume": 1237357.0,
         "day_high": 28.399999618530273,
         "day_close": 27.6299991607666,
         "prior_5d_avg": 1489970.2,
-        "prior_20d_avg": 1824320.2352941176,
-        "dry_ratio": 0.8167262365314861
+        "prior_20d_avg": 1897685.125,
+        "dry_ratio": 0.7851514354890672
       },
       {
         "date": "2026-11-20",
@@ -365,8 +345,8 @@
         "day_high": 31.639999389648438,
         "day_close": 30.75,
         "prior_5d_avg": 1598252.6,
-        "prior_20d_avg": 1791711.1666666667,
-        "dry_ratio": 0.8920258073590173
+        "prior_20d_avg": 1858842.294117647,
+        "dry_ratio": 0.8598107569736876
       },
       {
         "date": "2026-11-23",
@@ -375,8 +355,8 @@
         "day_high": 31.09000015258789,
         "day_close": 30.09000015258789,
         "prior_5d_avg": 4227791.4,
-        "prior_20d_avg": 2528648.947368421,
-        "dry_ratio": 1.67195664087729
+        "prior_20d_avg": 2632991.5555555555,
+        "dry_ratio": 1.6056988071531986
       },
       {
         "date": "2026-11-25",
@@ -385,8 +365,8 @@
         "day_high": 31.040000915527344,
         "day_close": 30.719999313354492,
         "prior_5d_avg": 4582591.4,
-        "prior_20d_avg": 2578674.35,
-        "dry_ratio": 1.7771113285397981
+        "prior_20d_avg": 2680158.1578947366,
+        "dry_ratio": 1.7098212605481553
       },
       {
         "date": "2026-11-26",
@@ -580,13 +560,23 @@
       },
       {
         "date": "2026-12-23",
-        "bars": 47,
-        "daily_volume": 3142888.0,
+        "bars": 75,
+        "daily_volume": 4187892.0,
         "day_high": 30.989999771118164,
-        "day_close": 29.0,
+        "day_close": 28.34000015258789,
         "prior_5d_avg": 12492356.6,
         "prior_20d_avg": 4032687.1,
         "dry_ratio": 3.0977748310797533
+      },
+      {
+        "date": "2026-12-24",
+        "bars": 75,
+        "daily_volume": 711217.0,
+        "day_high": 28.899999618530273,
+        "day_close": 28.56999969482422,
+        "prior_5d_avg": 13143279.2,
+        "prior_20d_avg": 4079277.75,
+        "dry_ratio": 3.221962319187508
       }
     ]
   }
