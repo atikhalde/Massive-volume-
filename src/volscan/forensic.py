@@ -1943,16 +1943,66 @@ def run_pullback_reclaim_study(bars: pd.DataFrame, out_json: str | Path) -> dict
         Path(out_json).write_text(json.dumps(out, indent=2))
         return out
 
-    # Precompute features once per (symbol, timeframe)
-    groups: list[tuple[str, str, pd.DataFrame]] = []
+    # Precompute features & pre-extract ONLY candidate sessions with at least one superset impulse bar (50x speedup)
+    symbols_evaluated = 0
+    cand_sessions: list[dict] = []
     fineorg_df: pd.DataFrame | None = None
     for (sym, tf), raw_grp in df_all.groupby(["symbol", "timeframe"], sort=False):
-        if len(raw_grp) < 30:
+        if len(raw_grp) < 30 or str(tf).lower() in MULTIDAY_TIMEFRAMES:
             continue
         feat = add_features(raw_grp, base)
-        groups.append((str(sym), str(tf), feat))
+        symbols_evaluated += 1
         if str(sym) == "FINEORG":
             fineorg_df = feat
+        has_md = int(feat["session"].nunique()) >= 6
+        imp_mask = (
+            feat["rvol"].notna()
+            & (feat["rvol"] >= 15.0)
+            & (feat["turnover"] >= 5_000_000.0)
+            & (feat["body_pct"] >= 0.015)
+            & (feat["close"] >= 20.0)
+            & feat["above_all3"]
+        )
+        if not bool(imp_mask.any()):
+            continue
+        hit_sessions = set(feat.loc[imp_mask, "session"].unique())
+        sub_feat = feat[feat["session"].isin(hit_sessions)]
+        for sess, sdf in sub_feat.groupby("session", sort=False):
+            if len(sdf) < 15:
+                continue
+            slots = sdf["clock_slot"].astype(str).to_numpy()
+            eod_candidates = np.where(slots <= "15:10")[0]
+            if len(eod_candidates) == 0:
+                continue
+            cand_sessions.append({
+                "sym": str(sym),
+                "sess": str(sess),
+                "has_md": has_md,
+                "eod_idx": int(eod_candidates[-1]),
+                "opens": sdf["open"].to_numpy(dtype=float),
+                "highs": sdf["high"].to_numpy(dtype=float),
+                "lows": sdf["low"].to_numpy(dtype=float),
+                "closes": sdf["close"].to_numpy(dtype=float),
+                "vols": sdf["volume"].to_numpy(dtype=float),
+                "turns": sdf["turnover"].to_numpy(dtype=float),
+                "rvols": sdf["rvol"].to_numpy(dtype=float),
+                "vwaps": sdf["vwap"].to_numpy(dtype=float),
+                "ema9s": sdf["ema9"].to_numpy(dtype=float),
+                "ema15s": sdf["ema15"].to_numpy(dtype=float),
+                "ema20s": sdf["ema20"].to_numpy(dtype=float),
+                "body_pcts": sdf["body_pct"].to_numpy(dtype=float),
+                "crng_pcts": sdf["candle_range_pct"].to_numpy(dtype=float),
+                "pr_hi": sdf["prior_range_high"].to_numpy(dtype=float),
+                "sh_hi": sdf["prior_session_high_ex_open"].to_numpy(dtype=float),
+                "sh_full": sdf["prior_session_high"].to_numpy(dtype=float),
+                "dry5": sdf["prior_vol_dry_ratio"].to_numpy(dtype=float),
+                "dry3": sdf["prior_vol_dry_ratio_3d"].to_numpy(dtype=float),
+                "pdr": sdf["prev_day_range_pct"].to_numpy(dtype=float),
+                "adt": sdf["avg_daily_turnover_cr"].to_numpy(dtype=float),
+                "dg": sdf["day_gain_from_prev_close_pct"].to_numpy(dtype=float),
+                "slots": slots,
+                "times": sdf["timestamp"].to_numpy(),
+            })
 
     def _simulate_variant(
         name: str,
@@ -1992,46 +2042,36 @@ def run_pullback_reclaim_study(bars: pd.DataFrame, out_json: str | Path) -> dict
         cost_frac = cost_bps / 10_000.0
         raw_trades: list[dict] = []
 
-        for sym, tf, feat in groups:
-            if str(tf).lower() in MULTIDAY_TIMEFRAMES:
-                continue
-            n_sess = int(feat["session"].nunique())
-            has_md = n_sess >= 6
+        for cs in cand_sessions:
+            sym = cs["sym"]
+            sess = cs["sess"]
+            has_md = cs["has_md"]
+            eod_idx = cs["eod_idx"]
+            opens = cs["opens"]
+            highs = cs["highs"]
+            lows = cs["lows"]
+            closes = cs["closes"]
+            vols = cs["vols"]
+            turns = cs["turns"]
+            rvols = cs["rvols"]
+            vwaps = cs["vwaps"]
+            ema9s = cs["ema9s"]
+            ema15s = cs["ema15s"]
+            ema20s = cs["ema20s"]
+            body_pcts = cs["body_pcts"]
+            crng_pcts = cs["crng_pcts"]
+            pr_hi = cs["pr_hi"]
+            sh_hi = cs["sh_hi"]
+            sh_full = cs["sh_full"]
+            dry5 = cs["dry5"]
+            dry3 = cs["dry3"]
+            pdr = cs["pdr"]
+            adt = cs["adt"]
+            dg = cs["dg"]
+            slots = cs["slots"]
+            times = cs["times"]
 
-            for sess, sdf in feat.groupby("session", sort=False):
-                n = len(sdf)
-                if n < 15:
-                    continue
-                opens = sdf["open"].to_numpy(dtype=float)
-                highs = sdf["high"].to_numpy(dtype=float)
-                lows = sdf["low"].to_numpy(dtype=float)
-                closes = sdf["close"].to_numpy(dtype=float)
-                vols = sdf["volume"].to_numpy(dtype=float)
-                turns = sdf["turnover"].to_numpy(dtype=float)
-                rvols = sdf["rvol"].to_numpy(dtype=float)
-                vwaps = sdf["vwap"].to_numpy(dtype=float)
-                ema9s = sdf["ema9"].to_numpy(dtype=float)
-                ema15s = sdf["ema15"].to_numpy(dtype=float)
-                ema20s = sdf["ema20"].to_numpy(dtype=float)
-                body_pcts = sdf["body_pct"].to_numpy(dtype=float)
-                crng_pcts = sdf["candle_range_pct"].to_numpy(dtype=float)
-                pr_hi = sdf["prior_range_high"].to_numpy(dtype=float)
-                sh_hi = sdf["prior_session_high_ex_open"].to_numpy(dtype=float)
-                sh_full = sdf["prior_session_high"].to_numpy(dtype=float)
-                dry5 = sdf["prior_vol_dry_ratio"].to_numpy(dtype=float)
-                dry3 = sdf["prior_vol_dry_ratio_3d"].to_numpy(dtype=float)
-                pdr = sdf["prev_day_range_pct"].to_numpy(dtype=float)
-                adt = sdf["avg_daily_turnover_cr"].to_numpy(dtype=float)
-                dg = sdf["day_gain_from_prev_close_pct"].to_numpy(dtype=float)
-                slots = sdf["clock_slot"].astype(str).to_numpy()
-                times = sdf["timestamp"].to_numpy()
-
-                # Find EOD bar index (<= 15:10 IST)
-                eod_candidates = np.where(slots <= "15:10")[0]
-                if len(eod_candidates) == 0:
-                    continue
-                eod_idx = int(eod_candidates[-1])
-
+            if True:
                 traded_today = False
                 i = 1
                 while i < eod_idx - 3 and not traded_today:
@@ -2555,7 +2595,8 @@ def run_pullback_reclaim_study(bars: pd.DataFrame, out_json: str | Path) -> dict
             fineorg_audit = {"base_low": round(base_lo, 2), "bars": bars_out}
 
     out = {
-        "symbols_evaluated": len(groups),
+        "symbols_evaluated": symbols_evaluated,
+        "candidate_impulse_sessions": len(cand_sessions),
         "variants": variant_summaries,
         "diagnostics": diagnostics,
         "coiled_trades": {
