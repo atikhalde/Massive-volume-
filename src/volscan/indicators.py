@@ -31,8 +31,160 @@ def prepare_bars(bars: pd.DataFrame, timeframe: str | None = None) -> pd.DataFra
     return out.reset_index(drop=True)
 
 
-def add_features(bars: pd.DataFrame, config) -> pd.DataFrame:
-    """Add no-lookahead relative volume, liquidity, candle quality, VWAP, ATR, EMAs & breakout columns."""
+_DAILY_CONTEXT_COLUMNS = (
+    "prev_day_close",
+    "recent_daily_vol",
+    "baseline_daily_vol",
+    "prior_vol_dry_ratio",
+    "prior_vol_dry_ratio_3d",
+    "avg_daily_turnover_cr",
+    "prior_5d_return_pct",
+    "prior_10d_return_pct",
+    "daily_ema10_above_20",
+    "pos_in_20d_range",
+    "prev_day_range_pct",
+)
+
+
+def _session_context_columns(daily_vol: pd.DataFrame, config, group_keys: list[str]) -> pd.DataFrame:
+    """Add completed-prior-session context columns to a per-session table.
+
+    Input rows are one per (group, session) with session_volume / session_turnover /
+    session_high / session_low / session_close already aggregated. Every output value
+    for session S is derived only from sessions < S (all rolled/shifted), so merging
+    it onto session S rows is strictly no-lookahead — including when S's own daily
+    bar is present in the source series.
+    """
+    dry_days = max(1, int(getattr(config, "dry_days", 5)))
+    dry_base_days = max(dry_days + 1, int(getattr(config, "dry_baseline_days", 20)))
+    by_sym_day = daily_vol.groupby(group_keys, sort=False)
+    daily_vol["session_range_pct"] = (
+        (daily_vol["session_high"] - daily_vol["session_low"]) / daily_vol["session_close"].replace(0, np.nan)
+    )
+    daily_vol["prev_day_range_pct"] = by_sym_day["session_range_pct"].shift(1)
+    daily_vol["recent_daily_vol"] = by_sym_day["session_volume"].transform(
+        lambda s: s.shift(1).rolling(dry_days, min_periods=min(2, dry_days)).mean()
+    )
+    daily_vol["recent_3d_daily_vol"] = by_sym_day["session_volume"].transform(
+        lambda s: s.shift(1).rolling(3, min_periods=2).mean()
+    )
+    daily_vol["baseline_daily_vol"] = by_sym_day["session_volume"].transform(
+        lambda s: s.shift(1).rolling(dry_base_days, min_periods=min(5, dry_base_days)).mean()
+    )
+    daily_vol["prior_vol_dry_ratio"] = daily_vol["recent_daily_vol"] / daily_vol["baseline_daily_vol"].replace(0, np.nan)
+    daily_vol["prior_vol_dry_ratio_3d"] = daily_vol["recent_3d_daily_vol"] / daily_vol["baseline_daily_vol"].replace(0, np.nan)
+    daily_vol["avg_daily_turnover_cr"] = (
+        by_sym_day["session_turnover"].transform(
+            lambda s: s.shift(1).rolling(dry_base_days, min_periods=min(5, dry_base_days)).mean()
+        )
+        / 1e7
+    )
+    prev_d_close = by_sym_day["session_close"].shift(1)
+    prev_6d_close = by_sym_day["session_close"].shift(6)
+    prev_11d_close = by_sym_day["session_close"].shift(11)
+    daily_vol["prev_day_close"] = prev_d_close
+    daily_vol["prior_5d_return_pct"] = (prev_d_close - prev_6d_close) / prev_6d_close.replace(0, np.nan)
+    daily_vol["prior_10d_return_pct"] = (prev_d_close - prev_11d_close) / prev_11d_close.replace(0, np.nan)
+    d_ema10 = by_sym_day["session_close"].transform(lambda s: s.shift(1).ewm(span=10, adjust=False).mean())
+    d_ema20 = by_sym_day["session_close"].transform(lambda s: s.shift(1).ewm(span=20, adjust=False).mean())
+    daily_vol["daily_ema10_above_20"] = d_ema10.ge(d_ema20)
+    prior_20d_hi = by_sym_day["session_high"].transform(lambda s: s.shift(1).rolling(20, min_periods=10).max())
+    prior_20d_lo = by_sym_day["session_low"].transform(lambda s: s.shift(1).rolling(20, min_periods=10).min())
+    daily_vol["pos_in_20d_range"] = (prev_d_close - prior_20d_lo) / (prior_20d_hi - prior_20d_lo).replace(0, np.nan)
+    return daily_vol
+
+
+def apply_daily_bars_context(features: pd.DataFrame, daily_bars: pd.DataFrame, config) -> pd.DataFrame:
+    """Overlay live-parity daily context computed from true daily (1d) bars.
+
+    Mirrors the live scanner (live_yahoo.compute_daily_context_from_daily_bars +
+    scanner._apply_daily_context): prev-day range, dryness, avg turnover, prior
+    returns etc. come from the daily series, whose H/L can differ slightly from
+    5m aggregates (auction / sub-5m prints) and flip near-threshold filters.
+    Only (symbol, session) rows present in `daily_bars` with at least one prior
+    completed daily session are overlaid; everything else keeps the values already
+    in `features` (intraday-aggregated), so callers without daily data are unaffected.
+    Also sets `_daily_hist_days` (history gate used by qualify_signals) and recomputes
+    volume-% / day-gain columns when they already exist on precomputed feature frames.
+    """
+    if features is None or len(features) == 0 or daily_bars is None or len(daily_bars) == 0:
+        return features
+    if "session" not in features.columns:
+        return features
+    daily = prepare_bars(daily_bars)
+    if len(daily) == 0:
+        return features
+    daily = daily.copy()
+    daily["session"] = daily["timestamp"].dt.date
+    daily["turnover"] = daily["close"] * daily["volume"]
+    sess = (
+        daily.groupby(["symbol", "session"], sort=False)
+        .agg(
+            session_volume=("volume", "sum"),
+            session_turnover=("turnover", "sum"),
+            session_high=("high", "max"),
+            session_low=("low", "min"),
+            session_close=("close", "last"),
+        )
+        .reset_index()
+        .sort_values(["symbol", "session"], kind="stable")
+        .reset_index(drop=True)
+    )
+    sess = _session_context_columns(sess, config, ["symbol"])
+    sess["_daily_hist_days"] = sess.groupby("symbol", sort=False).cumcount() + 1
+    ctx = sess.set_index(["symbol", "session"])
+
+    out = features.copy()
+    idx = pd.MultiIndex.from_frame(out[["symbol", "session"]])
+    if "prev_day_close" in ctx.columns:
+        has_prior = ctx["prev_day_close"].reindex(idx).notna().to_numpy(dtype=bool)
+    else:
+        has_prior = np.zeros(len(out), dtype=bool)
+    for col in _DAILY_CONTEXT_COLUMNS:
+        if col not in out.columns or col not in ctx.columns:
+            continue
+        reindexed = ctx[col].reindex(idx)
+        if col == "daily_ema10_above_20":
+            vals = pd.to_numeric(reindexed, errors="coerce").to_numpy(dtype=float)
+            mask = has_prior & ~np.isnan(vals)
+            if mask.any():
+                cur = pd.to_numeric(out[col], errors="coerce").fillna(0).to_numpy(dtype=float).copy()
+                cur[mask] = vals[mask]
+                out[col] = cur.astype(bool)
+            continue
+        vals = pd.to_numeric(reindexed, errors="coerce").to_numpy(dtype=float)
+        mask = has_prior & ~np.isnan(vals)
+        if mask.any():
+            cur = pd.to_numeric(out[col], errors="coerce").to_numpy(dtype=float).copy()
+            cur[mask] = vals[mask]
+            out[col] = cur
+    if "_daily_hist_days" in ctx.columns:
+        hist_vals = pd.to_numeric(ctx["_daily_hist_days"].reindex(idx), errors="coerce").to_numpy(dtype=float)
+        if "_daily_hist_days" not in out.columns:
+            out["_daily_hist_days"] = 0
+        cur_hist = pd.to_numeric(out["_daily_hist_days"], errors="coerce").fillna(0).to_numpy(dtype=float).copy()
+        mask_hist = ~np.isnan(hist_vals)
+        if mask_hist.any():
+            cur_hist[mask_hist] = hist_vals[mask_hist]
+            out["_daily_hist_days"] = cur_hist
+    if "bar_vol_pct_of_daily" in out.columns and "baseline_daily_vol" in out.columns:
+        out["bar_vol_pct_of_daily"] = out["volume"] / out["baseline_daily_vol"].replace(0, np.nan)
+    if "bar_vol_pct_of_recent_daily" in out.columns and "recent_daily_vol" in out.columns:
+        out["bar_vol_pct_of_recent_daily"] = out["volume"] / out["recent_daily_vol"].replace(0, np.nan)
+    if "day_gain_from_prev_close_pct" in out.columns and "prev_day_close" in out.columns:
+        out["day_gain_from_prev_close_pct"] = (
+            (out["close"] - out["prev_day_close"]) / out["prev_day_close"].replace(0, np.nan)
+        )
+    return out
+
+
+def add_features(bars: pd.DataFrame, config, *, daily_bars: pd.DataFrame | None = None) -> pd.DataFrame:
+    """Add no-lookahead relative volume, liquidity, candle quality, VWAP, ATR, EMAs & breakout columns.
+
+    When `daily_bars` (true 1d bars) are supplied, the completed-prior-session
+    daily-context columns are overlaid from the daily series for live parity
+    (see apply_daily_bars_context); otherwise they are aggregated from `bars`.
+    """
 
     df = prepare_bars(bars)
     gkeys = ["symbol", "timeframe"]
@@ -72,8 +224,6 @@ def add_features(bars: pd.DataFrame, config) -> pd.DataFrame:
     df["turnover"] = df["close"] * df["volume"]
 
     # No-lookahead prior-days volume dryness, daily turnover tier & 5d pullback context
-    dry_days = max(1, int(getattr(config, "dry_days", 5)))
-    dry_base_days = max(dry_days + 1, int(getattr(config, "dry_baseline_days", 20)))
     daily_vol = (
         df.groupby(["symbol", "timeframe", "session"], sort=False)
         .agg(
@@ -85,62 +235,14 @@ def add_features(bars: pd.DataFrame, config) -> pd.DataFrame:
         )
         .reset_index()
     )
-    by_sym_day = daily_vol.groupby(gkeys, sort=False)
-    daily_vol["session_range_pct"] = (
-        (daily_vol["session_high"] - daily_vol["session_low"]) / daily_vol["session_close"].replace(0, np.nan)
-    )
-    daily_vol["prev_day_range_pct"] = by_sym_day["session_range_pct"].shift(1)
-    daily_vol["recent_daily_vol"] = by_sym_day["session_volume"].transform(
-        lambda s: s.shift(1).rolling(dry_days, min_periods=min(2, dry_days)).mean()
-    )
-    daily_vol["recent_3d_daily_vol"] = by_sym_day["session_volume"].transform(
-        lambda s: s.shift(1).rolling(3, min_periods=2).mean()
-    )
-    daily_vol["baseline_daily_vol"] = by_sym_day["session_volume"].transform(
-        lambda s: s.shift(1).rolling(dry_base_days, min_periods=min(5, dry_base_days)).mean()
-    )
-    daily_vol["prior_vol_dry_ratio"] = daily_vol["recent_daily_vol"] / daily_vol["baseline_daily_vol"].replace(0, np.nan)
-    daily_vol["prior_vol_dry_ratio_3d"] = daily_vol["recent_3d_daily_vol"] / daily_vol["baseline_daily_vol"].replace(0, np.nan)
-    daily_vol["avg_daily_turnover_cr"] = (
-        by_sym_day["session_turnover"].transform(
-            lambda s: s.shift(1).rolling(dry_base_days, min_periods=min(5, dry_base_days)).mean()
-        )
-        / 1e7
-    )
-    prev_d_close = by_sym_day["session_close"].shift(1)
-    prev_6d_close = by_sym_day["session_close"].shift(6)
-    prev_11d_close = by_sym_day["session_close"].shift(11)
-    daily_vol["prev_day_close"] = prev_d_close
-    daily_vol["prior_5d_return_pct"] = (prev_d_close - prev_6d_close) / prev_6d_close.replace(0, np.nan)
-    daily_vol["prior_10d_return_pct"] = (prev_d_close - prev_11d_close) / prev_11d_close.replace(0, np.nan)
-    d_ema10 = by_sym_day["session_close"].transform(lambda s: s.shift(1).ewm(span=10, adjust=False).mean())
-    d_ema20 = by_sym_day["session_close"].transform(lambda s: s.shift(1).ewm(span=20, adjust=False).mean())
-    daily_vol["daily_ema10_above_20"] = d_ema10.ge(d_ema20)
-    prior_20d_hi = by_sym_day["session_high"].transform(lambda s: s.shift(1).rolling(20, min_periods=10).max())
-    prior_20d_lo = by_sym_day["session_low"].transform(lambda s: s.shift(1).rolling(20, min_periods=10).min())
-    daily_vol["pos_in_20d_range"] = (prev_d_close - prior_20d_lo) / (prior_20d_hi - prior_20d_lo).replace(0, np.nan)
+    daily_vol = _session_context_columns(daily_vol, config, gkeys)
     df = df.merge(
-        daily_vol[
-            [
-                "symbol",
-                "timeframe",
-                "session",
-                "prev_day_close",
-                "recent_daily_vol",
-                "baseline_daily_vol",
-                "prior_vol_dry_ratio",
-                "prior_vol_dry_ratio_3d",
-                "avg_daily_turnover_cr",
-                "prior_5d_return_pct",
-                "prior_10d_return_pct",
-                "daily_ema10_above_20",
-                "pos_in_20d_range",
-                "prev_day_range_pct",
-            ]
-        ],
+        daily_vol[["symbol", "timeframe", "session", *_DAILY_CONTEXT_COLUMNS]],
         on=["symbol", "timeframe", "session"],
         how="left",
     )
+    if daily_bars is not None and len(daily_bars) > 0:
+        df = apply_daily_bars_context(df, daily_bars, config)
     by_symbol = df.groupby(gkeys, sort=False, group_keys=False)
     df["bar_vol_pct_of_daily"] = df["volume"] / df["baseline_daily_vol"].replace(0, np.nan)
     df["bar_vol_pct_of_recent_daily"] = df["volume"] / df["recent_daily_vol"].replace(0, np.nan)

@@ -872,3 +872,104 @@ def test_anti_failure_guards_body_to_range_atr_floor_and_core_10d_trend():
 
 
 
+
+def test_daily_bars_give_live_parity_prev_day_range_in_backtest():
+    """True 1d bars must override 5m-aggregated daily context in backtests (live parity).
+
+    Regression for LUXIND 2026-12-29: live fired (prev-day range from Yahoo 1d bars
+    = 2.15%) while the backtest rejected the same candle because its 5m-aggregated
+    prev-day range was 1.89% < 2.0%. With daily bars supplied, the backtest must
+    use the daily-series value; without them (or for symbols missing from the daily
+    file) it must keep the aggregated value. The signal session's own daily bar
+    must never leak into that session's context (no lookahead).
+    """
+    from volscan.indicators import add_features
+
+    base_day = datetime(2026, 12, 1, 9, 15)
+    symbol = "LUXPAR"
+    rows = []
+    # 10 prior sessions: first 5 at 200k/day, next 5 dry at 60k/day.
+    # Last prior session's *5m-aggregated* range is only 1.0% (sluggish).
+    for d in range(10):
+        day_start = base_day + timedelta(days=d)
+        bvol = 10000 if d < 5 else 3000
+        for b in range(20):
+            hi = 100.5 if (d == 9 and b == 10) else 100.2
+            lo = 99.5 if (d == 9 and b == 11) else 99.8
+            rows.append({
+                "timestamp": day_start + timedelta(minutes=5 * b),
+                "symbol": symbol, "timeframe": "5m",
+                "open": 100.0, "high": hi, "low": lo, "close": 100.0, "volume": bvol,
+            })
+    # Signal session: quiet coil, then 2-bar escalation (Early track only, as in
+    # test_prev_day_range_and_dual_track_two_bar_escalation).
+    d11 = base_day + timedelta(days=10)
+    for b in range(16):
+        rows.append({
+            "timestamp": d11 + timedelta(minutes=5 * b),
+            "symbol": symbol, "timeframe": "5m",
+            "open": 100.0, "high": 100.15, "low": 99.85, "close": 100.0, "volume": 1500,
+        })
+    rows.append({
+        "timestamp": d11 + timedelta(minutes=80),
+        "symbol": symbol, "timeframe": "5m",
+        "open": 100.0, "high": 101.2, "low": 99.95, "close": 101.0, "volume": 18000,
+    })
+    rows.append({
+        "timestamp": d11 + timedelta(minutes=85),
+        "symbol": symbol, "timeframe": "5m",
+        "open": 101.0, "high": 103.6, "low": 100.9, "close": 103.4, "volume": 55000,
+    })
+    rows.append({
+        "timestamp": d11 + timedelta(minutes=90),
+        "symbol": symbol, "timeframe": "5m",
+        "open": 103.4, "high": 109.5, "low": 103.2, "close": 109.0, "volume": 30000,
+    })
+    rows.append({
+        "timestamp": d11 + timedelta(minutes=95),
+        "symbol": symbol, "timeframe": "5m",
+        "open": 109.0, "high": 110.0, "low": 108.5, "close": 109.5, "volume": 20000,
+    })
+    intraday = pd.DataFrame(rows)
+
+    def _daily(sym: str) -> pd.DataFrame:
+        drows = []
+        for d in range(11):
+            vol = 200000 if d < 5 else (60000 if d < 10 else 80000)
+            if d == 9:
+                # True daily bar of last prior session: range 3.0% (auction print
+                # present in 1d H/L but absent from the 5m aggregates above).
+                o, h, l, c = 100.0, 101.5, 98.5, 100.0
+            elif d == 10:
+                # Signal session's own daily bar is tight (0.3% range on H/L as
+                # printed up to its close row values) — must not affect its own day.
+                o, h, l, c = 100.0, 100.2, 99.9, 109.5
+            else:
+                o, h, l, c = 100.0, 100.2, 99.8, 100.0
+            drows.append({
+                "timestamp": base_day + timedelta(days=d),
+                "symbol": sym, "timeframe": "1d",
+                "open": o, "high": h, "low": l, "close": c, "volume": vol,
+            })
+        return pd.DataFrame(drows)
+
+    daily = _daily(symbol)
+    cfg = StrategyConfig()
+    signal_session = (base_day + timedelta(days=10)).date()
+
+    # Feature-level: aggregated prev-day range 1.0% vs daily-derived 3.0%.
+    f_agg = add_features(intraday, cfg)
+    assert float(f_agg.loc[f_agg["session"] == signal_session, "prev_day_range_pct"].iloc[0]) == pytest.approx(0.01)
+    f_dly = add_features(intraday, cfg, daily_bars=daily)
+    assert float(f_dly.loc[f_dly["session"] == signal_session, "prev_day_range_pct"].iloc[0]) == pytest.approx(0.03)
+
+    # Backtest-level: rejected without daily bars, trades (Early 2-bar close) with them.
+    t_agg, _ = run_backtest(intraday, cfg)
+    assert len(t_agg) == 0
+    t_dly, _ = run_backtest(intraday, cfg, daily_bars=daily)
+    assert len(t_dly) == 1
+    assert t_dly.iloc[0]["signal_track"] == "early_2bar_close"
+
+    # Fallback: daily file without this symbol keeps aggregated behavior.
+    t_other, _ = run_backtest(intraday, cfg, daily_bars=_daily("OTHER"))
+    assert len(t_other) == 0

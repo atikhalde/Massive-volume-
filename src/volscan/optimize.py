@@ -27,6 +27,7 @@ def run_optimization(
     param_grid: dict[str, list],
     rank_by: str = "expectancy_r",
     min_trades: int = 1,
+    daily_bars: pd.DataFrame | None = None,
 ) -> tuple[pd.DataFrame, StrategyConfig, pd.DataFrame, dict]:
     """Grid-search StrategyConfig parameters and rank combinations for strategy optimization.
 
@@ -39,7 +40,7 @@ def run_optimization(
 
     cleaned_grid = {k: list(v) for k, v in param_grid.items() if v}
     if not cleaned_grid:
-        trades_df, metrics = run_backtest(bars, base_config)
+        trades_df, metrics = run_backtest(bars, base_config, daily_bars=daily_bars)
         row = _summary_row(base_config, metrics)
         res = pd.DataFrame([row])
         res.insert(0, "rank", 1)
@@ -53,7 +54,7 @@ def run_optimization(
     for values in combos:
         overrides = dict(zip(keys, values))
         cfg = replace(base_config, **overrides)
-        _, metrics = run_backtest(bars, cfg)
+        _, metrics = run_backtest(bars, cfg, daily_bars=daily_bars)
         row = _summary_row(cfg, metrics)
         rows.append(row)
         configs.append(cfg)
@@ -72,7 +73,7 @@ def run_optimization(
 
     best_idx = int(results.at[0, "_config_idx"])
     best_config = configs[best_idx]
-    best_trades, best_metrics = run_backtest(bars, best_config)
+    best_trades, best_metrics = run_backtest(bars, best_config, daily_bars=daily_bars)
 
     results = results.drop(columns=["_config_idx", "_meets_min", "_sort_val"])
     results.insert(0, "rank", range(1, len(results) + 1))

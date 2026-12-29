@@ -283,7 +283,8 @@ def cmd_backtest(args) -> int:
     if args.timeframe:
         data = data[data.timeframe.astype(str) == args.timeframe]
     config = config_from_args(args)
-    trades, metrics = run_backtest(data, config)
+    daily_bars = read_csv(args.daily_csv) if getattr(args, "daily_csv", None) else None
+    trades, metrics = run_backtest(data, config, daily_bars=daily_bars)
     outdir = Path(args.out)
     outdir.mkdir(parents=True, exist_ok=True)
     trades_path = outdir / "trades.csv"
@@ -331,12 +332,14 @@ def cmd_optimize(args) -> int:
     if args.trail_ema_grid:
         param_grid["trail_ema_period"] = _parse_int_list(args.trail_ema_grid)
 
+    daily_bars = read_csv(args.daily_csv) if getattr(args, "daily_csv", None) else None
     results_df, best_config, best_trades, best_metrics = run_optimization(
         bars=data,
         base_config=base_config,
         param_grid=param_grid,
         rank_by=args.rank_by,
         min_trades=args.min_trades,
+        daily_bars=daily_bars,
     )
 
     outdir = Path(args.out)
@@ -785,6 +788,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     backtest = sub.add_parser("backtest", help="Backtest completed-bar signals from OHLCV CSV and generate PDF report")
     backtest.add_argument("--csv", required=True)
+    backtest.add_argument(
+        "--daily-csv",
+        default=None,
+        help="Optional 1d OHLCV CSV: daily-context filters (prev-day range, dryness, avg turnover) are computed from true daily bars for exact live-scanner parity instead of 5m-aggregated daily stats",
+    )
     backtest.add_argument("--out", default="runs/backtest")
     backtest.add_argument("--timeframe", default=None)
     backtest.add_argument("--pdf-out", default=None, help="Custom PDF output path (default: <out>/backtest_report.pdf)")
@@ -794,6 +802,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     optimize = sub.add_parser("optimize", help="Grid-search strategy parameters and generate PDF optimization report")
     optimize.add_argument("--csv", required=True)
+    optimize.add_argument(
+        "--daily-csv",
+        default=None,
+        help="Optional 1d OHLCV CSV for live-parity daily-context filters (same as backtest --daily-csv)",
+    )
     optimize.add_argument("--out", default="runs/optimize")
     optimize.add_argument("--timeframe", default=None)
     optimize.add_argument("--rvol-grid", default=None, help="Comma-separated RVOL thresholds, e.g. 2,3,4,5")

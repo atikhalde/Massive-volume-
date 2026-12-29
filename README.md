@@ -144,6 +144,8 @@ Backtest & PDF Report
 volscan backtest --csv data/nse_5m.csv --timeframe 5m --out runs/5m --rvol 3
 ```
 
+Live-parity daily context: the live scanner computes its daily filters (prev-day range, dryness, avg turnover, prior-10d return) from true **1d** bars, whose H/L can differ by a few ticks from 5m aggregates (auction prints) and flip near-threshold signals. Pass `--daily-csv <1d_ohlcv.csv>` (backtest/optimize) to use the same daily series in backtests; without it, daily stats are aggregated from the intraday bars as before. The GitHub `NSE Backtest Engine` workflow auto-downloads ~110 days of 1d bars for backtest/optimize runs on intraday intervals (or use its `daily_csv_path` input with a custom `csv_path`).
+
 Backtest execution rules (all configurable via CLI flags):
 
 - **Entry**: At the **close** of the completed 5-minute massive-volume breakout candle.
