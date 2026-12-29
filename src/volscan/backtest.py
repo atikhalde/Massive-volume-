@@ -6,7 +6,13 @@ import numpy as np
 import pandas as pd
 
 from .config import StrategyConfig, build_bar1_ignition_config, build_early_escalation_config
-from .indicators import MULTIDAY_TIMEFRAMES, add_features, prepare_bars, qualify_signals
+from .indicators import (
+    MULTIDAY_TIMEFRAMES,
+    add_features,
+    apply_daily_bars_context,
+    prepare_bars,
+    qualify_signals,
+)
 from .risk import compute_trade_plan
 
 SESSION_WINDOW_ORDER = [
@@ -362,6 +368,7 @@ def run_backtest(
     config: StrategyConfig | None = None,
     *,
     precomputed_groups: list[tuple[str, str, pd.DataFrame]] | None = None,
+    daily_bars: pd.DataFrame | None = None,
 ) -> tuple[pd.DataFrame, dict]:
     """Backtest completed 5m massive-volume breakout signals.
 
@@ -377,6 +384,11 @@ def run_backtest(
       nor EMA9 trail is hit.
     - One open trade per symbol/timeframe. Conservative stop-first rule if both SL and TP1
       are touched in the same candle. Costs charged as round_trip_cost_bps on return.
+    - Optional `daily_bars` (true 1d bars) overlays the completed-prior-session daily
+      context (prev-day range, dryness, avg turnover, prior returns) exactly as the
+      live scanner's Stage-1 daily context does, instead of deriving it from 5m
+      aggregates — the two can differ by a few ticks (auction/sub-5m prints) and flip
+      near-threshold filters. Without `daily_bars`, behavior is unchanged.
     """
 
     config = config or StrategyConfig()
@@ -398,6 +410,16 @@ def run_backtest(
     trades: list[dict] = []
     daily_volume_tail: dict[str, list[dict]] = {}
 
+    # Optional true-daily (1d) bars for live-parity daily context (prev-day range,
+    # dryness, avg turnover, ...). Sliced per symbol once; add_features overlays
+    # them per session with intraday-aggregated fallback where daily data is absent.
+    daily_by_symbol: dict[str, pd.DataFrame] = {}
+    if daily_bars is not None and len(daily_bars) > 0:
+        _daily_prep = prepare_bars(daily_bars)
+        if len(_daily_prep) > 0:
+            for _sym, _grp in _daily_prep.groupby(_daily_prep["symbol"].astype(str).str.upper(), sort=False):
+                daily_by_symbol[str(_sym)] = _grp
+
     if precomputed_groups is not None:
         unique_syms = len(precomputed_groups)
         group_iter = ((sym, tf, grp, True) for sym, tf, grp in precomputed_groups)
@@ -413,7 +435,15 @@ def run_backtest(
     for symbol, timeframe, raw_group, is_precomputed in group_iter:
         if len(raw_group) < 2:
             continue
-        g = raw_group if is_precomputed else add_features(raw_group, config)
+        _daily_slice = daily_by_symbol.get(str(symbol).upper())
+        if is_precomputed:
+            g = (
+                apply_daily_bars_context(raw_group, _daily_slice, config)
+                if _daily_slice is not None
+                else raw_group
+            )
+        else:
+            g = add_features(raw_group, config, daily_bars=_daily_slice)
         n = len(g)
         if n < 2:
             continue

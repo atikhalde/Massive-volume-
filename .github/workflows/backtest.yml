@@ -45,7 +45,7 @@ on:
           - "anti_failure_sweep"
           - "diagnose_symbol"
       csv_path:
-        description: "Optional repo CSV path (e.g. 5-year 5m broker CSV; skips Yahoo download when set)"
+        description: "Optional repo CSV path (e.g. 5-year 5m broker CSV; skips Yahoo download when set). For live-parity daily context with a custom CSV, also commit a sibling '<name>_1d.csv' 1d file next to it (optional)"
         required: false
         default: ""
         type: string
@@ -224,12 +224,44 @@ jobs:
               --interval "$INPUT_INTERVAL" \
               --out runs/engine/ohlcv.csv
           fi
+          # Live-parity daily context: true 1d bars for prev-day range / dryness /
+          # avg-turnover filters (5m aggregates can differ by auction prints).
+          # NOTE: workflow_dispatch is capped at 25 inputs, so there is intentionally
+          # no separate daily-csv input — custom intraday CSVs pair with a sibling
+          # '<name>_1d.csv' file committed next to csv_path (auto-detected below).
+          DAILY_CSV=""
+          if [ -n "$INPUT_CSV_PATH" ]; then
+            SIBLING_DAILY="${INPUT_CSV_PATH%.csv}_1d.csv"
+            if [ -f "$SIBLING_DAILY" ]; then
+              echo "Using sibling daily CSV for live-parity context: $SIBLING_DAILY"
+              cp "$SIBLING_DAILY" runs/engine/ohlcv_1d.csv
+              DAILY_CSV="runs/engine/ohlcv_1d.csv"
+            fi
+          elif { [ "$INPUT_MODE" = "backtest" ] || [ "$INPUT_MODE" = "optimize" ]; } && [ "$INPUT_INTERVAL" != "1d" ] && [ "$INPUT_INTERVAL" != "1wk" ] && [ "$INPUT_INTERVAL" != "1mo" ]; then
+            echo "Downloading 1d bars for live-parity daily context (~110 days)..."
+            volscan download-yahoo \
+              --tickers "$INPUT_SYMBOLS" \
+              --symbols-file config/symbols.txt \
+              --years 0.3 \
+              --interval 1d \
+              --out runs/engine/ohlcv_1d.csv || echo "Warning: 1d download failed; backtest will fall back to 5m-aggregated daily stats"
+            if [ -f runs/engine/ohlcv_1d.csv ]; then
+              DAILY_CSV="runs/engine/ohlcv_1d.csv"
+            fi
+          fi
+          echo "DAILY_CSV=$DAILY_CSV" >> "$GITHUB_ENV"
+          ls -lh runs/engine/
 
       - name: Run backtest engine & generate PDF report
         run: |
           DRY_FLAG=()
           if [ -n "$INPUT_MAX_PRIOR_VOL_RATIO" ]; then
             DRY_FLAG=(--max-prior-vol-ratio "$INPUT_MAX_PRIOR_VOL_RATIO")
+          fi
+          DAILY_FLAG=()
+          if [ -n "$DAILY_CSV" ] && [ -f "$DAILY_CSV" ]; then
+            echo "Using live-parity daily context from: $DAILY_CSV"
+            DAILY_FLAG=(--daily-csv "$DAILY_CSV")
           fi
           if [ "$INPUT_MODE" = "failed_audit" ]; then
             volscan failed-trade-audit \
@@ -260,6 +292,7 @@ jobs:
               --baseline-mode "$INPUT_BASELINE_MODE" \
               --baseline-bars "$INPUT_BASELINE_BARS" \
               "${DRY_FLAG[@]}" \
+              "${DAILY_FLAG[@]}" \
               --min-turnover "$INPUT_MIN_TURNOVER" \
               --min-body "$INPUT_MIN_BODY" \
               --min-atr-mult "$INPUT_MIN_ATR_MULT" \
@@ -281,6 +314,7 @@ jobs:
               --baseline-mode "$INPUT_BASELINE_MODE" \
               --baseline-bars "$INPUT_BASELINE_BARS" \
               "${DRY_FLAG[@]}" \
+              "${DAILY_FLAG[@]}" \
               --min-turnover "$INPUT_MIN_TURNOVER" \
               --min-body "$INPUT_MIN_BODY" \
               --min-atr-mult "$INPUT_MIN_ATR_MULT" \
