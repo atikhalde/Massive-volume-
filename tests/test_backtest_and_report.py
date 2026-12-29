@@ -973,3 +973,23 @@ def test_daily_bars_give_live_parity_prev_day_range_in_backtest():
     # Fallback: daily file without this symbol keeps aggregated behavior.
     t_other, _ = run_backtest(intraday, cfg, daily_bars=_daily("OTHER"))
     assert len(t_other) == 0
+
+
+def test_backtest_workflow_dispatch_inputs_within_github_limit():
+    """GitHub rejects workflow_dispatch with >25 inputs (the file is exactly at the cap).
+
+    Regression guard: adding a 26th input silently invalidates the whole
+    NSE Backtest Engine workflow (no jobs are created). The live-parity daily
+    context therefore must not add inputs — it auto-downloads 1d bars and pairs
+    custom CSVs with a sibling '<name>_1d.csv' file instead.
+    """
+    import re
+    from pathlib import Path
+
+    text = Path(".github/workflows/backtest.yml").read_text(encoding="utf-8")
+    section = text.split("workflow_dispatch:", 1)[1].split("permissions:", 1)[0]
+    input_names = re.findall(r"^      ([a-z_]+):$", section, flags=re.M)
+    assert 0 < len(input_names) <= 25
+    # Live-parity daily-context wiring must stay present in the workflow.
+    assert "--daily-csv" in text
+    assert "ohlcv_1d.csv" in text

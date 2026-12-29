@@ -45,12 +45,7 @@ on:
           - "anti_failure_sweep"
           - "diagnose_symbol"
       csv_path:
-        description: "Optional repo CSV path (e.g. 5-year 5m broker CSV; skips Yahoo download when set)"
-        required: false
-        default: ""
-        type: string
-      daily_csv_path:
-        description: "Optional repo 1d CSV for live-parity daily context (prev-day range/dryness/turnover from true daily bars). When empty, 1d bars are auto-downloaded for backtest/optimize modes on intraday intervals; set only with csv_path custom intraday CSVs"
+        description: "Optional repo CSV path (e.g. 5-year 5m broker CSV; skips Yahoo download when set). For live-parity daily context with a custom CSV, also commit a sibling '<name>_1d.csv' 1d file next to it (optional)"
         required: false
         default: ""
         type: string
@@ -176,7 +171,6 @@ jobs:
       INPUT_YEARS: ${{ inputs.years || '5' }}
       INPUT_MODE: ${{ inputs.mode || 'backtest' }}
       INPUT_CSV_PATH: ${{ inputs.csv_path || '' }}
-      INPUT_DAILY_CSV_PATH: ${{ inputs.daily_csv_path || '' }}
       INPUT_COMMIT_REPORT: ${{ github.event_name == 'pull_request' && 'false' || (inputs.commit_report != '' && inputs.commit_report || 'true') }}
       INPUT_RVOL: ${{ inputs.rvol || '15.0' }}
       INPUT_BASELINE_MODE: ${{ inputs.baseline_mode || 'sma' }}
@@ -232,12 +226,18 @@ jobs:
           fi
           # Live-parity daily context: true 1d bars for prev-day range / dryness /
           # avg-turnover filters (5m aggregates can differ by auction prints).
+          # NOTE: workflow_dispatch is capped at 25 inputs, so there is intentionally
+          # no separate daily-csv input — custom intraday CSVs pair with a sibling
+          # '<name>_1d.csv' file committed next to csv_path (auto-detected below).
           DAILY_CSV=""
-          if [ -n "$INPUT_DAILY_CSV_PATH" ]; then
-            echo "Using custom daily CSV: $INPUT_DAILY_CSV_PATH"
-            cp "$INPUT_DAILY_CSV_PATH" runs/engine/ohlcv_1d.csv
-            DAILY_CSV="runs/engine/ohlcv_1d.csv"
-          elif [ -z "$INPUT_CSV_PATH" ] && { [ "$INPUT_MODE" = "backtest" ] || [ "$INPUT_MODE" = "optimize" ]; } && [ "$INPUT_INTERVAL" != "1d" ] && [ "$INPUT_INTERVAL" != "1wk" ] && [ "$INPUT_INTERVAL" != "1mo" ]; then
+          if [ -n "$INPUT_CSV_PATH" ]; then
+            SIBLING_DAILY="${INPUT_CSV_PATH%.csv}_1d.csv"
+            if [ -f "$SIBLING_DAILY" ]; then
+              echo "Using sibling daily CSV for live-parity context: $SIBLING_DAILY"
+              cp "$SIBLING_DAILY" runs/engine/ohlcv_1d.csv
+              DAILY_CSV="runs/engine/ohlcv_1d.csv"
+            fi
+          elif { [ "$INPUT_MODE" = "backtest" ] || [ "$INPUT_MODE" = "optimize" ]; } && [ "$INPUT_INTERVAL" != "1d" ] && [ "$INPUT_INTERVAL" != "1wk" ] && [ "$INPUT_INTERVAL" != "1mo" ]; then
             echo "Downloading 1d bars for live-parity daily context (~110 days)..."
             volscan download-yahoo \
               --tickers "$INPUT_SYMBOLS" \
