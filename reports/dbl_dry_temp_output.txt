@@ -1,0 +1,30 @@
+DAILY_CTX ok: True
+1M rows today: 358
+TARGETS (explicit watchlist): ['DBL']
+
+⚡ 1M CUMULATIVE IGNITION BREAKOUT [⚡ 1M CUMULATIVE GRIND IGNITION (ENTER NOW)]
+Symbol: DBL (1m)
+Candle: 2026-12-31 10:41 IST
+Alert Sent: 2026-12-31 21:32:21 IST
+Entry (1m Cumulative Ignition Close): ₹346.00 | Limit Cap: ₹347.21
+Stop Loss: ₹339.53 (1.87%)
+TP1 (1:2): ₹358.94 | BE @ +1R: ₹352.47
+Exit Plan: Move SL->BE @ +1R | After TP1 trail runner | 15:10 EOD (1m ignition — additional alert)
+RVOL: 24.5x | Turn: ₹0.18Cr | ATR: 3.4x | B/R: 71%
+VWAP: ₹341.68 (+1.26%) | Dry: 0.53x | 5mVol/5dDay: 6%
+Chart: https://www.tradingview.com/chart/?symbol=NSE:DBL
+Alert delay after 1m candle close: 39021.3s
+Alert only—not an order or a recommendation.
+
+=== LIVE-PATH DRY FIRED (agg+conf+cum) ===
+ignition_1m_cum_close 2026-12-31 10:41:00 entry 346.0 sl 339.53 tp1 358.94
+session_ignition_1m_alerts_fired: 1
+session_alerts_fired (5m cap counter): 0
+=== DIRECT scan_bars CANDIDATES (all 1m modes) ===
+ignition_1m_cum_close 2026-12-31 10:41:00 entry 346.0 sl 339.53 tp1 358.94
+ignition_1m_cum_close 2026-12-31 10:44:00 entry 349.95 sl 341.2 tp1 367.45
+ignition_1m_cum_close 2026-12-31 10:45:00 entry 355.55 sl 346.66 tp1 373.33
+ignition_1m_cum_close 2026-12-31 11:57:00 entry 372.2 sl 363.83 tp1 388.95
+=== 5M scan_once SMOKE (patched yfinance branch) ===
+scan_once_5m fired: [] pending: []
+=== DONE ===
