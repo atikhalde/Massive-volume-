@@ -563,6 +563,7 @@ class YahooLiveScanner:
         self._ignition_1m_threads: list[threading.Thread] = []
         self._ignition_1m_cursor: int = 0  # rotation offset for ALL-mode eligible sweep
         self._ctx_fetch_attempted: set[str] = set()  # symbols with a lazy daily-ctx retry this session
+        self._ignition_1m_seen_through: dict[str, pd.Timestamp] = {}  # per-symbol 1m catch-up cursor (latest bar processed)
         self.ignition_1m_rotate_slice: int = 80  # non-hot eligible symbols scanned per 1m poll (ALL mode)
         self._ignition_1m_hot_cursor: int = 0  # rotation offset for capped hot scans
         self.ignition_1m_hot_max_scan: int = 150  # hot symbols scanned per poll before hot rotation kicks in
@@ -707,6 +708,7 @@ class YahooLiveScanner:
         self._ignition_1m_cursor = 0
         self._ignition_1m_hot_cursor = 0
         self._ctx_fetch_attempted.clear()
+        self._ignition_1m_seen_through.clear()
         self.pullback_watch_symbols.clear()
         if self.pullback_reclaim_alerts:
             for sym, buf in new_buffers.items():
@@ -1106,12 +1108,13 @@ class YahooLiveScanner:
         features = compute_live_features(merged, self.config, daily_context=daily_ctx)
 
         latest_ts = pd.Timestamp(merged["timestamp"].iloc[-1]).to_pydatetime()
+        prev_seen = self._ignition_1m_seen_through.get(sym)
         if self.ignition_1m_aggressive or self.ignition_1m_cum:
-            # Recent-window scan (ignition within the last 3 completed bars) so a
-            # lagging Yahoo poll can never skip the ignition bar: the alert still
-            # fires (isolated dedupe caps it at 1/day/track) with its true latency
-            # printed, instead of being missed entirely. The cumulative-grind
-            # track (ignition_1m_cum_close) rides the same scan/dispatch path.
+            # Catch-up dispatch so a lagging poll / rotation gap can never skip
+            # the ignition bar: bars arriving since this symbol's previous visit
+            # are always offered (isolated dedupe caps it at 1/day/track) with
+            # true latency printed. The cumulative-grind track
+            # (ignition_1m_cum_close) rides the same scan/dispatch path.
             agg_sigs = scan_bars(
                 merged,
                 self.config,
@@ -1127,7 +1130,15 @@ class YahooLiveScanner:
             for sig in agg_sigs:
                 if sig.track not in ("ignition_1m_close", "ignition_1m_cum_close"):
                     continue
-                if sig.timestamp < latest_ts - timedelta(minutes=3):
+                if prev_seen is not None:
+                    # Revisited symbol: only bars newer than the previous visit
+                    # are fresh (a fixed recency window would permanently
+                    # discard ignitions from a ~15-min rotation gap).
+                    if pd.Timestamp(sig.timestamp) <= prev_seen:
+                        continue
+                elif sig.timestamp < latest_ts - timedelta(minutes=10):
+                    # First visit today (or --once): bounded recency window so a
+                    # stale all-day frame cannot blast hours-old ignitions.
                     continue
                 boundary = sig.timestamp + timedelta(minutes=1)
                 if self._dispatch_ignition_1m_alert(sig, boundary_ist=boundary):
@@ -1148,14 +1159,21 @@ class YahooLiveScanner:
             for setup in conf_sigs:
                 if setup.track != "ignition_1m_confirm_high":
                     continue
-                if setup.timestamp < latest_ts - timedelta(minutes=10):
+                if prev_seen is None and setup.timestamp < latest_ts - timedelta(minutes=10):
                     continue
                 triggered = self._find_1m_confirm_trigger(merged, setup)
                 if triggered is None:
                     continue
+                if prev_seen is not None and pd.Timestamp(triggered.timestamp) <= prev_seen:
+                    continue
                 boundary = triggered.timestamp + timedelta(minutes=1)
                 if self._dispatch_ignition_1m_alert(triggered, boundary_ist=boundary):
                     fired.append(triggered)
+
+        # Advance the catch-up cursor only after successful processing: if a
+        # section above raised, the next visit re-offers the same bars (dedupe
+        # suppresses repeats) instead of skipping them permanently.
+        self._ignition_1m_seen_through[sym] = pd.Timestamp(latest_ts)
 
     def scan_ignition_1m_once(
         self,

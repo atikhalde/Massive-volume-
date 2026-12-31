@@ -707,3 +707,85 @@ def test_1m_targets_hot_cap_rotation(tmp_path: Path):
     _f2, t2 = scanner.scan_ignition_1m_once()
     assert len(t1) == 3 and len(t2) == 3
     assert set(t1).isdisjoint(set(t2))
+
+
+def _cum_grind_df_with_quiet_tail() -> tuple[pd.DataFrame, dict, pd.Timestamp]:
+    """Grind session extended with quiet flat bars to 11:35, so the cumulative
+    ignition bar sits ~50 min behind the latest bar (far outside any recency
+    window) — simulates a cold symbol revisited after a long rotation gap."""
+    grind, _full, ctx = _make_1m_grind_session()
+    _df_ign, _df_full, coil, _c = _make_1m_coil_session()
+    df = pd.concat([coil, grind], ignore_index=True)
+    sigs = scan_bars(df, StrategyConfig(), daily_context=ctx, ignition_1m_cum=True)
+    cum = [s for s in sigs if s.track == "ignition_1m_cum_close"]
+    assert cum, "fixture must produce a cumulative ignition"
+    sig_ts = pd.Timestamp(cum[0].timestamp)
+    last = df.iloc[-1]
+    tail_rows = []
+    ts = pd.Timestamp(last["timestamp"]) + pd.Timedelta(minutes=1)
+    end = pd.Timestamp("2026-12-31 11:35")
+    while ts <= end:
+        row = last.to_dict()
+        row["timestamp"] = ts
+        row["open"] = row["high"] = row["low"] = row["close"] = float(last["close"])
+        row["volume"] = 100
+        tail_rows.append(row)
+        ts += pd.Timedelta(minutes=1)
+    ext = pd.concat([df, pd.DataFrame(tail_rows)], ignore_index=True)
+    return ext, ctx, sig_ts
+
+
+def _make_cum_live_scanner(tmp_path: Path, df: pd.DataFrame, ctx: dict, name: str):
+    from volscan.live_yahoo import YahooLiveScanner
+
+    scanner = YahooLiveScanner(
+        config=StrategyConfig(),
+        symbols=["IGN1M"],
+        notifier=None,
+        dry_run=True,
+        fetcher=lambda s, interval="1m", range_str="1d", timeout=5.0: (df, None),
+        clock=lambda: datetime(2026, 12, 31, 11, 36, 30),
+        state_path=tmp_path / f"{name}_seen.json",
+        alert_log_path=tmp_path / f"{name}_alerts.jsonl",
+        ignition_1m_cum=True,
+    )
+    scanner.daily_contexts = {"IGN1M": ctx}
+    return scanner
+
+
+def test_1m_catchup_fires_after_rotation_gap(tmp_path: Path):
+    """A symbol revisited after a long gap still fires its ignition: bars that
+    arrived since the previous visit are always offered (seen-through cursor),
+    instead of being discarded by a fixed recency window."""
+    ext, ctx, sig_ts = _cum_grind_df_with_quiet_tail()
+    scanner = _make_cum_live_scanner(tmp_path, ext, ctx, "catchup")
+
+    head = ext[ext["timestamp"] <= sig_ts - pd.Timedelta(minutes=2)].copy()
+    head_latest = pd.Timestamp(head["timestamp"].iloc[-1])
+    fired1: list = []
+    scanner._process_1m_symbol_bars(
+        "IGN1M", head, head_latest.to_pydatetime() + timedelta(seconds=90), fired1
+    )
+    assert fired1 == []
+
+    ext_latest = pd.Timestamp(ext["timestamp"].iloc[-1])
+    assert ext_latest - sig_ts > timedelta(minutes=30)  # outside any fixed window
+    fired2: list = []
+    scanner._process_1m_symbol_bars(
+        "IGN1M", ext, ext_latest.to_pydatetime() + timedelta(seconds=90), fired2
+    )
+    assert [s.track for s in fired2] == ["ignition_1m_cum_close"]
+    assert pd.Timestamp(fired2[0].timestamp) == sig_ts
+
+
+def test_1m_first_visit_window_skips_stale_ignition(tmp_path: Path):
+    """First visit of the day (or --once) keeps a bounded recency window: an
+    ignition ~50 min behind the latest bar does NOT blast on first sight."""
+    ext, ctx, sig_ts = _cum_grind_df_with_quiet_tail()
+    scanner = _make_cum_live_scanner(tmp_path, ext, ctx, "firstvisit")
+    ext_latest = pd.Timestamp(ext["timestamp"].iloc[-1])
+    fired: list = []
+    scanner._process_1m_symbol_bars(
+        "IGN1M", ext, ext_latest.to_pydatetime() + timedelta(seconds=90), fired
+    )
+    assert fired == []
