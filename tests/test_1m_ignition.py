@@ -615,3 +615,48 @@ def test_cum_vol_share_falls_back_to_baseline_daily_vol():
     })
     out = add_cumulative_ignition_columns(feats.copy(), StrategyConfig())
     assert out["cum_vol_share"].iloc[-1] == pytest.approx(0.6)
+
+
+def test_cli_help_does_not_crash():
+    """Regression: a literal '%' in an argparse help string crashes --help
+    (argparse %-formats help text). Every subcommand help must render."""
+    from volscan.cli import build_parser
+
+    parser = build_parser()
+    for argv in (["--help"], ["live-yahoo", "--help"], ["backtest", "--help"], ["live", "--help"], ["optimize", "--help"]):
+        with pytest.raises(SystemExit) as excinfo:
+            parser.parse_args(argv)
+        assert excinfo.value.code == 0
+
+
+def test_live_1m_lazy_daily_ctx_fill_recovers_cum_alert(tmp_path: Path):
+    """If the startup daily fetch failed for a symbol (no ctx), the 1m path
+    retries once lazily and the cumulative alert still fires."""
+    from volscan.live_yahoo import YahooLiveScanner
+
+    grind, _full, _ctx = _make_1m_grind_session()
+    _df_ign, _df_full, coil, _c = _make_1m_coil_session()
+    df = pd.concat([coil, grind], ignore_index=True)
+    daily = _make_daily_bars()
+
+    def fake_batch(symbols, interval="1d", period="2mo"):
+        assert interval == "1d"
+        return {"IGN1M": daily}
+
+    scanner = YahooLiveScanner(
+        config=StrategyConfig(),
+        symbols=["IGN1M"],
+        notifier=None,
+        dry_run=True,
+        fetcher=lambda s, interval="1m", range_str="1d", timeout=5.0: (df, None),
+        batch_fetcher=fake_batch,
+        clock=lambda: datetime(2026, 12, 31, 10, 48, 30),
+        state_path=tmp_path / "lazy_seen.json",
+        alert_log_path=tmp_path / "lazy_alerts.jsonl",
+        ignition_1m_cum=True,
+    )
+    assert scanner.daily_contexts.get("IGN1M") is None  # startup fetch "failed"
+    fired: list = []
+    scanner._process_1m_symbol_bars("IGN1M", df, datetime(2026, 12, 31, 10, 48, 30), fired)
+    assert "IGN1M" in scanner.daily_contexts  # lazily filled
+    assert [s.track for s in fired] == ["ignition_1m_cum_close"]
