@@ -28,8 +28,8 @@ jobs:
         run: pip install -e '.[yahoo]'
       - name: Dry replay of today's DBL 1m session through the live 1m ignition path
         run: |
-          mkdir -p runs
-          python - <<'PY' 2>&1 | tee runs/dbl_dry_output.txt
+          mkdir -p reports
+          python - <<'PY' 2>&1 | tee reports/dbl_dry_temp_output.txt
           from datetime import datetime, timedelta
           import traceback
           import pandas as pd
@@ -88,7 +88,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add runs/dbl_dry_output.txt
+          git add -f reports/dbl_dry_temp_output.txt
           if ! git diff --cached --quiet; then
             git commit -m "TEMP: DBL dry-test output [skip ci]"
             git push origin "HEAD:${GITHUB_REF_NAME}"
