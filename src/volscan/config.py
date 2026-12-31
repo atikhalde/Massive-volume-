@@ -28,6 +28,14 @@ class StrategyConfig:
     enable_bar1_ignition: bool = False                    # Optional Track 0: 1st accumulation candle emerging out of tight coil (enabled live by default)
     enable_1m_ignition_aggressive: bool = False           # Optional ADDITIONAL alert: 1m ignition-candle CLOSE entry (1m bars only; original 5m tracks untouched)
     enable_1m_ignition_confirmed: bool = False            # Optional ADDITIONAL alert: 1m ignition + NEXT-1m high-break confirmation (1m bars only; original 5m tracks untouched)
+    enable_1m_ignition_cum: bool = False                  # Optional ADDITIONAL alert: 1m CUMULATIVE (multi-bar grind) ignition at detection-bar CLOSE (1m bars only; original 5m tracks untouched)
+    cum_window_bars: int = 6                              # Cumulative ignition: rolling window (1m bars) for gain/volume/turnover aggregation
+    cum_coil_lookback_bars: int = 12                      # Cumulative ignition: quiet-coil bars immediately before the window
+    cum_min_gain_pct: float = 0.018                       # Cumulative ignition: close >= window-low * (1 + this)  (e.g. 0.018 = +1.8%)
+    cum_min_vol_share: float = 0.08                       # Cumulative ignition: window volume >= X * recent (5d avg) daily volume
+    cum_min_turnover: float = 3_000_000.0                 # Cumulative ignition: window turnover >= ₹30L
+    coil_max_range_pct: float = 0.012                     # Cumulative ignition: pre-window coil range <= 1.2%
+    cum_dayhigh_buffer_pct: float = 0.003                 # Cumulative ignition: close > prior session high * (1 + this)
     dry_override_min_rvol: float | None = None            # Optional News/Monster Reversal Override: bypass dry_ratio when RVOL >= X AND Turnover >= Y
     dry_override_min_turnover: float | None = None        # Optional News/Monster Reversal Override min rupee turnover (e.g. 50_000_000 = ₹5 Cr)
     dry_override_max_ratio: float | None = None           # Optional upper cap on dry_ratio even under override (e.g. 2.0x)
@@ -227,6 +235,59 @@ def build_1m_ignition_config(base: StrategyConfig, entry_mode: str = "close") ->
         min_bar_vol_pct_of_recent_daily=0.05,
         enable_1m_ignition_aggressive=False,
         enable_1m_ignition_confirmed=False,
+        enable_1m_ignition_cum=False,
+    )
+
+
+def build_1m_cumulative_ignition_config(base: StrategyConfig) -> StrategyConfig:
+    """Build the ADDITIONAL 1m CUMULATIVE ignition config (multi-bar "grind" pattern).
+
+    Some breakouts do not print one explosive 1m bar: price grinds up over
+    3-6 one-minute bars out of a dead-quiet coil (e.g. DBL on 2026-12-31:
+    +0.5%/+0.5%/+0.1%/+0.1%/+1.1%/+1.0% bodies from 10:40-10:45, each bar too
+    small for the single-bar ignition gates, yet +1.9% cumulative in 3 bars).
+    The single-bar tracks therefore systematically miss this pattern until the
+    5m signal fires much higher.
+
+    This track instead aggregates the rolling ``cum_window_bars`` window
+    (see ``add_cumulative_ignition_columns`` / ``cumulative_ignition_mask``):
+    - Cumulative gain >= ``cum_min_gain_pct`` off the window low, cumulative
+      volume >= ``cum_min_vol_share`` of recent daily volume, cumulative
+      turnover >= ``cum_min_turnover``, after a quiet coil (pre-window range
+      <= ``coil_max_range_pct``) and a fresh session-high break.
+    - Entry at the detection-bar CLOSE; stop anchored at the WINDOW low
+      (structural coil base, wider than the detection bar's own low).
+    - Anti-chase relaxed vs single-bar ignition: VWAP extension <= +3.5%
+      (grinds legitimately extend VWAP before volume confirms), no
+      first-cross bar-count limit (the grind IS the confirmation), structural
+      risk cap 4.5%.
+
+    All other Bar-1-derived daily gates (dryness min(3d,5d) <= 0.65, prev-day
+    range >= 2%, avg-turnover bounds, entry window/lunch) are inherited.
+    Evaluates ONLY on 1m bars; OFF by default in library/backtest.
+    """
+
+    return replace(
+        build_1m_ignition_config(base, entry_mode="close"),
+        entry_mode="close",
+        enable_1m_ignition_cum=False,
+        # Single-bar gates are replaced by the cumulative mask; keep only
+        # sanity floors so one wild bar cannot qualify alone.
+        rvol_threshold=2.0,
+        min_turnover=0.0,
+        min_body_pct=0.0,
+        min_body_to_range=0.0,
+        min_close_pos=0.50,
+        min_atr_mult=1.0,
+        min_prior_atr_pct=None,
+        min_bar_vol_pct_of_recent_daily=0.0,
+        max_coil_spread_pct=None,
+        require_first_cross_all3=False,
+        require_session_high_break=False,  # enforced (0.3% buffer) in cumulative_ignition_mask
+        breakout_buffer_pct=0.003,
+        max_vwap_ext_pct=0.035,
+        min_risk_pct=0.003,
+        max_risk_pct=0.045,
     )
 
 

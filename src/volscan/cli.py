@@ -68,6 +68,7 @@ def config_from_args(args) -> StrategyConfig:
         enable_bar1_ignition=bool(args.bar1_ignition),
         enable_1m_ignition_aggressive=bool(getattr(args, "ignition_1m_aggressive", False)),
         enable_1m_ignition_confirmed=bool(getattr(args, "ignition_1m_confirmed", False)),
+        enable_1m_ignition_cum=bool(getattr(args, "ignition_1m_cum", False)),
         entry_start_time=args.entry_start or None,
         entry_end_time=args.entry_end or None,
         skip_lunch_window=not args.include_lunch,
@@ -149,6 +150,7 @@ def add_strategy_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--bar1-ignition", action="store_true", help="Enable Track 0 (Bar-1 Accumulation Ignition on 1st candle out of tight coil, VWAP <= 2.5%%)")
     parser.add_argument("--1m-ignition-aggressive", dest="ignition_1m_aggressive", action="store_true", help="ADDITIONAL alert: enter at the 1m ignition-candle CLOSE (1m bars only; original 5m tracks & daily cap untouched; live-yahoo ON by default)")
     parser.add_argument("--1m-ignition-confirmed", dest="ignition_1m_confirmed", action="store_true", help="ADDITIONAL alert: enter only when the NEXT 1m bar breaks the ignition high (1m bars only; original 5m tracks & daily cap untouched; live-yahoo ON by default)")
+    parser.add_argument("--1m-ignition-cum", dest="ignition_1m_cum", action="store_true", help="ADDITIONAL alert: enter at detection-bar CLOSE when the last 6x1m bars cumulatively gain >=1.8% off the coil low on >=8% of recent daily volume after a quiet coil (multi-bar 'grind' ignition, 1m bars only; original 5m tracks & daily cap untouched; live-yahoo ON by default)")
     parser.add_argument("--session-high-buffer", type=float, default=None, help="Optional Day High breakout buffer %% (default None = uses --breakout-buffer)")
     parser.add_argument("--max-day-high-ext", type=float, default=0.0, help="Optional max close extension above prior Day High %% (default 0 = disabled)")
     parser.add_argument("--entry-start", default="10:00", help="Earliest intraday entry HH:MM IST (default 10:00; empty to disable)")
@@ -719,12 +721,13 @@ def cmd_live(args) -> int:
     return 0
 
 
-def live_1m_ignition_enabled(args) -> tuple[bool, bool]:
+def live_1m_ignition_enabled(args) -> tuple[bool, bool, bool]:
     """Resolve ADDITIONAL 1m ignition alerts for the live-yahoo session.
 
-    ON by default (both aggressive + confirmed) so every live session automatically
-    runs: Track A (Early) -> Track B (Core) -> 1m Aggressive -> 1m Confirmed.
-    Opt out per-mode with --no-1m-ignition-aggressive / --no-1m-ignition-confirmed.
+    ON by default (aggressive + confirmed + cumulative-grind) so every live session
+    automatically runs: Track A (Early) -> Track B (Core) -> 1m Aggressive ->
+    1m Confirmed -> 1m Cumulative. Opt out per-mode with
+    --no-1m-ignition-aggressive / --no-1m-ignition-confirmed / --no-1m-ignition-cum.
     (Backtest/generic-live remain opt-in via --1m-ignition-* flags.)
     """
 
@@ -734,7 +737,10 @@ def live_1m_ignition_enabled(args) -> tuple[bool, bool]:
     conf = bool(getattr(args, "ignition_1m_confirmed", False)) or not bool(
         getattr(args, "no_ignition_1m_confirmed", False)
     )
-    return agg, conf
+    cum = bool(getattr(args, "ignition_1m_cum", False)) or not bool(
+        getattr(args, "no_ignition_1m_cum", False)
+    )
+    return agg, conf, cum
 
 
 def cmd_live_yahoo(args) -> int:
@@ -764,7 +770,7 @@ def cmd_live_yahoo(args) -> int:
             if s.strip() and not s.strip().startswith("#")
         ]
 
-    _ign_agg, _ign_conf = live_1m_ignition_enabled(args)
+    _ign_agg, _ign_conf, _ign_cum = live_1m_ignition_enabled(args)
     scanner = YahooLiveScanner(
         config=config,
         symbols=explicit_symbols,
@@ -777,6 +783,7 @@ def cmd_live_yahoo(args) -> int:
         bar1_ignition=bool(getattr(args, "bar1_ignition", False)) and (not bool(getattr(args, "no_bar1_ignition", False))),
         ignition_1m_aggressive=_ign_agg,
         ignition_1m_confirmed=_ign_conf,
+        ignition_1m_cum=_ign_cum,
         pullback_reclaim_alerts=not bool(getattr(args, "no_pullback_reclaim_alerts", False)),
         min_forming_elapsed_s=args.intrabar_min_elapsed,
         prefilter=not args.no_prefilter,
@@ -967,6 +974,7 @@ def build_parser() -> argparse.ArgumentParser:
     ly.add_argument("--no-bar1-ignition", action="store_true", help="Disable Bar-1 Accumulation Ignition alerts on the 1st running candle out of a tight coil")
     ly.add_argument("--no-1m-ignition-aggressive", dest="no_ignition_1m_aggressive", action="store_true", help="Disable the ADDITIONAL 1m aggressive ignition-close alerts (ON by default in live-yahoo sessions)")
     ly.add_argument("--no-1m-ignition-confirmed", dest="no_ignition_1m_confirmed", action="store_true", help="Disable the ADDITIONAL 1m confirmed next-1m-high-break alerts (ON by default in live-yahoo sessions)")
+    ly.add_argument("--no-1m-ignition-cum", dest="no_ignition_1m_cum", action="store_true", help="Disable the ADDITIONAL 1m cumulative-grind ignition alerts (ON by default in live-yahoo sessions)")
     ly.add_argument(
         "--pullback-reclaim-alerts",
         action="store_true",

@@ -496,6 +496,7 @@ class YahooLiveScanner:
         bar1_ignition: bool = False,
         ignition_1m_aggressive: bool = False,
         ignition_1m_confirmed: bool = False,
+        ignition_1m_cum: bool = False,
         pullback_reclaim_alerts: bool = True,
         intrabar_offsets_s: tuple[float, ...] = (45.0, 95.0, 145.0, 195.0, 245.0, 285.0),
         min_forming_elapsed_s: float = 45.0,
@@ -526,6 +527,9 @@ class YahooLiveScanner:
         )
         self.ignition_1m_confirmed = bool(ignition_1m_confirmed) or bool(
             getattr(self.config, "enable_1m_ignition_confirmed", False)
+        )
+        self.ignition_1m_cum = bool(ignition_1m_cum) or bool(
+            getattr(self.config, "enable_1m_ignition_cum", False)
         )
         self.pullback_reclaim_alerts = bool(pullback_reclaim_alerts)
         self.intrabar_offsets_s = tuple(sorted(float(x) for x in intrabar_offsets_s if 10.0 <= float(x) <= 295.0))
@@ -1072,24 +1076,26 @@ class YahooLiveScanner:
         features = compute_live_features(merged, self.config, daily_context=daily_ctx)
 
         latest_ts = pd.Timestamp(merged["timestamp"].iloc[-1]).to_pydatetime()
-        if self.ignition_1m_aggressive:
+        if self.ignition_1m_aggressive or self.ignition_1m_cum:
             # Recent-window scan (ignition within the last 3 completed bars) so a
             # lagging Yahoo poll can never skip the ignition bar: the alert still
             # fires (isolated dedupe caps it at 1/day/track) with its true latency
-            # printed, instead of being missed entirely.
+            # printed, instead of being missed entirely. The cumulative-grind
+            # track (ignition_1m_cum_close) rides the same scan/dispatch path.
             agg_sigs = scan_bars(
                 merged,
                 self.config,
                 daily_context=daily_ctx,
                 precomputed_features=features,
                 is_forming=False,
-                ignition_1m_aggressive=True,
+                ignition_1m_aggressive=self.ignition_1m_aggressive,
                 ignition_1m_confirmed=False,
+                ignition_1m_cum=self.ignition_1m_cum,
                 tick_size=tick_size,
                 security_id=security_id,
             )
             for sig in agg_sigs:
-                if sig.track != "ignition_1m_close":
+                if sig.track not in ("ignition_1m_close", "ignition_1m_cum_close"):
                     continue
                 if sig.timestamp < latest_ts - timedelta(minutes=3):
                     continue
@@ -1105,6 +1111,7 @@ class YahooLiveScanner:
                 precomputed_features=features,
                 ignition_1m_aggressive=False,
                 ignition_1m_confirmed=True,
+                ignition_1m_cum=False,
                 tick_size=tick_size,
                 security_id=security_id,
             )
@@ -1127,7 +1134,7 @@ class YahooLiveScanner:
         """One 1m polling pass over hot symbols (or the explicit watchlist when no
         symbol has been promoted hot yet). Returns (fired_signals, target_symbols)."""
 
-        if not (self.ignition_1m_aggressive or self.ignition_1m_confirmed):
+        if not (self.ignition_1m_aggressive or self.ignition_1m_confirmed or self.ignition_1m_cum):
             return [], []
         if symbols:
             targets = list(symbols)
@@ -1412,6 +1419,8 @@ class YahooLiveScanner:
             _ign_parts.append("1m Aggressive Close")
         if self.ignition_1m_confirmed:
             _ign_parts.append("1m Confirmed Next-High")
+        if self.ignition_1m_cum:
+            _ign_parts.append("1m Cumulative Grind")
         ign_note = f" + {' + '.join(_ign_parts)} [ADDITIONAL, cap-isolated]" if _ign_parts else ""
         pb_note = " + 2nd-Chance Pullback Watch/Reclaim [INFO VP12]" if self.pullback_reclaim_alerts else ""
         startup_msg = (
@@ -1428,7 +1437,7 @@ class YahooLiveScanner:
             self.notifier.send_async(startup_msg)
 
         # ADDITIONAL 1m ignition polling thread (opt-in only; original 5m loop untouched)
-        if self.ignition_1m_aggressive or self.ignition_1m_confirmed:
+        if self.ignition_1m_aggressive or self.ignition_1m_confirmed or self.ignition_1m_cum:
             t_ign = threading.Thread(
                 target=self._run_ignition_1m_loop,
                 daemon=True,
