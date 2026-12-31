@@ -1,0 +1,75 @@
+name: DBL Dry Test (temporary)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dry-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TZ: Asia/Kolkata
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Install volscan with yfinance support
+        run: pip install -e '.[yahoo]'
+      - name: Dry replay of today's DBL 1m session through the live 1m ignition path
+        run: |
+          python - <<'PY'
+          from datetime import datetime, timedelta
+          import pandas as pd
+          from volscan.config import StrategyConfig
+          from volscan.live_yahoo import (
+              YahooLiveScanner, fetch_yfinance_batch,
+              compute_daily_context_from_daily_bars, now_ist,
+          )
+          from volscan.scanner import scan_bars
+
+          sym = "DBL"
+          today = now_ist().date()
+          cfg = StrategyConfig()
+
+          daily = fetch_yfinance_batch([sym], interval="1d", period="3mo").get(sym)
+          print("DAILY rows:", None if daily is None else len(daily))
+          ctx = compute_daily_context_from_daily_bars(daily, today, cfg) if daily is not None else None
+          print("DAILY_CTX:", ctx)
+
+          frame = fetch_yfinance_batch([sym], interval="1m", period="5d").get(sym)
+          print("1M rows (5d):", None if frame is None else len(frame))
+          df = frame[frame["timestamp"].dt.date == today].copy() if frame is not None else frame
+          print("1M rows today:", None if df is None else len(df))
+          print(df[(df["timestamp"] >= "2026-12-31 10:35") & (df["timestamp"] <= "2026-12-31 11:00")].to_string(index=False))
+
+          scanner = YahooLiveScanner(
+              config=cfg, symbols=[sym], notifier=None, dry_run=True, feed="yahoo_v8",
+              ignition_1m_aggressive=True, ignition_1m_confirmed=True,
+              prefilter=False, confirm_watch=False,
+              state_path=None, alert_log_path=None,
+          )
+          scanner.daily_contexts = {sym: ctx}
+          fired = []
+          for ts in df["timestamp"]:
+              cur = pd.Timestamp(ts).to_pydatetime() + timedelta(seconds=90)
+              scanner._process_1m_symbol_bars(sym, df, cur, fired)
+          print("=== LIVE-PATH DRY FIRED ===")
+          for s in fired:
+              print(s.track, s.timestamp, "entry", round(s.entry_price, 2),
+                    "sl", round(s.stop_price, 2), "tp1", round(s.tp1_price, 2))
+          print("session_ignition_1m_alerts_fired:", scanner.session_ignition_1m_alerts_fired)
+          print("session_alerts_fired (5m cap counter):", scanner.session_alerts_fired)
+
+          print("=== DIRECT scan_bars CANDIDATES (both 1m modes) ===")
+          sigs = scan_bars(df, cfg, daily_context=ctx, ignition_1m_aggressive=True, ignition_1m_confirmed=True)
+          for s in sigs:
+              print(s.track, s.timestamp, "entry", round(s.entry_price, 2),
+                    "sl", round(s.stop_price, 2), "tp1", round(s.tp1_price, 2))
+          print("=== DONE ===")
+          PY
