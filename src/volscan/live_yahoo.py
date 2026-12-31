@@ -562,6 +562,7 @@ class YahooLiveScanner:
         self._watch_threads: list[threading.Thread] = []
         self._ignition_1m_threads: list[threading.Thread] = []
         self._ignition_1m_cursor: int = 0  # rotation offset for ALL-mode eligible sweep
+        self._ctx_fetch_attempted: set[str] = set()  # symbols with a lazy daily-ctx retry this session
         self.ignition_1m_rotate_slice: int = 80  # non-hot eligible symbols scanned per 1m poll (ALL mode)
 
     def stop(self) -> None:
@@ -702,6 +703,7 @@ class YahooLiveScanner:
         self.buffers_1m.clear()  # fresh session: no stale prior-day 1m bars in rolling features
         self.hot_symbols.clear()  # sticky-hot is per-session (re-promoted by today's surges)
         self._ignition_1m_cursor = 0
+        self._ctx_fetch_attempted.clear()
         self.pullback_watch_symbols.clear()
         if self.pullback_reclaim_alerts:
             for sym, buf in new_buffers.items():
@@ -1082,6 +1084,20 @@ class YahooLiveScanner:
 
         meta = self.instrument_meta.get(sym)
         daily_ctx = self.daily_contexts.get(sym)
+        if daily_ctx is None and sym not in self._ctx_fetch_attempted:
+            # Startup daily fetch hiccup must not blind the 1m tracks (cum needs
+            # recent_daily_vol) all day: one lazy retry on first 1m poll.
+            self._ctx_fetch_attempted.add(sym)
+            try:
+                frames = self.batch_fetcher([sym], interval="1d", period="2mo")
+                ddf = frames.get(sym) if frames else None
+                if ddf is not None and len(ddf):
+                    ctx = compute_daily_context_from_daily_bars(ddf, self.clock().date(), self.config)
+                    if ctx is not None:
+                        self.daily_contexts[sym] = ctx
+                        daily_ctx = ctx
+            except Exception:
+                pass
         tick_size = meta.tick_size if meta else None
         security_id = meta.security_id if meta else None
         features = compute_live_features(merged, self.config, daily_context=daily_ctx)
