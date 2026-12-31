@@ -12,11 +12,18 @@ import pandas as pd
 
 from .config import (
     StrategyConfig,
+    build_1m_cumulative_ignition_config,
     build_1m_ignition_config,
     build_bar1_ignition_config,
     build_early_escalation_config,
 )
-from .indicators import add_features, prepare_bars, qualify_signals
+from .indicators import (
+    add_cumulative_ignition_columns,
+    add_features,
+    cumulative_ignition_mask,
+    prepare_bars,
+    qualify_signals,
+)
 from .models import PullbackAlert, Signal
 from .risk import compute_trade_plan, round_to_tick
 
@@ -132,6 +139,7 @@ def scan_bars(
     bar1_ignition: bool = False,
     ignition_1m_aggressive: bool | None = None,
     ignition_1m_confirmed: bool | None = None,
+    ignition_1m_cum: bool | None = None,
     tick_size: float | None = None,
     security_id: str | None = None,
 ) -> list[Signal]:
@@ -197,8 +205,23 @@ def scan_bars(
     else:
         ign_conf_cfg = None
         ign_conf_valid = pd.Series(False, index=features.index, dtype=bool)
+    use_ign_cum = _is_1m and bool(
+        getattr(config, "enable_1m_ignition_cum", False)
+        if ignition_1m_cum is None
+        else ignition_1m_cum
+    )
+    if use_ign_cum:
+        ign_cum_cfg = build_1m_cumulative_ignition_config(config)
+        if "cum_gain_pct" not in features.columns:
+            features = add_cumulative_ignition_columns(features.copy(), config)
+        ign_cum_valid = qualify_signals(features, ign_cum_cfg) & cumulative_ignition_mask(
+            features, ign_cum_cfg
+        )
+    else:
+        ign_cum_cfg = None
+        ign_cum_valid = pd.Series(False, index=features.index, dtype=bool)
 
-    valid = core_valid | early_valid | bar1_valid | ign_agg_valid | ign_conf_valid
+    valid = core_valid | early_valid | bar1_valid | ign_agg_valid | ign_conf_valid | ign_cum_valid
     if last_bar_only and len(features) > 0:
         last_idx = features.index[-1]
         if not bool(valid.loc[last_idx]):
@@ -241,6 +264,10 @@ def scan_bars(
             candidates.append(
                 ("ignition_1m_confirm_high", ign_conf_cfg if ign_conf_cfg is not None else config, features.loc[idx], True)
             )
+        if bool(ign_cum_valid.loc[idx]):
+            candidates.append(
+                ("ignition_1m_cum_close", ign_cum_cfg if ign_cum_cfg is not None else config, features.loc[idx], True)
+            )
 
         for track, active_cfg, row, use_min_dry in candidates:
             sig_open = float(row["open"])
@@ -255,15 +282,22 @@ def scan_bars(
             # - 1M Confirmed (ignition_1m_confirm_high): buy-stop entry when a subsequent 1m bar breaks the ignition HIGH
             if track == "ignition_1m_confirm_high":
                 entry_px = sig_high
-            elif track in ("ignition_1m_close", "early_2bar_close", "bar1_ignition") or config.entry_mode != "confirm_high":
+            elif track in ("ignition_1m_close", "ignition_1m_cum_close", "early_2bar_close", "bar1_ignition") or config.entry_mode != "confirm_high":
                 entry_px = sig_close
             else:
                 entry_px = sig_high
             vwap_val = float(row["vwap"])
+            # Cumulative track: structure is the whole coil+grind window, so the
+            # stop anchors at the WINDOW low (not the detection bar's own low).
+            plan_low = sig_low
+            if track == "ignition_1m_cum_close":
+                _win_low = _opt_float(row.get("cum_window_low"))
+                if _win_low is not None and _win_low > 0:
+                    plan_low = _win_low
             plan = compute_trade_plan(
                 entry_price=entry_px,
                 sig_high=sig_high,
-                sig_low=sig_low,
+                sig_low=plan_low,
                 sl_mode=getattr(config, "sl_mode", "candle_low"),
                 sl_buffer_pct=sl_buf,
                 max_sl_pct=getattr(config, "max_sl_pct", None),
@@ -352,7 +386,8 @@ def format_alert(
     is_bar1 = signal.track == "bar1_ignition"
     is_ign_agg = signal.track == "ignition_1m_close"
     is_ign_conf = signal.track == "ignition_1m_confirm_high"
-    is_ign_1m = is_ign_agg or is_ign_conf
+    is_ign_cum = signal.track == "ignition_1m_cum_close"
+    is_ign_1m = is_ign_agg or is_ign_conf or is_ign_cum
     # Running-candle wording is 5m-specific; 1m ignition alerts fire on CLOSED 1m bars.
     is_running = running_elapsed_s is not None and signal.timeframe != "1m"
     if is_running:
@@ -366,7 +401,10 @@ def format_alert(
         rem = max(0, 300 - el)
         candle_line = f"Candle: {ts} IST (RUNNING {el // 60}m{el % 60:02d}s / 5m00s | closes in {rem // 60}m{rem % 60:02d}s)"
     else:
-        if is_ign_agg:
+        if is_ign_cum:
+            tag = "⚡ 1M CUMULATIVE GRIND IGNITION (ENTER NOW)"
+            header = f"⚡ 1M CUMULATIVE IGNITION BREAKOUT [{tag}]"
+        elif is_ign_agg:
             tag = "⚡ 1M IGNITION CANDLE CLOSE (AGGRESSIVE — ENTER NOW)"
             header = f"⚡ 1M IGNITION BREAKOUT [{tag}]"
         elif is_ign_conf:
@@ -396,6 +434,8 @@ def format_alert(
     if signal.entry_price is not None and signal.stop_price is not None and signal.tp1_price is not None:
         if is_running:
             entry_lbl = "Live Entry" if (is_early or is_bar1) else "Live Price / Buy-Stop (>High)"
+        elif is_ign_cum:
+            entry_lbl = "Entry (1m Cumulative Ignition Close)"
         elif is_ign_agg:
             entry_lbl = "Entry (1m Ignition Close)"
         elif is_ign_conf:

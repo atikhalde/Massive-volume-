@@ -7,14 +7,17 @@ import pandas as pd
 
 from .config import (
     StrategyConfig,
+    build_1m_cumulative_ignition_config,
     build_1m_ignition_config,
     build_bar1_ignition_config,
     build_early_escalation_config,
 )
 from .indicators import (
     MULTIDAY_TIMEFRAMES,
+    add_cumulative_ignition_columns,
     add_features,
     apply_daily_bars_context,
+    cumulative_ignition_mask,
     prepare_bars,
     qualify_signals,
 )
@@ -504,6 +507,13 @@ def run_backtest(
             if _is_1m_group and getattr(config, "enable_1m_ignition_confirmed", False)
             else None
         )
+        ign_cum_cfg = (
+            build_1m_cumulative_ignition_config(config)
+            if _is_1m_group and getattr(config, "enable_1m_ignition_cum", False)
+            else None
+        )
+        if ign_cum_cfg is not None and "cum_gain_pct" not in g.columns:
+            g = add_cumulative_ignition_columns(g.copy(), config)
         core_sig = qualify_signals(g, config).to_numpy(dtype=bool)
         if early_cfg is not None:
             early_sig = qualify_signals(g, early_cfg).to_numpy(dtype=bool)
@@ -521,7 +531,13 @@ def run_backtest(
             ign_conf_sig = qualify_signals(g, ign_conf_cfg).to_numpy(dtype=bool)
         else:
             ign_conf_sig = np.zeros(n, dtype=bool)
-        is_sig = core_sig | early_sig | bar1_sig | ign_agg_sig | ign_conf_sig
+        if ign_cum_cfg is not None:
+            ign_cum_sig = (
+                qualify_signals(g, ign_cum_cfg) & cumulative_ignition_mask(g, ign_cum_cfg)
+            ).to_numpy(dtype=bool)
+        else:
+            ign_cum_sig = np.zeros(n, dtype=bool)
+        is_sig = core_sig | early_sig | bar1_sig | ign_agg_sig | ign_cum_sig | ign_conf_sig
         sig_count = int(is_sig.sum())
         total_signals += sig_count
         if sig_count == 0:
@@ -585,11 +601,19 @@ def run_backtest(
                 and (not is_bar1_bar)
                 and bool(ign_agg_sig[i])
             )
+            is_ign_cum_bar = (
+                (not is_early_bar)
+                and (not is_core_bar)
+                and (not is_bar1_bar)
+                and (not is_ign_agg_bar)
+                and bool(ign_cum_sig[i])
+            )
             is_ign_conf_bar = (
                 (not is_early_bar)
                 and (not is_core_bar)
                 and (not is_bar1_bar)
                 and (not is_ign_agg_bar)
+                and (not is_ign_cum_bar)
                 and bool(ign_conf_sig[i])
             )
             if is_early_bar:
@@ -608,6 +632,10 @@ def run_backtest(
                 bar_entry_mode = "close"
                 bar_max_risk = ign_agg_cfg.max_risk_pct if ign_agg_cfg is not None else config.max_risk_pct
                 bar_track = "ignition_1m_close"
+            elif is_ign_cum_bar:
+                bar_entry_mode = "close"
+                bar_max_risk = ign_cum_cfg.max_risk_pct if ign_cum_cfg is not None else config.max_risk_pct
+                bar_track = "ignition_1m_cum_close"
             else:
                 bar_entry_mode = "confirm_high"
                 bar_max_risk = ign_conf_cfg.max_risk_pct if ign_conf_cfg is not None else config.max_risk_pct
@@ -647,10 +675,16 @@ def run_backtest(
 
             # Compute unified entry/SL/TP1/BE plan (including Hybrid SL cap) via shared risk module.
             entry_low = sig_low
+            # Cumulative track: stop anchors at the WINDOW (coil-base) low — scanner parity.
+            plan_sig_low = sig_low
+            if is_ign_cum_bar and "cum_window_low" in g.columns:
+                _wl = float(g["cum_window_low"].to_numpy(dtype=float)[i])
+                if np.isfinite(_wl) and _wl > 0:
+                    plan_sig_low = _wl
             plan = compute_trade_plan(
                 entry_price=entry_price,
                 sig_high=sig_high,
-                sig_low=sig_low,
+                sig_low=plan_sig_low,
                 sl_mode=sl_mode,
                 sl_buffer_pct=config.sl_buffer_pct,
                 max_sl_pct=getattr(config, "max_sl_pct", None),

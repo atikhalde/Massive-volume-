@@ -70,6 +70,11 @@ on:
         required: false
         default: true
         type: boolean
+      ignition_1m_cum:
+        description: 'ADDITIONAL: 1m CUMULATIVE grind ignition (last 6x1m bars gain >=1.8% off coil low on >=8% of recent daily volume) alert on hot/watchlist symbols (ON by default; isolated dedupe — never consumes the original 5m daily cap). Set false to disable for the shift.'
+        required: false
+        default: true
+        type: boolean
       pullback_reclaim_alerts:
         description: 'Informational 2nd-Chance Pullback Watch / Reclaim (VP12: Fib 30-65% + EMA/VWAP + quiet <50% PB vol -> reclaim) strictly for Volscan stocks (especially blocked >=5% giants like FINEORG). ON by default; never consumes V00 daily cap.'
         required: false
@@ -160,6 +165,7 @@ jobs:
           BAR1_IGNITION="${{ github.event.inputs.bar1_ignition || 'false' }}"
           IGN1M_AGG="${{ github.event.inputs.ignition_1m_aggressive == '' && 'true' || github.event.inputs.ignition_1m_aggressive }}"
           IGN1M_CONF="${{ github.event.inputs.ignition_1m_confirmed == '' && 'true' || github.event.inputs.ignition_1m_confirmed }}"
+          IGN1M_CUM="${{ github.event.inputs.ignition_1m_cum == '' && 'true' || github.event.inputs.ignition_1m_cum }}"
           PULLBACK_RECLAIM_ALERTS="${{ github.event.inputs.pullback_reclaim_alerts == '' && 'true' || github.event.inputs.pullback_reclaim_alerts }}"
           MAX_RUNTIME="${{ github.event.inputs.max_runtime_minutes || '240' }}"
           STOP_AFTER="${{ github.event.inputs.stop_after_ist || '' }}"
@@ -183,6 +189,7 @@ jobs:
           echo "bar1_ignition=${BAR1_IGNITION}" >> "$GITHUB_OUTPUT"
           echo "ignition_1m_aggressive=${IGN1M_AGG}" >> "$GITHUB_OUTPUT"
           echo "ignition_1m_confirmed=${IGN1M_CONF}" >> "$GITHUB_OUTPUT"
+          echo "ignition_1m_cum=${IGN1M_CUM}" >> "$GITHUB_OUTPUT"
           echo "pullback_reclaim_alerts=${PULLBACK_RECLAIM_ALERTS}" >> "$GITHUB_OUTPUT"
           echo "max_runtime=${MAX_RUNTIME}" >> "$GITHUB_OUTPUT"
           echo "stop_after=${STOP_AFTER}" >> "$GITHUB_OUTPUT"
@@ -224,6 +231,7 @@ jobs:
           BAR1_IGNITION="${{ steps.cfg.outputs.bar1_ignition }}"
           IGN1M_AGG="${{ steps.cfg.outputs.ignition_1m_aggressive }}"
           IGN1M_CONF="${{ steps.cfg.outputs.ignition_1m_confirmed }}"
+          IGN1M_CUM="${{ steps.cfg.outputs.ignition_1m_cum }}"
           PULLBACK_RECLAIM_ALERTS="${{ steps.cfg.outputs.pullback_reclaim_alerts }}"
           STOP_AFTER="${{ steps.cfg.outputs.stop_after }}"
           MAX_RUNTIME="${{ steps.cfg.outputs.max_runtime }}"
@@ -261,6 +269,12 @@ jobs:
             ARGS+=(--1m-ignition-confirmed)
           elif [ "$IGN1M_CONF" = "false" ]; then
             ARGS+=(--no-1m-ignition-confirmed)
+          fi
+
+          if [ "$IGN1M_CUM" = "true" ]; then
+            ARGS+=(--1m-ignition-cum)
+          elif [ "$IGN1M_CUM" = "false" ]; then
+            ARGS+=(--no-1m-ignition-cum)
           fi
 
           if [ "$PULLBACK_RECLAIM_ALERTS" = "false" ]; then

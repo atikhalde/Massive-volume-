@@ -628,3 +628,105 @@ def qualify_signals(features: pd.DataFrame, config) -> pd.Series:
         valid &= vwap_ext.notna() & vwap_ext.le(max_vwap_ext)
 
     return valid
+
+
+def add_cumulative_ignition_columns(features: pd.DataFrame, config) -> pd.DataFrame:
+    """Add rolling cumulative-ignition columns for the 1m "grind" track.
+
+    For each bar (within its symbol/timeframe group, same-session only):
+    - ``cum_window_low``: min low over the last ``cum_window_bars`` bars
+      (structural coil base used for gain measurement and the stop anchor).
+    - ``cum_gain_pct``: close / cum_window_low - 1 over that window.
+    - ``cum_vol_share``: window volume / recent (5d avg) daily volume.
+    - ``cum_turnover``: window turnover sum (rupees).
+    - ``coil_range_pre``: (max high - min low) / min low over the
+      ``cum_coil_lookback_bars`` bars immediately BEFORE the window
+      (the quiet base the grind emerges from).
+
+    Windows/coil ranges that cross a session boundary are NaN (never fires
+    on the first bars of a session using yesterday's prices). Mutates and
+    returns ``features``; callers should pass a copy when the frame is shared.
+    """
+
+    feats = features
+    if len(feats) == 0:
+        return feats
+    window = max(2, int(getattr(config, "cum_window_bars", 6)))
+    coil_lb = max(2, int(getattr(config, "cum_coil_lookback_bars", 12)))
+    keys = ["symbol", "timeframe"]
+    grp = feats.groupby(keys, sort=False)
+
+    feats["cum_window_low"] = grp["low"].transform(
+        lambda s: s.rolling(window, min_periods=window).min()
+    )
+    feats["cum_gain_pct"] = feats["close"] / feats["cum_window_low"].replace(0, np.nan) - 1.0
+
+    roll_vol = grp["volume"].transform(lambda s: s.rolling(window, min_periods=window).sum())
+    if "recent_daily_vol" in feats.columns:
+        feats["cum_vol_share"] = roll_vol / feats["recent_daily_vol"].replace(0, np.nan)
+    else:
+        feats["cum_vol_share"] = np.nan
+
+    if "turnover" in feats.columns:
+        feats["cum_turnover"] = grp["turnover"].transform(
+            lambda s: s.rolling(window, min_periods=window).sum()
+        )
+    else:
+        feats["cum_turnover"] = np.nan
+
+    feats["_cum_coil_hi"] = grp["high"].transform(
+        lambda s: s.rolling(coil_lb, min_periods=coil_lb).max()
+    )
+    feats["_cum_coil_lo"] = grp["low"].transform(
+        lambda s: s.rolling(coil_lb, min_periods=coil_lb).min()
+    )
+    grp2 = feats.groupby(keys, sort=False)
+    coil_hi = grp2["_cum_coil_hi"].shift(window)
+    coil_lo = grp2["_cum_coil_lo"].shift(window)
+    feats["coil_range_pre"] = (coil_hi - coil_lo) / coil_lo.replace(0, np.nan)
+    feats = feats.drop(columns=["_cum_coil_hi", "_cum_coil_lo"])
+
+    if "session" in feats.columns:
+        # Window must lie entirely inside the current session.
+        sess_at_window_start = grp["session"].shift(window - 1)
+        same_window = (sess_at_window_start == feats["session"]).fillna(False)
+        for col in ("cum_window_low", "cum_gain_pct", "cum_vol_share", "cum_turnover"):
+            feats.loc[~same_window, col] = np.nan
+        # Coil range must also lie inside the current session.
+        sess_at_coil_start = grp["session"].shift(window + coil_lb - 1)
+        same_coil = (sess_at_coil_start == feats["session"]).fillna(False)
+        feats.loc[~same_coil, "coil_range_pre"] = np.nan
+    return feats
+
+
+def cumulative_ignition_mask(features: pd.DataFrame, config) -> pd.Series:
+    """Cumulative (multi-bar grind) ignition gates on top of ``qualify_signals``.
+
+    Requires the rolling columns from ``add_cumulative_ignition_columns``:
+    enough cumulative gain off the coil base, enough cumulative volume and
+    turnover, a quiet pre-window coil, and a fresh session-high break.
+    """
+
+    idx = features.index
+
+    def _col(name: str) -> pd.Series:
+        if name in features.columns:
+            return features[name]
+        return pd.Series(np.nan, index=idx, dtype=float)
+
+    sh_col = (
+        "prior_session_high_ex_open"
+        if "prior_session_high_ex_open" in features.columns
+        else "prior_session_high"
+    )
+    dayhigh_buf = float(getattr(config, "cum_dayhigh_buffer_pct", 0.003))
+    mask = (
+        _col("cum_gain_pct").ge(float(getattr(config, "cum_min_gain_pct", 0.018)))
+        & _col("cum_vol_share").ge(float(getattr(config, "cum_min_vol_share", 0.08)))
+        & _col("cum_turnover").ge(float(getattr(config, "cum_min_turnover", 3_000_000.0)))
+        & _col("coil_range_pre").notna()
+        & _col("coil_range_pre").le(float(getattr(config, "coil_max_range_pct", 0.012)))
+        & _col(sh_col).notna()
+        & features["close"].gt(_col(sh_col) * (1.0 + dayhigh_buf))
+    )
+    return mask.fillna(False)

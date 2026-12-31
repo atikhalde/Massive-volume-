@@ -308,6 +308,10 @@ def test_cli_1m_ignition_flags_map_to_config():
     cfg_off = config_from_args(args_off)
     assert cfg_off.enable_1m_ignition_aggressive is False
     assert cfg_off.enable_1m_ignition_confirmed is False
+    assert cfg_off.enable_1m_ignition_cum is False
+
+    args_cum = parser.parse_args(["live-yahoo", "--1m-ignition-cum"])
+    assert config_from_args(args_cum).enable_1m_ignition_cum is True
 
 
 def test_live_yahoo_1m_ignition_on_by_default_with_opt_outs():
@@ -317,22 +321,25 @@ def test_live_yahoo_1m_ignition_on_by_default_with_opt_outs():
 
     parser = build_parser()
 
-    # Default live-yahoo session: BOTH 1m alerts ON automatically.
-    assert live_1m_ignition_enabled(parser.parse_args(["live-yahoo"])) == (True, True)
+    # Default live-yahoo session: ALL THREE 1m alerts ON automatically.
+    assert live_1m_ignition_enabled(parser.parse_args(["live-yahoo"])) == (True, True, True)
     # Explicit opt-in flags also ON (idempotent).
     assert live_1m_ignition_enabled(
-        parser.parse_args(["live-yahoo", "--1m-ignition-aggressive", "--1m-ignition-confirmed"])
-    ) == (True, True)
+        parser.parse_args(["live-yahoo", "--1m-ignition-aggressive", "--1m-ignition-confirmed", "--1m-ignition-cum"])
+    ) == (True, True, True)
     # Per-mode opt-outs.
     assert live_1m_ignition_enabled(
         parser.parse_args(["live-yahoo", "--no-1m-ignition-aggressive"])
-    ) == (False, True)
+    ) == (False, True, True)
     assert live_1m_ignition_enabled(
         parser.parse_args(["live-yahoo", "--no-1m-ignition-confirmed"])
-    ) == (True, False)
+    ) == (True, False, True)
     assert live_1m_ignition_enabled(
-        parser.parse_args(["live-yahoo", "--no-1m-ignition-aggressive", "--no-1m-ignition-confirmed"])
-    ) == (False, False)
+        parser.parse_args(["live-yahoo", "--no-1m-ignition-cum"])
+    ) == (True, True, False)
+    assert live_1m_ignition_enabled(
+        parser.parse_args(["live-yahoo", "--no-1m-ignition-aggressive", "--no-1m-ignition-confirmed", "--no-1m-ignition-cum"])
+    ) == (False, False, False)
 
 
 def test_live_scanner_honours_config_1m_flags_and_defaults_off(tmp_path: Path):
@@ -348,23 +355,31 @@ def test_live_scanner_honours_config_1m_flags_and_defaults_off(tmp_path: Path):
     # Library/backtest defaults remain OFF (report parity)...
     assert YahooLiveScanner(config=StrategyConfig(), **base).ignition_1m_aggressive is False
     assert YahooLiveScanner(config=StrategyConfig(), **base).ignition_1m_confirmed is False
+    assert YahooLiveScanner(config=StrategyConfig(), **base).ignition_1m_cum is False
     # ...while config opt-in enables them on the scanner (as cmd_live_yahoo passes).
-    cfg = StrategyConfig(enable_1m_ignition_aggressive=True, enable_1m_ignition_confirmed=True)
+    cfg = StrategyConfig(
+        enable_1m_ignition_aggressive=True,
+        enable_1m_ignition_confirmed=True,
+        enable_1m_ignition_cum=True,
+    )
     scanner = YahooLiveScanner(config=cfg, **base)
     assert scanner.ignition_1m_aggressive is True
     assert scanner.ignition_1m_confirmed is True
+    assert scanner.ignition_1m_cum is True
 
 
 def test_workflow_1m_ignition_defaults_on():
     wf = Path(".github/workflows/live_scanner.yml").read_text(encoding="utf-8")
-    for key in ("ignition_1m_aggressive", "ignition_1m_confirmed"):
+    for key in ("ignition_1m_aggressive", "ignition_1m_confirmed", "ignition_1m_cum"):
         block = wf.split(f"{key}:")[1][:400]
         assert "default: true" in block, key
     # Scheduled runs (empty inputs) fall back to true; explicit false passes --no- flags.
     assert "github.event.inputs.ignition_1m_aggressive == '' && 'true'" in wf
     assert "github.event.inputs.ignition_1m_confirmed == '' && 'true'" in wf
+    assert "github.event.inputs.ignition_1m_cum == '' && 'true'" in wf
     assert 'ARGS+=(--no-1m-ignition-aggressive)' in wf
     assert 'ARGS+=(--no-1m-ignition-confirmed)' in wf
+    assert 'ARGS+=(--no-1m-ignition-cum)' in wf
 
 
 def test_live_aggressive_late_poll_still_fires_within_window(tmp_path: Path):
@@ -383,3 +398,141 @@ def test_live_aggressive_late_poll_still_fires_within_window(tmp_path: Path):
     fired2: list = []
     scanner._process_1m_symbol_bars("IGN1M", df_full, datetime(2026, 12, 31, 10, 48, 30), fired2)
     assert fired2 == []  # deduped — fires once only
+
+
+# ---------------------------------------------------------------------------
+# Cumulative (multi-bar "grind") ignition — DBL 2026-12-31 pattern: no single
+# 1m bar is explosive, but 3 bars grind +1.85% off the coil low on heavy
+# cumulative volume. Single-bar tracks stay silent; the cum track fires.
+# ---------------------------------------------------------------------------
+
+GRIND_TS = datetime(2026, 12, 31, 10, 47)
+
+
+def _make_1m_grind_session() -> tuple[pd.DataFrame, pd.DataFrame, dict]:
+    """Dead-flat coil (09:15-10:44), then a 3-bar grind: 10:45/10:46/10:47."""
+    _df_ign, _df_full, _coil, ctx = _make_1m_coil_session()
+    grind = [
+        {"timestamp": datetime(2026, 12, 31, 10, 45), "symbol": "IGN1M", "timeframe": "1m",
+         "open": 100.05, "high": 100.45, "low": 100.00, "close": 100.35, "volume": 3000},
+        {"timestamp": datetime(2026, 12, 31, 10, 46), "symbol": "IGN1M", "timeframe": "1m",
+         "open": 100.40, "high": 101.20, "low": 100.35, "close": 101.15, "volume": 9000},
+        {"timestamp": GRIND_TS, "symbol": "IGN1M", "timeframe": "1m",
+         "open": 101.20, "high": 101.95, "low": 101.10, "close": 101.80, "volume": 14000},
+    ]
+    follow = {"timestamp": datetime(2026, 12, 31, 10, 48), "symbol": "IGN1M", "timeframe": "1m",
+              "open": 101.85, "high": 102.05, "low": 101.70, "close": 101.95, "volume": 9000}
+    return pd.DataFrame(grind), pd.DataFrame(grind + [follow]), ctx
+
+
+def _make_daily_bars() -> pd.DataFrame:
+    """22 prior daily bars + today's partial bar (overlay joins on today's session).
+
+    Prior recent-5d vol 400k, 20d baseline ~730k (dry ~0.55), 3% ranges, close 100.
+    Today's row is partial and must not leak into prior-session context.
+    """
+    rows = []
+    start = datetime(2026, 12, 9)
+    for i in range(23):
+        if i >= 22:
+            vol = 250000  # today (partial session)
+        elif i >= 17:
+            vol = 400000
+        else:
+            vol = 842105  # keeps 20d baseline ~730k, dry ratio ~0.55
+        rows.append({
+            "timestamp": start + timedelta(days=i), "symbol": "IGN1M", "timeframe": "1d",
+            "open": 99.5, "high": 101.5, "low": 98.5, "close": 100.0, "volume": vol,
+        })
+    return pd.DataFrame(rows)
+
+
+def test_1m_cum_grind_fires_where_single_bar_tracks_silent():
+    grind, _full, ctx = _make_1m_grind_session()
+    _df_ign, _df_full, coil, _ctx2 = _make_1m_coil_session()
+    df = pd.concat([coil, grind], ignore_index=True)
+
+    sigs = scan_bars(
+        df, StrategyConfig(), daily_context=ctx,
+        ignition_1m_aggressive=True, ignition_1m_confirmed=True, ignition_1m_cum=True,
+    )
+    cum = [s for s in sigs if s.track == "ignition_1m_cum_close"]
+    assert len(cum) == 1
+    sig = cum[0]
+    assert sig.timestamp == GRIND_TS
+    assert sig.entry_price == pytest.approx(101.80)  # detection-bar CLOSE
+    # Structural stop at the window/coil low (99.95 less 0.02% buffer), not bar low.
+    assert sig.stop_price == pytest.approx(99.95 * (1 - 0.0002), abs=0.05)
+    assert sig.stop_price < sig.entry_price < sig.tp1_price
+    # No single-bar ignition fired on the grind bars (bodies/volumes too small).
+    assert [s for s in sigs if s.track in ("ignition_1m_close", "ignition_1m_confirm_high")] == []
+
+    # One bar earlier (10:46) cumulative gain is only +1.2% — must NOT fire yet.
+    df46 = df[df["timestamp"] <= datetime(2026, 12, 31, 10, 46)]
+    sigs46 = scan_bars(df46, StrategyConfig(), daily_context=ctx, ignition_1m_cum=True)
+    assert [s for s in sigs46 if s.track == "ignition_1m_cum_close"] == []
+
+
+def test_1m_cum_off_by_default_and_5m_guard():
+    grind, _full, ctx = _make_1m_grind_session()
+    _df_ign, _df_full, coil, _ctx2 = _make_1m_coil_session()
+    df = pd.concat([coil, grind], ignore_index=True)
+
+    assert StrategyConfig().enable_1m_ignition_cum is False
+    sigs = scan_bars(df, StrategyConfig(), daily_context=ctx)
+    assert [s for s in sigs if s.track == "ignition_1m_cum_close"] == []
+
+    df_5m = df.copy()
+    df_5m["timeframe"] = "5m"
+    sigs_5m = scan_bars(
+        df_5m, StrategyConfig(enable_1m_ignition_cum=True),
+        daily_context=ctx, ignition_1m_cum=True,
+    )
+    assert [s for s in sigs_5m if s.track == "ignition_1m_cum_close"] == []
+
+
+def test_live_cum_grind_dispatch_cap_isolated(tmp_path: Path, capsys):
+    grind, full, ctx = _make_1m_grind_session()
+    _df_ign, _df_full, coil, _ctx2 = _make_1m_coil_session()
+    df = pd.concat([coil, grind], ignore_index=True)
+    scanner, _state = _make_live_scanner(
+        tmp_path, df, ctx, enable_1m_ignition_cum=True
+    )
+
+    # 10:48:30 IST poll: latest completed bar 10:47 is the detection bar.
+    fired: list = []
+    scanner._process_1m_symbol_bars("IGN1M", df, datetime(2026, 12, 31, 10, 48, 30), fired)
+    assert [s.track for s in fired] == ["ignition_1m_cum_close"]
+    assert fired[0].timestamp == GRIND_TS
+    assert fired[0].entry_price == pytest.approx(101.80)
+    assert scanner.dedupe.daily_count("2026-12-31") == 0  # 5m cap untouched
+    assert scanner.session_ignition_1m_alerts_fired == 1
+    assert "CUMULATIVE" in capsys.readouterr().out
+
+    # Re-poll after the follow bar: isolated dedupe blocks repeats.
+    df_full = pd.concat([coil, full], ignore_index=True)
+    fired2: list = []
+    scanner._process_1m_symbol_bars("IGN1M", df_full, datetime(2026, 12, 31, 10, 49, 30), fired2)
+    assert [s.track for s in fired2 if s.track == "ignition_1m_cum_close"] == []
+
+
+def test_backtest_1m_cum_parity():
+    _grind, full, _ctx = _make_1m_grind_session()
+    _df_ign, _df_full, coil, _ctx2 = _make_1m_coil_session()
+    df = pd.concat([coil, full], ignore_index=True)
+    extra = [
+        {"timestamp": datetime(2026, 12, 31, 10, 49) + timedelta(minutes=i), "symbol": "IGN1M",
+         "timeframe": "1m", "open": 101.95, "high": 102.00, "low": 101.85, "close": 101.95,
+         "volume": 4000}
+        for i in range(30)
+    ]
+    df_ext = pd.concat([df, pd.DataFrame(extra)], ignore_index=True)
+
+    trades, _ = run_backtest(
+        df_ext, StrategyConfig(enable_1m_ignition_cum=True), daily_bars=_make_daily_bars()
+    )
+    assert len(trades) == 1
+    assert trades.iloc[0]["signal_track"] == "ignition_1m_cum_close"
+    assert trades.iloc[0]["entry_price"] == pytest.approx(101.80)
+    # Window-low stop parity with the live scanner.
+    assert trades.iloc[0]["stop_price"] == pytest.approx(99.95 * (1 - 0.0002), abs=0.05)
