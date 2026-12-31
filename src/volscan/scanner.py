@@ -10,7 +10,12 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from .config import StrategyConfig, build_bar1_ignition_config, build_early_escalation_config
+from .config import (
+    StrategyConfig,
+    build_1m_ignition_config,
+    build_bar1_ignition_config,
+    build_early_escalation_config,
+)
 from .indicators import add_features, prepare_bars, qualify_signals
 from .models import PullbackAlert, Signal
 from .risk import compute_trade_plan, round_to_tick
@@ -125,6 +130,8 @@ def scan_bars(
     is_forming: bool = False,
     running_elapsed_s: float | None = None,
     bar1_ignition: bool = False,
+    ignition_1m_aggressive: bool | None = None,
+    ignition_1m_confirmed: bool | None = None,
     tick_size: float | None = None,
     security_id: str | None = None,
 ) -> list[Signal]:
@@ -161,7 +168,37 @@ def scan_bars(
         bar1_cfg = None
         bar1_valid = pd.Series(False, index=features.index, dtype=bool)
 
-    valid = core_valid | early_valid | bar1_valid
+    # ADDITIONAL 1m ignition alerts (opt-in, evaluated on CLOSED 1m bars only — no
+    # pace projection). Hard-gated to timeframe == "1m" so the original 5m tracks
+    # remain byte-identical even when these flags are switched on.
+    _tf_last = str(features["timeframe"].iloc[-1]).lower() if "timeframe" in features.columns and len(features) else ""
+    _is_1m = _tf_last == "1m"
+    # Tri-state kwargs: None inherits the config flag; explicit True/False wins
+    # (lets callers evaluate ONE ignition mode in isolation).
+    use_ign_agg = _is_1m and bool(
+        getattr(config, "enable_1m_ignition_aggressive", False)
+        if ignition_1m_aggressive is None
+        else ignition_1m_aggressive
+    )
+    use_ign_conf = _is_1m and bool(
+        getattr(config, "enable_1m_ignition_confirmed", False)
+        if ignition_1m_confirmed is None
+        else ignition_1m_confirmed
+    )
+    if use_ign_agg:
+        ign_agg_cfg = build_1m_ignition_config(config, entry_mode="close")
+        ign_agg_valid = qualify_signals(features, ign_agg_cfg)
+    else:
+        ign_agg_cfg = None
+        ign_agg_valid = pd.Series(False, index=features.index, dtype=bool)
+    if use_ign_conf:
+        ign_conf_cfg = build_1m_ignition_config(config, entry_mode="confirm_high")
+        ign_conf_valid = qualify_signals(features, ign_conf_cfg)
+    else:
+        ign_conf_cfg = None
+        ign_conf_valid = pd.Series(False, index=features.index, dtype=bool)
+
+    valid = core_valid | early_valid | bar1_valid | ign_agg_valid | ign_conf_valid
     if last_bar_only and len(features) > 0:
         last_idx = features.index[-1]
         if not bool(valid.loc[last_idx]):
@@ -179,6 +216,19 @@ def scan_bars(
         is_early = bool(early_valid.loc[idx])
         is_core = bool(core_valid.loc[idx])
         is_bar1 = (not is_early) and (not is_core) and bool(bar1_valid.loc[idx])
+        is_ign_agg = (
+            (not is_early)
+            and (not is_core)
+            and (not is_bar1)
+            and bool(ign_agg_valid.loc[idx])
+        )
+        is_ign_conf = (
+            (not is_early)
+            and (not is_core)
+            and (not is_bar1)
+            and (not is_ign_agg)
+            and bool(ign_conf_valid.loc[idx])
+        )
         row = bar1_features.loc[idx] if is_bar1 else features.loc[idx]
 
         if is_early:
@@ -187,9 +237,15 @@ def scan_bars(
         elif is_core:
             track = f"core_{config.entry_mode}"
             active_cfg = config
-        else:
+        elif is_bar1:
             track = "bar1_ignition"
             active_cfg = bar1_cfg if bar1_cfg is not None else config
+        elif is_ign_agg:
+            track = "ignition_1m_close"
+            active_cfg = ign_agg_cfg if ign_agg_cfg is not None else config
+        else:
+            track = "ignition_1m_confirm_high"
+            active_cfg = ign_conf_cfg if ign_conf_cfg is not None else config
 
         sig_open = float(row["open"])
         sig_high = float(row["high"])
@@ -199,7 +255,14 @@ def scan_bars(
         # Entry price parity with backtest.py:
         # - Track 0 (bar1_ignition) & Track A (early_2bar_close): immediate entry at live/close price
         # - Track B (core_confirm_high): buy-stop entry when next 5m bar breaks signal candle HIGH
-        entry_px = sig_close if (is_early or is_bar1 or config.entry_mode != "confirm_high") else sig_high
+        # - 1M Aggressive (ignition_1m_close): immediate entry at the ignition 1m CLOSE
+        # - 1M Confirmed (ignition_1m_confirm_high): buy-stop entry when a subsequent 1m bar breaks the ignition HIGH
+        if is_ign_conf:
+            entry_px = sig_high
+        elif is_ign_agg or is_early or is_bar1 or config.entry_mode != "confirm_high":
+            entry_px = sig_close
+        else:
+            entry_px = sig_high
         vwap_val = float(row["vwap"])
         plan = compute_trade_plan(
             entry_price=entry_px,
@@ -228,7 +291,7 @@ def scan_bars(
 
         dry_5 = _opt_float(row.get("prior_vol_dry_ratio"))
         dry_3 = _opt_float(row.get("prior_vol_dry_ratio_3d"))
-        if (is_early or is_bar1) and dry_5 is not None and dry_3 is not None:
+        if (is_early or is_bar1 or is_ign_agg or is_ign_conf) and dry_5 is not None and dry_3 is not None:
             eff_dry = min(dry_5, dry_3)
         else:
             eff_dry = dry_5
@@ -291,7 +354,11 @@ def format_alert(
     sent_str = sent_dt.strftime("%Y-%m-%d %H:%M:%S IST")
     is_early = signal.track == "early_2bar_close"
     is_bar1 = signal.track == "bar1_ignition"
-    is_running = running_elapsed_s is not None
+    is_ign_agg = signal.track == "ignition_1m_close"
+    is_ign_conf = signal.track == "ignition_1m_confirm_high"
+    is_ign_1m = is_ign_agg or is_ign_conf
+    # Running-candle wording is 5m-specific; 1m ignition alerts fire on CLOSED 1m bars.
+    is_running = running_elapsed_s is not None and signal.timeframe != "1m"
     if is_running:
         if is_bar1:
             tag = "⚡ BAR-1 ACCUMULATION (1st RUNNING CANDLE)"
@@ -303,7 +370,13 @@ def format_alert(
         rem = max(0, 300 - el)
         candle_line = f"Candle: {ts} IST (RUNNING {el // 60}m{el % 60:02d}s / 5m00s | closes in {rem // 60}m{rem % 60:02d}s)"
     else:
-        if is_bar1:
+        if is_ign_agg:
+            tag = "⚡ 1M IGNITION CANDLE CLOSE (AGGRESSIVE — ENTER NOW)"
+            header = f"⚡ 1M IGNITION BREAKOUT [{tag}]"
+        elif is_ign_conf:
+            tag = "🎯 1M IGNITION CONFIRMED (NEXT-1M HIGH BREAK)"
+            header = f"🎯 1M IGNITION CONFIRMED BREAKOUT [{tag}]"
+        elif is_bar1:
             tag = "⚡ BAR-1 ACCUMULATION CLOSE"
             header = f"⚡ BAR-1 IGNITION BREAKOUT [{tag}]"
         else:
@@ -327,6 +400,10 @@ def format_alert(
     if signal.entry_price is not None and signal.stop_price is not None and signal.tp1_price is not None:
         if is_running:
             entry_lbl = "Live Entry" if (is_early or is_bar1) else "Live Price / Buy-Stop (>High)"
+        elif is_ign_agg:
+            entry_lbl = "Entry (1m Ignition Close)"
+        elif is_ign_conf:
+            entry_lbl = "Confirm Entry (Break of 1m High)"
         else:
             entry_lbl = "Entry (Close)" if (is_early or is_bar1) else "Buy-Stop Trigger (>High)"
         lim_s = (
@@ -342,7 +419,10 @@ def format_alert(
         lines.append(f"Stop Loss: ₹{signal.stop_price:.2f}{rsk_s}")
         be_s = f" | BE @ +1R: ₹{signal.be_price:.2f}" if signal.be_price is not None else ""
         lines.append(f"TP1 (1:2): ₹{signal.tp1_price:.2f}{be_s}")
-        lines.append("Exit Plan: Move SL->BE @ +1R | After TP1 trail 100% on 5m Close < EMA9 | 12-bar timeout | 15:10 EOD")
+        if is_ign_1m:
+            lines.append("Exit Plan: Move SL->BE @ +1R | After TP1 trail runner | 15:10 EOD (1m ignition — additional alert)")
+        else:
+            lines.append("Exit Plan: Move SL->BE @ +1R | After TP1 trail 100% on 5m Close < EMA9 | 12-bar timeout | 15:10 EOD")
     else:
         lines.append(f"Close: ₹{signal.close:.2f}")
 
@@ -364,7 +444,7 @@ def format_alert(
         ctx_parts.append(f"Dry: {signal.dry_ratio:.2f}x")
     if signal.bar_vol_pct_of_5d_daily is not None:
         ctx_parts.append(f"5mVol/5dDay: {signal.bar_vol_pct_of_5d_daily * 100:.0f}%")
-    if signal.prior_10d_return_pct is not None and not is_early and not is_bar1:
+    if signal.prior_10d_return_pct is not None and not is_early and not is_bar1 and not is_ign_1m:
         ctx_parts.append(f"10dRet: {signal.prior_10d_return_pct * 100:+.1f}%")
     lines.append(" | ".join(ctx_parts))
 
@@ -372,6 +452,8 @@ def format_alert(
     if is_running:
         rem = max(0, 300 - max(0, int(round(running_elapsed_s))))
         lines.append(f"Early live alert: {rem}s BEFORE candle close")
+    elif is_ign_1m and latency_s is not None:
+        lines.append(f"Alert delay after 1m candle close: {latency_s:.1f}s")
     elif latency_s is not None:
         lines.append(f"Alert delay after candle close: {latency_s:.1f}s")
     lines.append("Alert only—not an order or a recommendation.")
@@ -391,8 +473,13 @@ def format_confirm_high_trigger(
     ts = signal.timestamp.strftime("%H:%M")
     sent_dt = sent_at or datetime.now(ZoneInfo("Asia/Kolkata")).replace(tzinfo=None)
     sent_str = sent_dt.strftime("%Y-%m-%d %H:%M:%S IST")
+    _head = (
+        "✅ 1M IGNITION CONFIRM-HIGH TRIGGERED"
+        if signal.track == "ignition_1m_confirm_high"
+        else "✅ CORE CONFIRM-HIGH TRIGGERED"
+    )
     return (
-        f"✅ CORE CONFIRM-HIGH TRIGGERED: {signal.symbol}\n"
+        f"{_head}: {signal.symbol}\n"
         f"Alert Sent: {sent_str}\n"
         f"Live Price: ₹{live_price:.2f} broke above {ts} Signal High ₹{signal.entry_price or signal.close:.2f}\n"
         f"SL: ₹{signal.stop_price:.2f} | TP1 (1:2): ₹{signal.tp1_price:.2f} | BE @ +1R: ₹{signal.be_price:.2f}\n"
@@ -815,6 +902,9 @@ class AlertDeduplicator:
     3. Confirm-high trigger key: prevents duplicate Track B breakout confirmation pings.
     4. Informational pullback alert key: (symbol, timeframe, YYYY-MM-DD, kind) — completely
        separate from V00 signals and daily_counts.
+    5. ADDITIONAL 1m ignition alert key: (symbol, timeframe, YYYY-MM-DD, track) — 1 per
+       track per symbol per day, completely separate from V00 signals and daily_counts
+       so 1m alerts never consume or block the original 5m daily cap.
 
     Persists atomically to JSON so restarts and GitHub Actions shifts never re-send alerts.
     """
@@ -836,6 +926,7 @@ class AlertDeduplicator:
         self._seen_sessions: set[tuple[str, str, str]] = set()
         self._seen_confirms: set[tuple[str, str, str]] = set()
         self._seen_pullbacks: set[tuple[str, str, str, str]] = set()
+        self._seen_ignition_1m: set[tuple[str, str, str, str]] = set()
         self._daily_counts: dict[str, int] = {}
         if self._state_path and self._state_path.exists():
             try:
@@ -852,6 +943,9 @@ class AlertDeduplicator:
                 for item in data.get("seen_pullbacks", []):
                     if isinstance(item, list) and len(item) == 4:
                         self._seen_pullbacks.add((str(item[0]), str(item[1]), str(item[2]), str(item[3])))
+                for item in data.get("seen_ignition_1m", []):
+                    if isinstance(item, list) and len(item) == 4:
+                        self._seen_ignition_1m.add((str(item[0]), str(item[1]), str(item[2]), str(item[3])))
                 for day_k, cnt in data.get("daily_counts", {}).items():
                     self._daily_counts[str(day_k)] = int(cnt)
             except Exception as exc:
@@ -867,6 +961,7 @@ class AlertDeduplicator:
                 "seen_sessions": [list(x) for x in sorted(self._seen_sessions)[-2000:]],
                 "seen_confirms": [list(x) for x in sorted(self._seen_confirms)[-2000:]],
                 "seen_pullbacks": [list(x) for x in sorted(self._seen_pullbacks)[-2000:]],
+            "seen_ignition_1m": [list(x) for x in sorted(self._seen_ignition_1m)[-2000:]],
                 "daily_counts": self._daily_counts,
             }
             tmp = self._state_path.with_suffix(self._state_path.suffix + ".tmp")
@@ -925,6 +1020,26 @@ class AlertDeduplicator:
             if key in self._seen_pullbacks:
                 return False
             self._seen_pullbacks.add(key)
+            self._save()
+            return True
+
+    def first_ignition_1m_alert(self, signal: Signal) -> bool:
+        """Deduplicate ADDITIONAL 1m ignition alerts (1 per symbol+track+day).
+
+        Completely isolated from V00 ``_seen_sessions`` and ``_daily_counts``: a 1m
+        ignition alert never consumes the original 5m daily cap and never blocks a
+        later original-track alert on the same symbol.
+        """
+        with self._lock:
+            day_str = (
+                signal.timestamp.strftime("%Y-%m-%d")
+                if isinstance(signal.timestamp, datetime)
+                else str(signal.timestamp)[:10]
+            )
+            key = (signal.symbol.upper(), signal.timeframe, day_str, str(signal.track))
+            if key in self._seen_ignition_1m:
+                return False
+            self._seen_ignition_1m.add(key)
             self._save()
             return True
 

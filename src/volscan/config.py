@@ -26,6 +26,8 @@ class StrategyConfig:
     prev_bar_min_rvol: float = 3.0                        # When require_two_bar_escalation=True: prev ignition bar rvol >= X
     enable_early_escalation_track: bool = True            # Dual-track: also fire Track A (2-Bar Coiled Escalation at T0+1 CLOSE — 1 bar earlier!)
     enable_bar1_ignition: bool = False                    # Optional Track 0: 1st accumulation candle emerging out of tight coil (enabled live by default)
+    enable_1m_ignition_aggressive: bool = False           # Optional ADDITIONAL alert: 1m ignition-candle CLOSE entry (1m bars only; original 5m tracks untouched)
+    enable_1m_ignition_confirmed: bool = False            # Optional ADDITIONAL alert: 1m ignition + NEXT-1m high-break confirmation (1m bars only; original 5m tracks untouched)
     dry_override_min_rvol: float | None = None            # Optional News/Monster Reversal Override: bypass dry_ratio when RVOL >= X AND Turnover >= Y
     dry_override_min_turnover: float | None = None        # Optional News/Monster Reversal Override min rupee turnover (e.g. 50_000_000 = ₹5 Cr)
     dry_override_max_ratio: float | None = None           # Optional upper cap on dry_ratio even under override (e.g. 2.0x)
@@ -193,6 +195,38 @@ def build_bar1_ignition_config(base: StrategyConfig) -> StrategyConfig:
         max_local_rvol=None,
         enforce_entry_risk_cap=True,
         entry_mode="close",
+    )
+
+
+def build_1m_ignition_config(base: StrategyConfig, entry_mode: str = "close") -> StrategyConfig:
+    """Build the ADDITIONAL 1-minute ignition configs (aggressive / confirmed) from a base config.
+
+    Derived from Track 0 (Bar-1 Accumulation Ignition) with 1m scaling:
+    - Same dead-quiet coil + institutional-start gates as Bar-1 (dryness <= 0.65x,
+      coil spread <= 0.7%, first triple-cross <= 2 bars, VWAP extension <= +2.5%,
+      RVOL >= 6.0x, actual candle turnover >= ₹25L, prev-day range >= 2.0%).
+    - Relaxed single-1m-bar volume share: >= 5% of the 5d avg FULL-DAY volume in one
+      1-minute candle (Bar-1's 12% is calibrated for a full 5m candle).
+    - ``entry_mode="close"``        -> AGGRESSIVE alert on the ignition-candle close.
+    - ``entry_mode="confirm_high"`` -> CONFIRMED alert: entry only when a subsequent
+      1m bar breaks the ignition candle high (buy-stop at the signal high).
+
+    These tracks evaluate ONLY on 1m bars (``scan_bars`` enforces this), are OFF by
+    default, and never alter the original 5m Core/Early/Bar-1 behaviour. Bar-count
+    features (breakout lookback, volume baseline, EMAs) inherit the base config's
+    feature computation — on a 1m feed they are naturally denominated in 1m bars.
+    Exit/timeout semantics likewise inherit the base config; on 1m data, set e.g.
+    ``momentum_timeout_bars=20`` for a 20-minute fast-move window.
+    """
+
+    if entry_mode not in ("close", "confirm_high"):
+        raise ValueError(f"Unsupported 1m ignition entry_mode: {entry_mode!r} (expected 'close' or 'confirm_high')")
+    return replace(
+        build_bar1_ignition_config(base),
+        entry_mode=entry_mode,
+        min_bar_vol_pct_of_recent_daily=0.05,
+        enable_1m_ignition_aggressive=False,
+        enable_1m_ignition_confirmed=False,
     )
 
 

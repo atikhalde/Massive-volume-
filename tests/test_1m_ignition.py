@@ -1,0 +1,343 @@
+"""Tests for the ADDITIONAL opt-in 1m ignition alerts.
+
+- Aggressive: alert/entry at the ignition-candle CLOSE on 1m bars.
+- Confirmed:  alert/entry only when the NEXT 1m bar breaks the ignition high.
+- Original 5m tracks, daily cap and dedupe remain completely untouched:
+  the new tracks are OFF by default, hard-gated to timeframe == "1m", and
+  dispatch through an isolated dedupe key that never consumes the V00 cap.
+"""
+
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+from volscan.backtest import run_backtest
+from volscan.config import StrategyConfig, build_1m_ignition_config
+from volscan.scanner import scan_bars
+
+IGN_TS = datetime(2026, 12, 31, 10, 45)
+FOLLOW_TS = datetime(2026, 12, 31, 10, 46)
+
+
+def _make_1m_coil_session() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, dict]:
+    """Dead-flat 1m coil at ₹100 (09:15-10:44), ignition candle at 10:45, follow bar 10:46."""
+    start = datetime(2026, 12, 31, 9, 15)
+    rows = [
+        {
+            "timestamp": start + timedelta(minutes=i),
+            "symbol": "IGN1M",
+            "timeframe": "1m",
+            "open": 100.10,
+            "high": 100.25,
+            "low": 99.95,
+            "close": 100.00,
+            "volume": 4000,
+        }
+        for i in range(90)
+    ]
+    ign = {
+        "timestamp": IGN_TS,
+        "symbol": "IGN1M",
+        "timeframe": "1m",
+        "open": 100.10,
+        "high": 101.45,
+        "low": 100.00,
+        "close": 101.30,
+        "volume": 180000,
+    }
+    fol = {
+        "timestamp": FOLLOW_TS,
+        "symbol": "IGN1M",
+        "timeframe": "1m",
+        "open": 101.35,
+        "high": 101.60,
+        "low": 101.20,
+        "close": 101.50,
+        "volume": 90000,
+    }
+    daily_ctx = {
+        "history_days": 22,
+        "prev_day_close": 100.0,
+        "recent_daily_vol": 400000.0,
+        "baseline_daily_vol": 800000.0,
+        "prior_vol_dry_ratio": 0.30,
+        "prior_vol_dry_ratio_3d": 0.28,
+        "avg_daily_turnover_cr": 4.0,
+        "prev_day_range_pct": 0.03,
+        "prior_10d_return_pct": 0.02,
+        "daily_ema10_above_20": True,
+        "pos_in_20d_range": 0.65,
+    }
+    return pd.DataFrame(rows + [ign]), pd.DataFrame(rows + [ign, fol]), pd.DataFrame(rows), daily_ctx
+
+
+def _extended_follow(df_full: pd.DataFrame) -> pd.DataFrame:
+    """Append 30 quiet follow-through bars so backtest exits have room to run."""
+    extra = [
+        {
+            "timestamp": FOLLOW_TS + timedelta(minutes=1 + i),
+            "symbol": "IGN1M",
+            "timeframe": "1m",
+            "open": 101.50,
+            "high": 101.55,
+            "low": 101.45,
+            "close": 101.50,
+            "volume": 4000,
+        }
+        for i in range(30)
+    ]
+    return pd.concat([df_full, pd.DataFrame(extra)], ignore_index=True)
+
+
+def test_1m_ignition_defaults_off():
+    cfg = StrategyConfig()
+    assert cfg.enable_1m_ignition_aggressive is False
+    assert cfg.enable_1m_ignition_confirmed is False
+    # Derived builder resets the opt-in flags (no recursion) but keeps entry mode.
+    assert build_1m_ignition_config(cfg, "close").entry_mode == "close"
+    assert build_1m_ignition_config(cfg, "confirm_high").entry_mode == "confirm_high"
+    with pytest.raises(ValueError):
+        build_1m_ignition_config(cfg, "pullback_mid")
+
+
+def test_1m_ignition_off_by_default_and_5m_guard():
+    df_ign, _df_full, _coil, ctx = _make_1m_coil_session()
+
+    # Flags OFF: no ignition tracks (and nothing else qualifies on this fixture).
+    sigs = scan_bars(df_ign, StrategyConfig(), daily_context=ctx)
+    assert [s for s in sigs if s.track.startswith("ignition_1m")] == []
+
+    # Flags ON but timeframe == "5m": hard guard — original behaviour untouched.
+    df_5m = df_ign.copy()
+    df_5m["timeframe"] = "5m"
+    sigs_5m = scan_bars(
+        df_5m,
+        StrategyConfig(enable_1m_ignition_aggressive=True, enable_1m_ignition_confirmed=True),
+        daily_context=ctx,
+        ignition_1m_aggressive=True,
+        ignition_1m_confirmed=True,
+    )
+    assert [s for s in sigs_5m if s.track.startswith("ignition_1m")] == []
+
+
+def test_1m_aggressive_fires_at_ignition_close():
+    df_ign, _df_full, _coil, ctx = _make_1m_coil_session()
+    sigs = scan_bars(
+        df_ign,
+        StrategyConfig(),
+        daily_context=ctx,
+        last_bar_only=True,
+        ignition_1m_aggressive=True,
+    )
+    agg = [s for s in sigs if s.track == "ignition_1m_close"]
+    assert len(agg) == 1
+    sig = agg[0]
+    assert sig.timestamp == IGN_TS
+    assert sig.entry_price == pytest.approx(101.30)  # ignition-candle CLOSE
+    assert sig.stop_price < sig.entry_price < sig.tp1_price
+    assert sig.timeframe == "1m"
+
+
+def test_1m_confirmed_setup_uses_ignition_high_as_buy_stop():
+    df_ign, _df_full, _coil, ctx = _make_1m_coil_session()
+    sigs = scan_bars(
+        df_ign,
+        StrategyConfig(),
+        daily_context=ctx,
+        ignition_1m_confirmed=True,
+    )
+    conf = [s for s in sigs if s.track == "ignition_1m_confirm_high"]
+    assert len(conf) == 1
+    assert conf[0].timestamp == IGN_TS
+    assert conf[0].entry_price == pytest.approx(101.45)  # ignition HIGH = buy-stop
+
+
+def test_1m_aggressive_has_priority_over_confirmed_on_same_bar():
+    _df_ign, df_full, _coil, ctx = _make_1m_coil_session()
+    sigs = scan_bars(
+        df_full,
+        StrategyConfig(),
+        daily_context=ctx,
+        ignition_1m_aggressive=True,
+        ignition_1m_confirmed=True,
+    )
+    tracks = [s.track for s in sigs if s.timestamp == IGN_TS]
+    assert tracks == ["ignition_1m_close"]
+
+
+def _make_live_scanner(tmp_path: Path, df: pd.DataFrame, ctx: dict, **cfg_kw):
+    from volscan.live_yahoo import YahooLiveScanner
+
+    state = {"df": df}
+
+    def fake_fetcher(sym, interval="1m", range_str="1d", timeout=5.0):
+        assert interval == "1m"
+        return state["df"], None
+
+    cfg = StrategyConfig(**cfg_kw)
+    scanner = YahooLiveScanner(
+        config=cfg,
+        notifier=None,
+        dry_run=True,
+        fetcher=fake_fetcher,
+        state_path=tmp_path / "ign1m_seen.json",
+        alert_log_path=tmp_path / "ign1m_alerts.jsonl",
+    )
+    scanner.daily_contexts = {"IGN1M": ctx}
+    return scanner, state
+
+
+def test_live_aggressive_then_confirmed_dispatch_cap_isolated(tmp_path: Path, capsys):
+    df_ign, df_full, _coil, ctx = _make_1m_coil_session()
+    scanner, state = _make_live_scanner(
+        tmp_path,
+        df_ign,
+        ctx,
+        enable_1m_ignition_aggressive=True,
+        enable_1m_ignition_confirmed=True,
+    )
+
+    # 10:46:30 IST poll: latest completed 1m bar == ignition (10:45) -> aggressive only.
+    fired: list = []
+    scanner._process_1m_symbol_bars("IGN1M", state["df"], datetime(2026, 12, 31, 10, 46, 30), fired)
+    assert [s.track for s in fired] == ["ignition_1m_close"]
+    assert fired[0].entry_price == pytest.approx(101.30)
+
+    # 10:47:30 IST poll: follow bar (10:46) broke ignition high -> confirmed alert.
+    state["df"] = df_full
+    fired2: list = []
+    scanner._process_1m_symbol_bars("IGN1M", state["df"], datetime(2026, 12, 31, 10, 47, 30), fired2)
+    assert [s.track for s in fired2] == ["ignition_1m_confirm_high"]
+    trig = fired2[0]
+    assert trig.timestamp == FOLLOW_TS
+    assert trig.entry_price == pytest.approx(101.45)  # max(next open 101.35, ignition high 101.45)
+
+    # Cap isolation: original V00 daily count untouched by both 1m alerts.
+    assert scanner.dedupe.daily_count("2026-12-31") == 0
+    assert scanner.session_alerts_fired == 0
+    assert scanner.session_ignition_1m_alerts_fired == 2
+
+    out = capsys.readouterr().out
+    assert "1M IGNITION" in out
+    assert "CONFIRMED" in out
+
+    # Re-poll: isolated dedupe blocks repeats (1 per symbol+track+day).
+    fired3: list = []
+    scanner._process_1m_symbol_bars("IGN1M", state["df"], datetime(2026, 12, 31, 10, 48, 30), fired3)
+    assert fired3 == []
+    assert scanner.session_ignition_1m_alerts_fired == 2
+
+
+def test_live_confirmed_no_break_no_alert(tmp_path: Path):
+    _df_ign, df_full, _coil, ctx = _make_1m_coil_session()
+    # Follow bar fails to break the ignition high (101.45).
+    df_full = df_full.copy()
+    df_full.loc[df_full["timestamp"] == FOLLOW_TS, ["high", "close"]] = [101.40, 101.38]
+    scanner, _state = _make_live_scanner(
+        tmp_path, df_full, ctx, enable_1m_ignition_confirmed=True
+    )
+    fired: list = []
+    scanner._process_1m_symbol_bars("IGN1M", df_full, datetime(2026, 12, 31, 10, 47, 30), fired)
+    assert fired == []
+
+
+def test_backtest_1m_aggressive_and_confirmed_parity():
+    _df_ign, df_full, _coil, _ctx = _make_1m_coil_session()
+    df_ext = _extended_follow(df_full)
+
+    trades_agg, _ = run_backtest(df_ext, StrategyConfig(enable_1m_ignition_aggressive=True))
+    assert len(trades_agg) == 1
+    assert trades_agg.iloc[0]["signal_track"] == "ignition_1m_close"
+    assert trades_agg.iloc[0]["entry_price"] == pytest.approx(101.30)
+
+    trades_conf, _ = run_backtest(df_ext, StrategyConfig(enable_1m_ignition_confirmed=True))
+    assert len(trades_conf) == 1
+    assert trades_conf.iloc[0]["signal_track"] == "ignition_1m_confirm_high"
+    # Confirmed entry fills on the NEXT 1m bar at max(open, ignition high).
+    assert trades_conf.iloc[0]["entry_price"] == pytest.approx(101.45)
+
+
+def test_backtest_1m_ignition_off_by_default():
+    _df_ign, df_full, _coil, _ctx = _make_1m_coil_session()
+    trades, _ = run_backtest(_extended_follow(df_full), StrategyConfig())
+    assert [t for t in trades.get("signal_track", pd.Series(dtype=str)).tolist() if "ignition_1m" in str(t)] == []
+
+
+def test_cli_1m_ignition_flags_map_to_config():
+    from volscan.cli import build_parser, config_from_args
+
+    parser = build_parser()
+    args = parser.parse_args(
+        [
+            "live-yahoo",
+            "--1m-ignition-aggressive",
+            "--1m-ignition-confirmed",
+        ]
+    )
+    cfg = config_from_args(args)
+    assert cfg.enable_1m_ignition_aggressive is True
+    assert cfg.enable_1m_ignition_confirmed is True
+
+    args_off = parser.parse_args(["live-yahoo"])
+    cfg_off = config_from_args(args_off)
+    assert cfg_off.enable_1m_ignition_aggressive is False
+    assert cfg_off.enable_1m_ignition_confirmed is False
+
+
+def test_live_yahoo_1m_ignition_on_by_default_with_opt_outs():
+    """Next-session behaviour: live-yahoo runs Track A + Track B + both 1m modes
+    automatically; each 1m mode can be disabled independently."""
+    from volscan.cli import build_parser, live_1m_ignition_enabled
+
+    parser = build_parser()
+
+    # Default live-yahoo session: BOTH 1m alerts ON automatically.
+    assert live_1m_ignition_enabled(parser.parse_args(["live-yahoo"])) == (True, True)
+    # Explicit opt-in flags also ON (idempotent).
+    assert live_1m_ignition_enabled(
+        parser.parse_args(["live-yahoo", "--1m-ignition-aggressive", "--1m-ignition-confirmed"])
+    ) == (True, True)
+    # Per-mode opt-outs.
+    assert live_1m_ignition_enabled(
+        parser.parse_args(["live-yahoo", "--no-1m-ignition-aggressive"])
+    ) == (False, True)
+    assert live_1m_ignition_enabled(
+        parser.parse_args(["live-yahoo", "--no-1m-ignition-confirmed"])
+    ) == (True, False)
+    assert live_1m_ignition_enabled(
+        parser.parse_args(["live-yahoo", "--no-1m-ignition-aggressive", "--no-1m-ignition-confirmed"])
+    ) == (False, False)
+
+
+def test_live_scanner_honours_config_1m_flags_and_defaults_off(tmp_path: Path):
+    from volscan.live_yahoo import YahooLiveScanner
+
+    base = dict(
+        symbols=["IGN1M"],
+        notifier=None,
+        dry_run=True,
+        state_path=tmp_path / "seen.json",
+        alert_log_path=tmp_path / "alerts.jsonl",
+    )
+    # Library/backtest defaults remain OFF (report parity)...
+    assert YahooLiveScanner(config=StrategyConfig(), **base).ignition_1m_aggressive is False
+    assert YahooLiveScanner(config=StrategyConfig(), **base).ignition_1m_confirmed is False
+    # ...while config opt-in enables them on the scanner (as cmd_live_yahoo passes).
+    cfg = StrategyConfig(enable_1m_ignition_aggressive=True, enable_1m_ignition_confirmed=True)
+    scanner = YahooLiveScanner(config=cfg, **base)
+    assert scanner.ignition_1m_aggressive is True
+    assert scanner.ignition_1m_confirmed is True
+
+
+def test_workflow_1m_ignition_defaults_on():
+    wf = Path(".github/workflows/live_scanner.yml").read_text(encoding="utf-8")
+    for key in ("ignition_1m_aggressive", "ignition_1m_confirmed"):
+        block = wf.split(f"{key}:")[1][:400]
+        assert "default: true" in block, key
+    # Scheduled runs (empty inputs) fall back to true; explicit false passes --no- flags.
+    assert "github.event.inputs.ignition_1m_aggressive == '' && 'true'" in wf
+    assert "github.event.inputs.ignition_1m_confirmed == '' && 'true'" in wf
+    assert 'ARGS+=(--no-1m-ignition-aggressive)' in wf
+    assert 'ARGS+=(--no-1m-ignition-confirmed)' in wf
