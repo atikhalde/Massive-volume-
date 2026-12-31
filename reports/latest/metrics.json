@@ -145,33 +145,33 @@
   "by_rvol_bucket": [
     {
       "bucket": "10x-25x",
-      "trades": 6,
-      "share_pct": 0.3157894736842105,
-      "win_rate": 0.8333333333333334,
-      "tp1_hit_rate": 0.6666666666666666,
-      "avg_net_return": 0.032717443948066936,
-      "total_net_return": 0.19630466368840163,
-      "avg_net_r": 1.3187947083925857
-    },
-    {
-      "bucket": "25x-50x",
-      "trades": 8,
-      "share_pct": 0.42105263157894735,
-      "win_rate": 0.625,
-      "tp1_hit_rate": 0.625,
-      "avg_net_return": 0.024694595802836818,
-      "total_net_return": 0.19755676642269454,
-      "avg_net_r": 1.0648720013863133
-    },
-    {
-      "bucket": "50x+",
       "trades": 5,
       "share_pct": 0.2631578947368421,
       "win_rate": 1.0,
       "tp1_hit_rate": 0.8,
-      "avg_net_return": 0.03687931291466392,
-      "total_net_return": 0.1843965645733196,
-      "avg_net_r": 1.644564990883676
+      "avg_net_return": 0.040521865279415974,
+      "total_net_return": 0.20260932639707988,
+      "avg_net_r": 1.6329909517405288
+    },
+    {
+      "bucket": "25x-50x",
+      "trades": 10,
+      "share_pct": 0.5263157894736842,
+      "win_rate": 0.6,
+      "tp1_hit_rate": 0.6,
+      "avg_net_return": 0.021189400020522754,
+      "total_net_return": 0.21189400020522753,
+      "avg_net_r": 0.9228113853095262
+    },
+    {
+      "bucket": "50x+",
+      "trades": 4,
+      "share_pct": 0.21052631578947367,
+      "win_rate": 1.0,
+      "tp1_hit_rate": 0.75,
+      "avg_net_return": 0.040938667020527085,
+      "total_net_return": 0.16375466808210834,
+      "avg_net_r": 1.8153751510166236
     }
   ],
   "by_symbol": [
@@ -371,7 +371,7 @@
       {
         "date": "2026-11-26",
         "bars": 75,
-        "daily_volume": 1839406.0,
+        "daily_volume": 1887063.0,
         "day_high": 30.799999237060547,
         "day_close": 30.15999984741211,
         "prior_5d_avg": 5099405.4,
@@ -381,7 +381,7 @@
       {
         "date": "2026-11-27",
         "bars": 75,
-        "daily_volume": 2878003.0,
+        "daily_volume": 2835885.0,
         "day_high": 31.420000076293945,
         "day_close": 30.5,
         "prior_5d_avg": 5300972.8,
@@ -391,7 +391,7 @@
       {
         "date": "2026-11-30",
         "bars": 75,
-        "daily_volume": 1566853.0,
+        "daily_volume": 1659038.0,
         "day_high": 31.299999237060547,
         "day_close": 31.15999984741211,
         "prior_5d_avg": 5628896.0,
@@ -401,7 +401,7 @@
       {
         "date": "2026-12-01",
         "bars": 75,
-        "daily_volume": 1767074.0,
+        "daily_volume": 1713822.0,
         "day_high": 31.649999618530273,
         "day_close": 31.219999313354492,
         "prior_5d_avg": 2808878.4,
@@ -431,7 +431,7 @@
       {
         "date": "2026-12-04",
         "bars": 75,
-        "daily_volume": 826757.0,
+        "daily_volume": 904028.0,
         "day_high": 30.889999389648438,
         "day_close": 30.549999237060547,
         "prior_5d_avg": 1534449.0,
@@ -531,7 +531,7 @@
       {
         "date": "2026-12-18",
         "bars": 75,
-        "daily_volume": 52239586.0,
+        "daily_volume": 52253769.0,
         "day_high": 31.600000381469727,
         "day_close": 31.0,
         "prior_5d_avg": 677328.2,
