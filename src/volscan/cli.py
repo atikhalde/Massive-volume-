@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import importlib
 import json
 import logging
@@ -148,9 +149,12 @@ def add_strategy_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--min-prev-day-range", type=float, default=2.0, help="Min prior-day (H-L)/C elasticity %% (default 2.0%%; 0 to disable)")
     parser.add_argument("--no-early-track", action="store_true", help="Disable Track A (Early 2-Bar Coiled Escalation T0+1 CLOSE entry) and run Core only")
     parser.add_argument("--bar1-ignition", action="store_true", help="Enable Track 0 (Bar-1 Accumulation Ignition on 1st candle out of tight coil, VWAP <= 2.5%%)")
-    parser.add_argument("--1m-ignition-aggressive", dest="ignition_1m_aggressive", action="store_true", help="ADDITIONAL alert: enter at the 1m ignition-candle CLOSE (1m bars only; original 5m tracks & daily cap untouched; live-yahoo ON by default)")
-    parser.add_argument("--1m-ignition-confirmed", dest="ignition_1m_confirmed", action="store_true", help="ADDITIONAL alert: enter only when the NEXT 1m bar breaks the ignition high (1m bars only; original 5m tracks & daily cap untouched; live-yahoo ON by default)")
-    parser.add_argument("--1m-ignition-cum", dest="ignition_1m_cum", action="store_true", help="ADDITIONAL alert: enter at detection-bar CLOSE when the last 6x1m bars cumulatively gain >=1.8%% off the coil low on >=8%% of recent daily volume after a quiet coil (multi-bar 'grind' ignition, 1m bars only; original 5m tracks & daily cap untouched; live-yahoo ON by default)")
+    parser.add_argument("--1m-ignition-aggressive", dest="ignition_1m_aggressive", action="store_true", help="ADDITIONAL entry: enter at the 1m ignition-candle CLOSE (1m bars only; original 5m tracks & daily cap untouched; ON by default in live-yahoo/backtest/optimize — disable with --no-1m-ignition-aggressive)")
+    parser.add_argument("--1m-ignition-confirmed", dest="ignition_1m_confirmed", action="store_true", help="ADDITIONAL entry: enter only when the NEXT 1m bar breaks the ignition high (1m bars only; original 5m tracks & daily cap untouched; ON by default in live-yahoo/backtest/optimize — disable with --no-1m-ignition-confirmed)")
+    parser.add_argument("--1m-ignition-cum", dest="ignition_1m_cum", action="store_true", help="ADDITIONAL entry: enter at detection-bar CLOSE when the last 6x1m bars cumulatively gain >=1.8%% off the coil low on >=8%% of recent daily volume after a quiet coil (multi-bar 'grind' ignition, 1m bars only; original 5m tracks & daily cap untouched; ON by default in live-yahoo/backtest/optimize — disable with --no-1m-ignition-cum)")
+    parser.add_argument("--no-1m-ignition-aggressive", dest="no_ignition_1m_aggressive", action="store_true", help="Disable the ADDITIONAL 1m aggressive ignition-close entries (ON by default in live-yahoo/backtest/optimize commands)")
+    parser.add_argument("--no-1m-ignition-confirmed", dest="no_ignition_1m_confirmed", action="store_true", help="Disable the ADDITIONAL 1m confirmed next-1m-high-break entries (ON by default in live-yahoo/backtest/optimize commands)")
+    parser.add_argument("--no-1m-ignition-cum", dest="no_ignition_1m_cum", action="store_true", help="Disable the ADDITIONAL 1m cumulative-grind ignition entries (ON by default in live-yahoo/backtest/optimize commands)")
     parser.add_argument("--session-high-buffer", type=float, default=None, help="Optional Day High breakout buffer %% (default None = uses --breakout-buffer)")
     parser.add_argument("--max-day-high-ext", type=float, default=0.0, help="Optional max close extension above prior Day High %% (default 0 = disabled)")
     parser.add_argument("--entry-start", default="10:00", help="Earliest intraday entry HH:MM IST (default 10:00; empty to disable)")
@@ -289,6 +293,16 @@ def cmd_backtest(args) -> int:
     if args.timeframe:
         data = data[data.timeframe.astype(str) == args.timeframe]
     config = config_from_args(args)
+    # Same defaults as live-yahoo: all three ADDITIONAL 1m entry tracks ON by
+    # default (hard-gated to 1m bars, so 5m backtests are byte-identical);
+    # disable per-mode with --no-1m-ignition-*.
+    _agg, _conf, _cum = live_1m_ignition_enabled(args)
+    config = dataclasses.replace(
+        config,
+        enable_1m_ignition_aggressive=_agg,
+        enable_1m_ignition_confirmed=_conf,
+        enable_1m_ignition_cum=_cum,
+    )
     daily_bars = read_csv(args.daily_csv) if getattr(args, "daily_csv", None) else None
     trades, metrics = run_backtest(data, config, daily_bars=daily_bars)
     outdir = Path(args.out)
@@ -323,6 +337,14 @@ def cmd_optimize(args) -> int:
     if args.timeframe:
         data = data[data.timeframe.astype(str) == args.timeframe]
     base_config = config_from_args(args)
+    # 1m entry tracks ON by default (see cmd_backtest); hard-gated to 1m bars.
+    _agg, _conf, _cum = live_1m_ignition_enabled(args)
+    base_config = dataclasses.replace(
+        base_config,
+        enable_1m_ignition_aggressive=_agg,
+        enable_1m_ignition_confirmed=_conf,
+        enable_1m_ignition_cum=_cum,
+    )
 
     param_grid: dict[str, list] = {}
     if args.rvol_grid:
@@ -722,13 +744,15 @@ def cmd_live(args) -> int:
 
 
 def live_1m_ignition_enabled(args) -> tuple[bool, bool, bool]:
-    """Resolve ADDITIONAL 1m ignition alerts for the live-yahoo session.
+    """Resolve ADDITIONAL 1m ignition entries for live-yahoo + backtest/optimize.
 
     ON by default (aggressive + confirmed + cumulative-grind) so every live session
-    automatically runs: Track A (Early) -> Track B (Core) -> 1m Aggressive ->
-    1m Confirmed -> 1m Cumulative. Opt out per-mode with
-    --no-1m-ignition-aggressive / --no-1m-ignition-confirmed / --no-1m-ignition-cum.
-    (Backtest/generic-live remain opt-in via --1m-ignition-* flags.)
+    and every backtest automatically runs: Track A (Early) -> Track B (Core) ->
+    1m Aggressive -> 1m Confirmed -> 1m Cumulative. The 1m tracks are hard-gated
+    to 1m bars, so 5m sessions/backtests are completely unchanged. Opt out per-mode
+    with --no-1m-ignition-aggressive / --no-1m-ignition-confirmed /
+    --no-1m-ignition-cum. (Generic live/replay remain opt-in via the
+    --1m-ignition-* flags through config_from_args; library defaults stay OFF.)
     """
 
     agg = bool(getattr(args, "ignition_1m_aggressive", False)) or not bool(
@@ -975,9 +999,7 @@ def build_parser() -> argparse.ArgumentParser:
     ly.add_argument("--batch-size", type=int, default=80, help="Batch size for cold symbols during live 5m yfinance polling (default 80; hot symbols always polled first)")
     ly.add_argument("--no-live-intrabar", action="store_true", help="Disable live running-candle alerts before 5m close (alert only after candle closes)")
     ly.add_argument("--no-bar1-ignition", action="store_true", help="Disable Bar-1 Accumulation Ignition alerts on the 1st running candle out of a tight coil")
-    ly.add_argument("--no-1m-ignition-aggressive", dest="no_ignition_1m_aggressive", action="store_true", help="Disable the ADDITIONAL 1m aggressive ignition-close alerts (ON by default in live-yahoo sessions)")
-    ly.add_argument("--no-1m-ignition-confirmed", dest="no_ignition_1m_confirmed", action="store_true", help="Disable the ADDITIONAL 1m confirmed next-1m-high-break alerts (ON by default in live-yahoo sessions)")
-    ly.add_argument("--no-1m-ignition-cum", dest="no_ignition_1m_cum", action="store_true", help="Disable the ADDITIONAL 1m cumulative-grind ignition alerts (ON by default in live-yahoo sessions)")
+    # (--no-1m-ignition-* opt-outs come from add_strategy_args, shared with backtest/optimize)
     ly.add_argument(
         "--pullback-reclaim-alerts",
         action="store_true",

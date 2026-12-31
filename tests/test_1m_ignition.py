@@ -789,3 +789,64 @@ def test_1m_first_visit_window_skips_stale_ignition(tmp_path: Path):
         "IGN1M", ext, ext_latest.to_pydatetime() + timedelta(seconds=90), fired
     )
     assert fired == []
+
+
+def test_backtest_cli_includes_three_1m_entries_by_default(tmp_path: Path):
+    """End-to-end: `volscan backtest --timeframe 1m` includes all three 1m entry
+    tracks by default (same defaults as live-yahoo), each disable-able via
+    --no-1m-ignition-*; produced trades match library-level parity entries."""
+    from volscan.cli import build_parser, cmd_backtest, live_1m_ignition_enabled
+
+    parser = build_parser()
+    assert live_1m_ignition_enabled(parser.parse_args(["backtest", "--csv", "x.csv"])) == (True, True, True)
+    assert live_1m_ignition_enabled(
+        parser.parse_args(["backtest", "--csv", "x.csv", "--no-1m-ignition-cum"])
+    ) == (True, True, False)
+
+    def run_cli(name: str, df: pd.DataFrame, extra: list[str], daily: pd.DataFrame | None = None) -> pd.DataFrame:
+        csv_path = tmp_path / f"{name}.csv"
+        df.to_csv(csv_path, index=False)
+        out = tmp_path / name
+        argv = ["backtest", "--csv", str(csv_path), "--timeframe", "1m", "--no-pdf", "--out", str(out), *extra]
+        if daily is not None:
+            dpath = tmp_path / f"{name}_daily.csv"
+            daily.to_csv(dpath, index=False)
+            argv += ["--daily-csv", str(dpath)]
+        assert cmd_backtest(build_parser().parse_args(argv)) == 0
+        return pd.read_csv(out / "trades.csv")
+
+    def tracks(trades: pd.DataFrame) -> list[str]:
+        if "signal_track" not in trades.columns:
+            return []
+        return trades["signal_track"].astype(str).tolist()
+
+    # Aggressive + confirmed fixture (library parity: agg entry 101.30 at close,
+    # confirmed entry 101.45 on next-bar high break). Default run: agg wins the bar.
+    _df_ign, df_full, _coil, _ctx = _make_1m_coil_session()
+    df_ext = _extended_follow(df_full)
+    trades = run_cli("agg_default", df_ext, [])
+    assert tracks(trades) == ["ignition_1m_close"]
+    assert trades.iloc[0]["entry_price"] == pytest.approx(101.30)
+
+    trades = run_cli("conf_optout_agg", df_ext, ["--no-1m-ignition-aggressive"])
+    assert tracks(trades) == ["ignition_1m_confirm_high"]
+    assert trades.iloc[0]["entry_price"] == pytest.approx(101.45)
+
+    # Cumulative grind fixture (library parity: entry 101.80, window-low stop).
+    _grind, full, _ctx_g = _make_1m_grind_session()
+    _d2, _f2, coil2, _c2 = _make_1m_coil_session()
+    df_cum = pd.concat([coil2, full], ignore_index=True)
+    extra = [
+        {"timestamp": datetime(2026, 12, 31, 10, 49) + timedelta(minutes=i), "symbol": "IGN1M",
+         "timeframe": "1m", "open": 101.95, "high": 102.00, "low": 101.85, "close": 101.95,
+         "volume": 4000}
+        for i in range(30)
+    ]
+    df_cum_ext = pd.concat([df_cum, pd.DataFrame(extra)], ignore_index=True)
+    daily = _make_daily_bars()
+    trades = run_cli("cum_default", df_cum_ext, [], daily=daily)
+    assert tracks(trades) == ["ignition_1m_cum_close"]
+    assert trades.iloc[0]["entry_price"] == pytest.approx(101.80)
+
+    trades = run_cli("cum_optout", df_cum_ext, ["--no-1m-ignition-cum"], daily=daily)
+    assert "ignition_1m_cum_close" not in tracks(trades)
