@@ -536,3 +536,82 @@ def test_backtest_1m_cum_parity():
     assert trades.iloc[0]["entry_price"] == pytest.approx(101.80)
     # Window-low stop parity with the live scanner.
     assert trades.iloc[0]["stop_price"] == pytest.approx(99.95 * (1 - 0.0002), abs=0.05)
+
+
+# ---------------------------------------------------------------------------
+# Missed-alert audit regressions: 1m target coverage, sticky hot promotion,
+# cum denominator fallback. (See scan_ignition_1m_once / _update_hot_status.)
+# ---------------------------------------------------------------------------
+
+
+def _targets_scanner(tmp_path: Path, symbols, eligible, hot):
+    from volscan.live_yahoo import YahooLiveScanner
+
+    def fake_fetcher(sym, interval="1m", range_str="1d", timeout=5.0):
+        return pd.DataFrame(columns=["timestamp", "symbol", "timeframe", "open", "high", "low", "close", "volume"]), None
+
+    scanner = YahooLiveScanner(
+        config=StrategyConfig(),
+        symbols=symbols,
+        notifier=None,
+        dry_run=True,
+        fetcher=fake_fetcher,
+        state_path=tmp_path / "tgt_seen.json",
+        alert_log_path=tmp_path / "tgt_alerts.jsonl",
+        ignition_1m_cum=True,
+    )
+    scanner.eligible_symbols = list(eligible)
+    scanner.hot_symbols = set(hot)
+    return scanner
+
+
+def test_1m_targets_explicit_watchlist_scans_all_eligible_even_when_hot_subset(tmp_path: Path):
+    """Watchlist mode must poll EVERY eligible symbol, not only the hot subset —
+    a named symbol that has not surged on 5m yet can still ignite on 1m first."""
+    scanner = _targets_scanner(tmp_path, ["IGN1M", "OTHER"], ["IGN1M", "OTHER"], {"OTHER"})
+    _fired, targets = scanner.scan_ignition_1m_once()
+    assert set(targets) == {"IGN1M", "OTHER"}
+
+
+def test_1m_targets_all_mode_hot_plus_rotation(tmp_path: Path):
+    """ALL-universe mode: hot symbols every poll + a rotating slice of the rest,
+    advancing each poll so the full eligible universe is swept regularly."""
+    eligible = [f"S{i:02d}" for i in range(10)]
+    scanner = _targets_scanner(tmp_path, None, eligible, {"S00"})
+    scanner.ignition_1m_rotate_slice = 3
+    _f1, t1 = scanner.scan_ignition_1m_once()
+    assert t1 == ["S00", "S01", "S02", "S03"]
+    _f2, t2 = scanner.scan_ignition_1m_once()
+    assert t2 == ["S00", "S04", "S05", "S06"]
+
+
+def test_hot_status_sticky_after_promotion(tmp_path: Path):
+    """Once promoted hot, a symbol stays hot for the session — a mid-pattern
+    volume dip must not drop it from 1m polling."""
+    scanner = _targets_scanner(tmp_path, ["IGN1M"], ["IGN1M"], set())
+    surge = pd.DataFrame({"volume": [100] * 12 + [1000]})
+    scanner._update_hot_status("IGN1M", surge)
+    assert "IGN1M" in scanner.hot_symbols
+    quiet = pd.DataFrame({"volume": [100] * 13})
+    scanner._update_hot_status("IGN1M", quiet)
+    assert "IGN1M" in scanner.hot_symbols
+
+
+def test_cum_vol_share_falls_back_to_baseline_daily_vol():
+    """If recent_daily_vol is missing/NaN, cum_vol_share uses baseline_daily_vol
+    instead of going permanently blind."""
+    from volscan.indicators import add_cumulative_ignition_columns
+
+    n = 12
+    feats = pd.DataFrame({
+        "timestamp": [datetime(2026, 12, 31, 10, 0) + timedelta(minutes=i) for i in range(n)],
+        "symbol": ["IGN1M"] * n,
+        "timeframe": ["1m"] * n,
+        "session": [datetime(2026, 12, 31).date()] * n,
+        "open": [100.0] * n, "high": [100.5] * n, "low": [99.5] * n, "close": [100.2] * n,
+        "volume": [10000] * n, "turnover": [100.2 * 10000] * n,
+        "recent_daily_vol": [float("nan")] * n,
+        "baseline_daily_vol": [100000.0] * n,
+    })
+    out = add_cumulative_ignition_columns(feats.copy(), StrategyConfig())
+    assert out["cum_vol_share"].iloc[-1] == pytest.approx(0.6)

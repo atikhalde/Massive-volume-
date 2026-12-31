@@ -561,6 +561,8 @@ class YahooLiveScanner:
         self._alert_lock = threading.Lock()
         self._watch_threads: list[threading.Thread] = []
         self._ignition_1m_threads: list[threading.Thread] = []
+        self._ignition_1m_cursor: int = 0  # rotation offset for ALL-mode eligible sweep
+        self.ignition_1m_rotate_slice: int = 80  # non-hot eligible symbols scanned per 1m poll (ALL mode)
 
     def stop(self) -> None:
         self._stop_event.set()
@@ -660,9 +662,12 @@ class YahooLiveScanner:
             ctx = compute_daily_context_from_daily_bars(ddf, today, self.config) if ddf is not None else None
             if ctx is not None:
                 daily_ctxs[sym] = ctx
-                if (not self.prefilter) or is_daily_eligible(ctx, self.config):
+                # Explicitly named watchlist symbols are ALWAYS eligible: the user
+                # explicitly asked to watch them — never silently drop one at the
+                # prefilter stage (signals still must pass full qualify gates).
+                if (not self.prefilter) or self.explicit_symbols or is_daily_eligible(ctx, self.config):
                     eligible.append(sym)
-            elif not self.prefilter:
+            elif not self.prefilter or self.explicit_symbols:
                 eligible.append(sym)
 
         eligible.sort()
@@ -694,6 +699,9 @@ class YahooLiveScanner:
                 new_buffers[sym] = completed
 
         self.buffers = new_buffers
+        self.buffers_1m.clear()  # fresh session: no stale prior-day 1m bars in rolling features
+        self.hot_symbols.clear()  # sticky-hot is per-session (re-promoted by today's surges)
+        self._ignition_1m_cursor = 0
         self.pullback_watch_symbols.clear()
         if self.pullback_reclaim_alerts:
             for sym, buf in new_buffers.items():
@@ -913,7 +921,12 @@ class YahooLiveScanner:
             self._stop_event.wait(2.0)
 
     def _update_hot_status(self, sym: str, eval_buf: pd.DataFrame) -> None:
-        """Promote stocks showing >=2.5x surge volume on the latest bar into hot_symbols for Chunk #1 polling."""
+        """Promote stocks showing >=2.5x surge volume on the latest bar into hot_symbols for Chunk #1 polling.
+
+        Sticky for the session once promoted (cleared in prepare_session): a
+        mid-pattern volume dip must never drop a symbol from hot/1m polling
+        right when its 1m ignition is completing.
+        """
 
         if sym in self.pullback_watch_symbols:
             self.hot_symbols.add(sym)
@@ -925,8 +938,6 @@ class YahooLiveScanner:
         base_v = float(np.mean(vols[-13:-1])) if len(vols) >= 13 else float(np.mean(vols[:-1]))
         if base_v > 0 and cur_v >= 2.5 * base_v:
             self.hot_symbols.add(sym)
-        else:
-            self.hot_symbols.discard(sym)
 
     def _process_symbol_bars(
         self,
@@ -1131,19 +1142,32 @@ class YahooLiveScanner:
         self,
         symbols: list[str] | None = None,
     ) -> tuple[list[Signal], list[str]]:
-        """One 1m polling pass over hot symbols (or the explicit watchlist when no
-        symbol has been promoted hot yet). Returns (fired_signals, target_symbols)."""
+        """One 1m polling pass. Returns (fired_signals, target_symbols).
+
+        Target coverage (never miss an alert):
+        - Explicit watchlist: ALL eligible symbols every poll (watchlists are small).
+        - ALL-universe mode: every hot symbol every poll PLUS a rotating slice of
+          the remaining eligible symbols, so the full eligible universe is swept
+          every few minutes even if a symbol was never promoted hot by the 5m path
+          (a 1m grind can ignite before any 5m bar shows a 2.5x surge).
+        """
 
         if not (self.ignition_1m_aggressive or self.ignition_1m_confirmed or self.ignition_1m_cum):
             return [], []
         if symbols:
             targets = list(symbols)
-        elif self.hot_symbols:
-            targets = sorted(self.hot_symbols)
         elif self.explicit_symbols:
             targets = list(self.eligible_symbols)
         else:
-            targets = []
+            hot = sorted(self.hot_symbols)
+            rest = [s for s in self.eligible_symbols if s not in self.hot_symbols]
+            targets = list(hot)
+            if rest:
+                n_rot = max(1, int(self.ignition_1m_rotate_slice))
+                start = self._ignition_1m_cursor % len(rest)
+                rot = [rest[(start + k) % len(rest)] for k in range(min(n_rot, len(rest)))]
+                self._ignition_1m_cursor = (start + n_rot) % len(rest)
+                targets.extend(rot)
         fired: list[Signal] = []
         if not targets:
             return fired, targets

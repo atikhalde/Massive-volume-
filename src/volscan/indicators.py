@@ -662,8 +662,17 @@ def add_cumulative_ignition_columns(features: pd.DataFrame, config) -> pd.DataFr
     feats["cum_gain_pct"] = feats["close"] / feats["cum_window_low"].replace(0, np.nan) - 1.0
 
     roll_vol = grp["volume"].transform(lambda s: s.rolling(window, min_periods=window).sum())
+    # Denominator: recent (5d) daily vol, falling back per-row to baseline (20d)
+    # daily vol when recent is missing/zero (e.g. context hiccups) so the
+    # cumulative track degrades gracefully instead of going permanently blind.
+    denom = None
     if "recent_daily_vol" in feats.columns:
-        feats["cum_vol_share"] = roll_vol / feats["recent_daily_vol"].replace(0, np.nan)
+        denom = feats["recent_daily_vol"]
+    if "baseline_daily_vol" in feats.columns:
+        base_d = feats["baseline_daily_vol"]
+        denom = base_d if denom is None else denom.where(denom.notna() & (denom > 0), base_d)
+    if denom is not None:
+        feats["cum_vol_share"] = roll_vol / denom.replace(0, np.nan)
     else:
         feats["cum_vol_share"] = np.nan
 
