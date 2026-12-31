@@ -5,7 +5,12 @@ import math
 import numpy as np
 import pandas as pd
 
-from .config import StrategyConfig, build_bar1_ignition_config, build_early_escalation_config
+from .config import (
+    StrategyConfig,
+    build_1m_ignition_config,
+    build_bar1_ignition_config,
+    build_early_escalation_config,
+)
 from .indicators import (
     MULTIDAY_TIMEFRAMES,
     add_features,
@@ -486,6 +491,19 @@ def run_backtest(
             if getattr(config, "enable_bar1_ignition", False)
             else None
         )
+        # ADDITIONAL 1m ignition tracks (opt-in, 1m groups only — original 5m
+        # groups are completely unaffected even when the flags are enabled).
+        _is_1m_group = str(timeframe).lower() == "1m"
+        ign_agg_cfg = (
+            build_1m_ignition_config(config, entry_mode="close")
+            if _is_1m_group and getattr(config, "enable_1m_ignition_aggressive", False)
+            else None
+        )
+        ign_conf_cfg = (
+            build_1m_ignition_config(config, entry_mode="confirm_high")
+            if _is_1m_group and getattr(config, "enable_1m_ignition_confirmed", False)
+            else None
+        )
         core_sig = qualify_signals(g, config).to_numpy(dtype=bool)
         if early_cfg is not None:
             early_sig = qualify_signals(g, early_cfg).to_numpy(dtype=bool)
@@ -495,7 +513,15 @@ def run_backtest(
             bar1_sig = qualify_signals(g, bar1_cfg).to_numpy(dtype=bool)
         else:
             bar1_sig = np.zeros(n, dtype=bool)
-        is_sig = core_sig | early_sig | bar1_sig
+        if ign_agg_cfg is not None:
+            ign_agg_sig = qualify_signals(g, ign_agg_cfg).to_numpy(dtype=bool)
+        else:
+            ign_agg_sig = np.zeros(n, dtype=bool)
+        if ign_conf_cfg is not None:
+            ign_conf_sig = qualify_signals(g, ign_conf_cfg).to_numpy(dtype=bool)
+        else:
+            ign_conf_sig = np.zeros(n, dtype=bool)
+        is_sig = core_sig | early_sig | bar1_sig | ign_agg_sig | ign_conf_sig
         sig_count = int(is_sig.sum())
         total_signals += sig_count
         if sig_count == 0:
@@ -553,6 +579,19 @@ def run_backtest(
             is_early_bar = bool(early_sig[i])
             is_core_bar = bool(core_sig[i])
             is_bar1_bar = (not is_early_bar) and (not is_core_bar) and bool(bar1_sig[i])
+            is_ign_agg_bar = (
+                (not is_early_bar)
+                and (not is_core_bar)
+                and (not is_bar1_bar)
+                and bool(ign_agg_sig[i])
+            )
+            is_ign_conf_bar = (
+                (not is_early_bar)
+                and (not is_core_bar)
+                and (not is_bar1_bar)
+                and (not is_ign_agg_bar)
+                and bool(ign_conf_sig[i])
+            )
             if is_early_bar:
                 bar_entry_mode = "close"
                 bar_max_risk = early_cfg.max_risk_pct if early_cfg is not None else config.max_risk_pct
@@ -561,10 +600,18 @@ def run_backtest(
                 bar_entry_mode = entry_mode
                 bar_max_risk = config.max_risk_pct
                 bar_track = f"core_{entry_mode}"
-            else:
+            elif is_bar1_bar:
                 bar_entry_mode = "close"
                 bar_max_risk = bar1_cfg.max_risk_pct if bar1_cfg is not None else config.max_risk_pct
                 bar_track = "bar1_ignition"
+            elif is_ign_agg_bar:
+                bar_entry_mode = "close"
+                bar_max_risk = ign_agg_cfg.max_risk_pct if ign_agg_cfg is not None else config.max_risk_pct
+                bar_track = "ignition_1m_close"
+            else:
+                bar_entry_mode = "confirm_high"
+                bar_max_risk = ign_conf_cfg.max_risk_pct if ign_conf_cfg is not None else config.max_risk_pct
+                bar_track = "ignition_1m_confirm_high"
 
             # Determine actual entry bar & fill price based on bar_entry_mode (strictly no lookahead).
             entry_idx = i

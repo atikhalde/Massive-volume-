@@ -10,6 +10,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import replace as dataclass_replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -493,6 +494,8 @@ class YahooLiveScanner:
         batch_size: int = 80,
         live_intrabar: bool = True,
         bar1_ignition: bool = False,
+        ignition_1m_aggressive: bool = False,
+        ignition_1m_confirmed: bool = False,
         pullback_reclaim_alerts: bool = True,
         intrabar_offsets_s: tuple[float, ...] = (45.0, 95.0, 145.0, 195.0, 245.0, 285.0),
         min_forming_elapsed_s: float = 45.0,
@@ -516,6 +519,14 @@ class YahooLiveScanner:
         self.batch_size = max(1, int(batch_size))
         self.live_intrabar = bool(live_intrabar)
         self.bar1_ignition = bool(bar1_ignition)
+        # ADDITIONAL 1m ignition alerts (opt-in; also honoured via StrategyConfig flags).
+        # Isolated dispatch path — never consumes the original 5m daily cap.
+        self.ignition_1m_aggressive = bool(ignition_1m_aggressive) or bool(
+            getattr(self.config, "enable_1m_ignition_aggressive", False)
+        )
+        self.ignition_1m_confirmed = bool(ignition_1m_confirmed) or bool(
+            getattr(self.config, "enable_1m_ignition_confirmed", False)
+        )
         self.pullback_reclaim_alerts = bool(pullback_reclaim_alerts)
         self.intrabar_offsets_s = tuple(sorted(float(x) for x in intrabar_offsets_s if 10.0 <= float(x) <= 295.0))
         self.min_forming_elapsed_s = max(0.0, float(min_forming_elapsed_s))
@@ -536,13 +547,16 @@ class YahooLiveScanner:
         self.pullback_watch_symbols: set[str] = set()
         self.daily_contexts: dict[str, dict[str, Any]] = {}
         self.buffers: dict[str, pd.DataFrame] = {}
+        self.buffers_1m: dict[str, pd.DataFrame] = {}
         self.prepared_date: date | None = None
         self.session_alerts_fired: int = 0
         self.session_pullback_alerts_fired: int = 0
+        self.session_ignition_1m_alerts_fired: int = 0
         self.session_cycles_run: int = 0
         self._stop_event = threading.Event()
         self._alert_lock = threading.Lock()
         self._watch_threads: list[threading.Thread] = []
+        self._ignition_1m_threads: list[threading.Thread] = []
 
     def stop(self) -> None:
         self._stop_event.set()
@@ -760,6 +774,53 @@ class YahooLiveScanner:
             self.notifier.send_async(msg)
         return True
 
+    def _append_ignition_1m_alert_log(self, sig: Signal, latency_s: float | None) -> None:
+        if not self.alert_log_path:
+            return
+        try:
+            self.alert_log_path.parent.mkdir(parents=True, exist_ok=True)
+            rec = sig.as_dict()
+            rec["type"] = "ignition_1m_alert"
+            rec["timestamp"] = sig.timestamp.isoformat()
+            rec["latency_s"] = round(latency_s, 2) if latency_s is not None else None
+            rec["dispatched_at_ist"] = self.clock().isoformat()
+            with self.alert_log_path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(rec, default=str) + "\n")
+        except Exception as exc:
+            log.warning("Could not write 1m ignition alert log %s: %s", self.alert_log_path, exc)
+
+    def _dispatch_ignition_1m_alert(
+        self,
+        sig: Signal,
+        *,
+        boundary_ist: datetime | None = None,
+    ) -> bool:
+        """Dispatch an ADDITIONAL 1m ignition alert (aggressive close / confirmed break).
+
+        Strictly additive: isolated deduplication (1 per symbol+track+day), NEVER
+        consumes the original V00 daily cap and NEVER blocks original 5m alerts.
+        """
+
+        with self._alert_lock:
+            if not self.dedupe.first_ignition_1m_alert(sig):
+                return False
+            self.session_ignition_1m_alerts_fired += 1
+
+        dispatch_ts = self.clock()
+        latency_s: float | None = None
+        if boundary_ist is not None:
+            latency_s = max(0.0, (dispatch_ts - boundary_ist).total_seconds())
+
+        self._append_ignition_1m_alert_log(sig, latency_s)
+        msg = format_alert(sig, latency_s=latency_s, sent_at=dispatch_ts)
+        print("\n" + msg + "\n", flush=True)
+
+        if self.notifier and not self.dry_run:
+            self.notifier.send_async(msg)
+
+        self.hot_symbols.add(sig.symbol)
+        return True
+
     def _dispatch_signal(
         self,
         sig: Signal,
@@ -945,6 +1006,185 @@ class YahooLiveScanner:
             )
             for pb_alert in pb_alerts:
                 self._dispatch_pullback_alert(pb_alert, running_elapsed_s=running_elapsed_s)
+
+    # ------------------------------------------------------------------
+    # ADDITIONAL 1m ignition alerts (opt-in; original 5m path above untouched)
+    # ------------------------------------------------------------------
+
+    def _find_1m_confirm_trigger(self, eval_buf: pd.DataFrame, setup: Signal) -> Signal | None:
+        """Return the triggered alert Signal if the bar right AFTER the ignition bar
+        breaks the ignition high (strict next-1m parity with backtest confirm_high),
+        else None. Fill mirrors backtest: max(next open, ignition high), gap-guarded."""
+
+        setup_ts = pd.Timestamp(setup.timestamp)
+        ts_col = pd.to_datetime(eval_buf["timestamp"])
+        hits = np.flatnonzero((ts_col == setup_ts).to_numpy())
+        if len(hits) == 0:
+            return None
+        idx = int(hits[0])
+        if idx + 1 >= len(eval_buf):
+            return None
+        nxt = eval_buf.iloc[idx + 1]
+        nxt_high = float(nxt["high"])
+        nxt_open = float(nxt["open"])
+        sig_high = float(setup.high if setup.high is not None else setup.entry_price or setup.close)
+        if nxt_high <= sig_high or nxt_open > sig_high * 1.02:
+            return None
+        nxt_ts = pd.Timestamp(nxt["timestamp"]).to_pydatetime()
+        return dataclass_replace(
+            setup,
+            timestamp=nxt_ts,
+            close=float(nxt["close"]),
+            open=float(nxt["open"]),
+            high=nxt_high,
+            entry_price=max(nxt_open, sig_high),
+        )
+
+    def _process_1m_symbol_bars(
+        self,
+        sym: str,
+        raw_df: pd.DataFrame | None,
+        cur_ist: datetime,
+        fired: list[Signal],
+    ) -> None:
+        """Evaluate completed 1m bars for one symbol and dispatch ADDITIONAL ignition alerts.
+
+        Aggressive fires when the latest completed 1m bar is the ignition candle
+        (entry at its close). Confirmed fires only when the following 1m bar breaks
+        the ignition high. Only ignition-track signals are dispatched here — all
+        original-track alerts continue to come from the 5m path exclusively.
+        """
+
+        if raw_df is None or len(raw_df) == 0:
+            return
+        completed = filter_completed_bars(raw_df, cur_ist, interval_minutes=1)
+        if len(completed) == 0:
+            return
+        merged = merge_intraday_bars(self.buffers_1m.get(sym), completed)
+        if merged is None or len(merged) == 0:
+            return
+        self.buffers_1m[sym] = merged
+
+        meta = self.instrument_meta.get(sym)
+        daily_ctx = self.daily_contexts.get(sym)
+        tick_size = meta.tick_size if meta else None
+        security_id = meta.security_id if meta else None
+        features = compute_live_features(merged, self.config, daily_context=daily_ctx)
+
+        latest_ts = pd.Timestamp(merged["timestamp"].iloc[-1]).to_pydatetime()
+        if self.ignition_1m_aggressive:
+            # Recent-window scan (ignition within the last 3 completed bars) so a
+            # lagging Yahoo poll can never skip the ignition bar: the alert still
+            # fires (isolated dedupe caps it at 1/day/track) with its true latency
+            # printed, instead of being missed entirely.
+            agg_sigs = scan_bars(
+                merged,
+                self.config,
+                daily_context=daily_ctx,
+                precomputed_features=features,
+                is_forming=False,
+                ignition_1m_aggressive=True,
+                ignition_1m_confirmed=False,
+                tick_size=tick_size,
+                security_id=security_id,
+            )
+            for sig in agg_sigs:
+                if sig.track != "ignition_1m_close":
+                    continue
+                if sig.timestamp < latest_ts - timedelta(minutes=3):
+                    continue
+                boundary = sig.timestamp + timedelta(minutes=1)
+                if self._dispatch_ignition_1m_alert(sig, boundary_ist=boundary):
+                    fired.append(sig)
+
+        if self.ignition_1m_confirmed:
+            conf_sigs = scan_bars(
+                merged,
+                self.config,
+                daily_context=daily_ctx,
+                precomputed_features=features,
+                ignition_1m_aggressive=False,
+                ignition_1m_confirmed=True,
+                tick_size=tick_size,
+                security_id=security_id,
+            )
+            for setup in conf_sigs:
+                if setup.track != "ignition_1m_confirm_high":
+                    continue
+                if setup.timestamp < latest_ts - timedelta(minutes=10):
+                    continue
+                triggered = self._find_1m_confirm_trigger(merged, setup)
+                if triggered is None:
+                    continue
+                boundary = triggered.timestamp + timedelta(minutes=1)
+                if self._dispatch_ignition_1m_alert(triggered, boundary_ist=boundary):
+                    fired.append(triggered)
+
+    def scan_ignition_1m_once(
+        self,
+        symbols: list[str] | None = None,
+    ) -> tuple[list[Signal], list[str]]:
+        """One 1m polling pass over hot symbols (or the explicit watchlist when no
+        symbol has been promoted hot yet). Returns (fired_signals, target_symbols)."""
+
+        if not (self.ignition_1m_aggressive or self.ignition_1m_confirmed):
+            return [], []
+        if symbols:
+            targets = list(symbols)
+        elif self.hot_symbols:
+            targets = sorted(self.hot_symbols)
+        elif self.explicit_symbols:
+            targets = list(self.eligible_symbols)
+        else:
+            targets = []
+        fired: list[Signal] = []
+        if not targets:
+            return fired, targets
+
+        def _fetch(sym: str) -> tuple[str, pd.DataFrame | None]:
+            try:
+                df, _live_px = self.fetcher(sym, interval="1m", range_str="1d", timeout=5.0)
+            except Exception:
+                return sym, None
+            return sym, df
+
+        # Serial merge/dispatch per symbol; only the network fetch is parallel.
+        fetched: list[tuple[str, pd.DataFrame | None]] = []
+        with ThreadPoolExecutor(max_workers=self.workers, thread_name_prefix="ign1m-fetch") as pool:
+            futs = {pool.submit(_fetch, s): s for s in targets}
+            for fut in as_completed(futs):
+                try:
+                    fetched.append(fut.result())
+                except Exception:
+                    continue
+        cur_ist = self.clock()
+        for sym, df in fetched:
+            self._process_1m_symbol_bars(sym, df, cur_ist, fired)
+        return fired, targets
+
+    def _run_ignition_1m_loop(self) -> None:
+        """Background ~30s polling thread for ADDITIONAL 1m ignition alerts.
+
+        Runs only while opted in; respects the same entry window / lunch skip as the
+        original tracks and exits cleanly on stop(). Targets: hot symbols first
+        (see scan_ignition_1m_once target resolution)."""
+
+        while not self._stop_event.is_set():
+            try:
+                cur = self.clock()
+                if is_nse_market_hours(cur) and is_bar_in_active_entry_window(
+                    cur - timedelta(minutes=1), self.config
+                ):
+                    fired, targets = self.scan_ignition_1m_once()
+                    if fired:
+                        log.info(
+                            "1m ignition alerts fired: %d (targets=%d)",
+                            len(fired),
+                            len(targets),
+                        )
+            except Exception as exc:
+                log.warning("1m ignition poll error: %s", exc)
+            self._stop_event.wait(30.0)
 
     def _prioritized_chunks(self, target_syms: list[str]) -> list[list[str]]:
         """Put hot surging symbols into tiny fast Chunk #1 (~0.5s), then batch remaining symbols."""
@@ -1167,11 +1407,17 @@ class YahooLiveScanner:
             else "NSE EQ"
         )
         bar1_note = " + Bar-1 Ignition (VWAP<=2.5%)" if self.bar1_ignition else ""
+        _ign_parts = []
+        if self.ignition_1m_aggressive:
+            _ign_parts.append("1m Aggressive Close")
+        if self.ignition_1m_confirmed:
+            _ign_parts.append("1m Confirmed Next-High")
+        ign_note = f" + {' + '.join(_ign_parts)} [ADDITIONAL, cap-isolated]" if _ign_parts else ""
         pb_note = " + 2nd-Chance Pullback Watch/Reclaim [INFO VP12]" if self.pullback_reclaim_alerts else ""
         startup_msg = (
             f"🟢 NSE Massive-Volume Live Scanner ONLINE ({self.feed} 5m)\n"
             f"Universe: {len(self.universe)} {uni_note} -> {len(self.eligible_symbols)} daily-eligible today\n"
-            f"Tracks: Track A (Early 2-Bar) + Track B (Core Confirm-High){bar1_note}{pb_note} | {sl_cap_note} | EOD {self.config.eod_time or '15:10'}\n"
+            f"Tracks: Track A (Early 2-Bar) + Track B (Core Confirm-High){bar1_note}{ign_note}{pb_note} | {sl_cap_note} | EOD {self.config.eod_time or '15:10'}\n"
             f"Window: {self.config.entry_start_time}-{self.config.entry_end_time} IST "
             f"{'(no 12:30-13:30 lunch)' if self.config.skip_lunch_window else ''} | "
             f"Max/day: {self.config.max_trades_per_day}{shift_note}\n"
@@ -1180,6 +1426,17 @@ class YahooLiveScanner:
         print(startup_msg, flush=True)
         if send_startup_ping and self.notifier and not self.dry_run:
             self.notifier.send_async(startup_msg)
+
+        # ADDITIONAL 1m ignition polling thread (opt-in only; original 5m loop untouched)
+        if self.ignition_1m_aggressive or self.ignition_1m_confirmed:
+            t_ign = threading.Thread(
+                target=self._run_ignition_1m_loop,
+                daemon=True,
+                name="ignition-1m",
+            )
+            t_ign.start()
+            self._ignition_1m_threads.append(t_ign)
+            log.info("1m ignition polling thread started (targets: hot symbols / explicit watchlist).")
 
         exit_reason = "shutdown signal"
         holiday_checked_date: date | None = None
