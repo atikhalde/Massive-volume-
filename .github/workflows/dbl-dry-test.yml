@@ -51,13 +51,12 @@ jobs:
                   print(f"=== {label}: {' '.join(cmd)}", flush=True)
                   subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL)
                   trades = pd.read_csv(f"{out}/trades.csv")
-                  print(f"{label} trades:", len(trades), flush=True)
+                  print(f"{label} trades:", len(trades), "columns:", list(trades.columns)[:14], flush=True)
                   if len(trades) and "signal_track" in trades.columns:
                       for _, r in trades.iterrows():
-                          print(" ", r["signal_track"], r["timestamp"], "entry", round(float(r["entry_price"]), 2),
+                          when = next((str(r[c]) for c in ("signal_time", "entry_time", "timestamp") if c in r), "?")
+                          print(" ", r["signal_track"], when, "entry", round(float(r["entry_price"]), 2),
                                 "sl", round(float(r["stop_price"]), 2), "tp1", round(float(r["tp1_price"]), 2), flush=True)
-                  else:
-                      print(" ", trades.get("signal_track", pd.Series(dtype=str)).tolist(), flush=True)
 
               run_bt("default", [])
               run_bt("nocum", ["--no-1m-ignition-cum"])
