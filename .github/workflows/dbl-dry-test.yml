@@ -2,6 +2,11 @@ name: DBL Dry Test (temporary)
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - arena/278e02b0-massive-volume
+    paths:
+      - .github/workflows/dbl-dry-test.yml
 
 permissions:
   contents: read
