@@ -80,7 +80,25 @@ jobs:
               for s in sigs:
                   print(s.track, s.timestamp, "entry", round(s.entry_price, 2),
                         "sl", round(s.stop_price, 2), "tp1", round(s.tp1_price, 2), flush=True)
-              print("=== DONE ===", flush=True)
+              print("=== GATE DIAGNOSTICS (ignition config) ===", flush=True)
+            from volscan.config import build_1m_ignition_config
+            from volscan.scanner import compute_live_features
+            ign = build_1m_ignition_config(cfg, "close")
+            feats = compute_live_features(df, ign, daily_context=ctx)
+            above = ((feats["close"] > feats["vwap"]) & (feats["close"] > feats["ema9"]) & (feats["close"] > feats["ema15"])).astype(int)
+            streak = above.groupby((above != above.shift()).cumsum()).cumsum()
+            feats["above_all3_streak"] = streak.where(above == 1, 0)
+            feats["vwap_ext_pct"] = (feats["close"] - feats["vwap"]) / feats["vwap"] * 100.0
+            cols = ["timestamp", "body_pct", "close_pos", "body_to_range", "atr_mult", "rvol",
+                    "turnover", "bar_vol_pct_of_recent_daily", "is_session_high_break",
+                    "vwap_ext_pct", "above_all3_streak"]
+            win = feats[(feats["timestamp"] >= "2026-12-31 10:39") & (feats["timestamp"] <= "2026-12-31 10:56")]
+            print(win[cols].to_string(index=False), flush=True)
+            print("IGN CFG body>=%.3f close_pos>=%.2f atr>=%.1f rvol>=%.1f turnover>=%.0f volshare>=%.2f vwapext<=%.3f firstcross<=%d" % (
+                ign.min_body_pct, ign.min_close_pos, ign.min_atr_mult, ign.rvol_threshold,
+                ign.min_turnover, ign.min_bar_vol_pct_of_recent_daily, ign.max_vwap_ext_pct or -1,
+                ign.first_cross_max_bars), flush=True)
+            print("=== DONE ===", flush=True)
           except Exception:
               traceback.print_exc()
           PY
