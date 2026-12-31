@@ -619,14 +619,21 @@ def test_cum_vol_share_falls_back_to_baseline_daily_vol():
 
 def test_cli_help_does_not_crash():
     """Regression: a literal '%' in an argparse help string crashes --help
-    (argparse %-formats help text). Every subcommand help must render."""
+    (argparse %-formats help text). Every subcommand help must render —
+    enumerate subcommands dynamically so future commands are covered too."""
+    import argparse
+
     from volscan.cli import build_parser
 
     parser = build_parser()
-    for argv in (["--help"], ["live-yahoo", "--help"], ["backtest", "--help"], ["live", "--help"], ["optimize", "--help"]):
+    sub_parsers = [a for a in parser._actions if isinstance(a, argparse._SubParsersAction)]
+    assert sub_parsers, "expected subcommands on the root parser"
+    names = sorted(sub_parsers[0].choices)
+    assert len(names) >= 10  # sanity: enumeration really sees the subcommands
+    for argv in [["--help"], *[ [name, "--help"] for name in names ]]:
         with pytest.raises(SystemExit) as excinfo:
             parser.parse_args(argv)
-        assert excinfo.value.code == 0
+        assert excinfo.value.code == 0, f"--help crashed for {argv}"
 
 
 def test_live_1m_lazy_daily_ctx_fill_recovers_cum_alert(tmp_path: Path):
