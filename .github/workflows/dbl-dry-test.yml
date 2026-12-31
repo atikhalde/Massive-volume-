@@ -1,0 +1,76 @@
+name: DBL 1m Backtest CLI Test (temporary)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - arena/6c62ff8c-massive-volume
+    paths:
+      - .github/workflows/dbl-dry-test.yml
+
+permissions:
+  contents: write
+
+jobs:
+  dry-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TZ: Asia/Kolkata
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Install volscan with yfinance support
+        run: pip install -e '.[yahoo]'
+      - name: Run volscan backtest CLI on today's DBL 1m bars (default vs cum opt-out)
+        run: |
+          mkdir -p reports runs
+          python - <<'PY' 2>&1 | tee reports/dbl_dry_temp_output.txt
+          import subprocess
+          import traceback
+          import pandas as pd
+          from volscan.live_yahoo import fetch_yfinance_batch, now_ist
+          try:
+              sym = "DBL"
+              today = now_ist().date()
+              daily = fetch_yfinance_batch([sym], interval="1d", period="3mo").get(sym)
+              frame = fetch_yfinance_batch([sym], interval="1m", period="5d").get(sym)
+              df = frame[frame["timestamp"].dt.date == today].copy()
+              print("1M rows today:", len(df), "| daily rows:", None if daily is None else len(daily), flush=True)
+              df.to_csv("runs/dbl_1m.csv", index=False)
+              daily.to_csv("runs/dbl_1d.csv", index=False)
+
+              def run_bt(label, extra):
+                  out = f"runs/bt_{label}"
+                  cmd = ["volscan", "backtest", "--csv", "runs/dbl_1m.csv", "--daily-csv", "runs/dbl_1d.csv",
+                         "--timeframe", "1m", "--no-pdf", "--out", out, *extra]
+                  print(f"=== {label}: {' '.join(cmd)}", flush=True)
+                  subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL)
+                  trades = pd.read_csv(f"{out}/trades.csv")
+                  print(f"{label} trades:", len(trades), flush=True)
+                  if len(trades) and "signal_track" in trades.columns:
+                      for _, r in trades.iterrows():
+                          print(" ", r["signal_track"], r["timestamp"], "entry", round(float(r["entry_price"]), 2),
+                                "sl", round(float(r["stop_price"]), 2), "tp1", round(float(r["tp1_price"]), 2), flush=True)
+                  else:
+                      print(" ", trades.get("signal_track", pd.Series(dtype=str)).tolist(), flush=True)
+
+              run_bt("default", [])
+              run_bt("nocum", ["--no-1m-ignition-cum"])
+              print("=== DONE ===", flush=True)
+          except Exception:
+              traceback.print_exc()
+          PY
+      - name: Commit dry-test output back to branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f reports/dbl_dry_temp_output.txt
+          if ! git diff --cached --quiet; then
+            git commit -m "TEMP: DBL 1m backtest CLI test output [skip ci]"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
