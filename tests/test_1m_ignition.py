@@ -660,3 +660,50 @@ def test_live_1m_lazy_daily_ctx_fill_recovers_cum_alert(tmp_path: Path):
     scanner._process_1m_symbol_bars("IGN1M", df, datetime(2026, 12, 31, 10, 48, 30), fired)
     assert "IGN1M" in scanner.daily_contexts  # lazily filled
     assert [s.track for s in fired] == ["ignition_1m_cum_close"]
+
+
+def test_1m_poll_isolates_per_symbol_failure(tmp_path: Path):
+    """One symbol raising during 1m processing must not skip the remaining
+    targets in the same poll."""
+    from volscan.live_yahoo import YahooLiveScanner
+
+    grind, _full, ctx = _make_1m_grind_session()
+    _df_ign, _df_full, coil, _c = _make_1m_coil_session()
+    df = pd.concat([coil, grind], ignore_index=True)
+
+    scanner = YahooLiveScanner(
+        config=StrategyConfig(),
+        symbols=["BAD1M", "IGN1M"],
+        notifier=None,
+        dry_run=True,
+        fetcher=lambda s, interval="1m", range_str="1d", timeout=5.0: (df, None),
+        clock=lambda: datetime(2026, 12, 31, 10, 48, 30),
+        state_path=tmp_path / "iso_seen.json",
+        alert_log_path=tmp_path / "iso_alerts.jsonl",
+        ignition_1m_cum=True,
+    )
+    scanner.eligible_symbols = ["BAD1M", "IGN1M"]
+    scanner.daily_contexts = {"BAD1M": ctx, "IGN1M": ctx}
+    orig_process = scanner._process_1m_symbol_bars
+
+    def flaky(sym, raw_df, cur_ist, fired_list):
+        if sym == "BAD1M":
+            raise RuntimeError("boom")
+        return orig_process(sym, raw_df, cur_ist, fired_list)
+
+    scanner._process_1m_symbol_bars = flaky  # instance attribute (unbound)
+    fired, targets = scanner.scan_ignition_1m_once()
+    assert set(targets) == {"BAD1M", "IGN1M"}
+    assert [s.track for s in fired] == ["ignition_1m_cum_close"]
+
+
+def test_1m_targets_hot_cap_rotation(tmp_path: Path):
+    """When sticky-hot grows past the per-poll cap, hot symbols rotate in
+    slices instead of all being fetched every poll."""
+    eligible = [f"S{i:02d}" for i in range(10)]
+    scanner = _targets_scanner(tmp_path, None, eligible, set(eligible))
+    scanner.ignition_1m_hot_max_scan = 3
+    _f1, t1 = scanner.scan_ignition_1m_once()
+    _f2, t2 = scanner.scan_ignition_1m_once()
+    assert len(t1) == 3 and len(t2) == 3
+    assert set(t1).isdisjoint(set(t2))

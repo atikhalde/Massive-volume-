@@ -564,6 +564,8 @@ class YahooLiveScanner:
         self._ignition_1m_cursor: int = 0  # rotation offset for ALL-mode eligible sweep
         self._ctx_fetch_attempted: set[str] = set()  # symbols with a lazy daily-ctx retry this session
         self.ignition_1m_rotate_slice: int = 80  # non-hot eligible symbols scanned per 1m poll (ALL mode)
+        self._ignition_1m_hot_cursor: int = 0  # rotation offset for capped hot scans
+        self.ignition_1m_hot_max_scan: int = 150  # hot symbols scanned per poll before hot rotation kicks in
 
     def stop(self) -> None:
         self._stop_event.set()
@@ -703,6 +705,7 @@ class YahooLiveScanner:
         self.buffers_1m.clear()  # fresh session: no stale prior-day 1m bars in rolling features
         self.hot_symbols.clear()  # sticky-hot is per-session (re-promoted by today's surges)
         self._ignition_1m_cursor = 0
+        self._ignition_1m_hot_cursor = 0
         self._ctx_fetch_attempted.clear()
         self.pullback_watch_symbols.clear()
         if self.pullback_reclaim_alerts:
@@ -1177,7 +1180,17 @@ class YahooLiveScanner:
         else:
             hot = sorted(self.hot_symbols)
             rest = [s for s in self.eligible_symbols if s not in self.hot_symbols]
-            targets = list(hot)
+            targets = []
+            # Sticky-hot grows all session; cap per-poll hot fetches (rotating when
+            # exceeded) so poll latency/throttling can never starve the 30s cycle.
+            # A capped hot symbol is still swept every ceil(len/150) polls (~90s).
+            n_hot_max = max(1, int(self.ignition_1m_hot_max_scan))
+            if len(hot) <= n_hot_max:
+                targets.extend(hot)
+            elif hot:
+                hstart = self._ignition_1m_hot_cursor % len(hot)
+                targets.extend(hot[(hstart + k) % len(hot)] for k in range(min(n_hot_max, len(hot))))
+                self._ignition_1m_hot_cursor = (hstart + n_hot_max) % len(hot)
             if rest:
                 n_rot = max(1, int(self.ignition_1m_rotate_slice))
                 start = self._ignition_1m_cursor % len(rest)
@@ -1206,7 +1219,12 @@ class YahooLiveScanner:
                     continue
         cur_ist = self.clock()
         for sym, df in fetched:
-            self._process_1m_symbol_bars(sym, df, cur_ist, fired)
+            try:
+                self._process_1m_symbol_bars(sym, df, cur_ist, fired)
+            except Exception as exc:
+                # One bad symbol/frame must never skip the remaining targets.
+                log.warning("1m ignition processing failed for %s: %s", sym, exc)
+                continue
         return fired, targets
 
     def _run_ignition_1m_loop(self) -> None:
