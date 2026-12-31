@@ -797,9 +797,12 @@ def cmd_live_yahoo(args) -> int:
         scanner.load_universe()
         scanner.prepare_session()
         fired, pending = scanner.scan_once()
+        # Also exercise the 1m ignition path so --once --dry-run truly smoke-tests
+        # every alert type (aggressive / confirmed / cumulative) on the watchlist.
+        fired_1m, targets_1m = scanner.scan_ignition_1m_once()
         print(
             f"One-shot scan complete ({args.feed}): {len(scanner.eligible_symbols)} eligible / {len(scanner.universe)} total | "
-            f"alerts={len(fired)} | pending={len(pending)}"
+            f"alerts={len(fired)} | pending={len(pending)} | alerts_1m={len(fired_1m)} (1m targets={len(targets_1m)})"
         )
         if notifier:
             notifier.close()
