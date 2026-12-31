@@ -1,27 +1,8 @@
 1M rows today: 358 | daily rows: 62
 === default: volscan backtest --csv runs/dbl_1m.csv --daily-csv runs/dbl_1d.csv --timeframe 1m --no-pdf --out runs/bt_default
-default trades: 2
-Traceback (most recent call last):
-  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/pandas/core/indexes/base.py", line 3816, in get_loc
-    return self._engine.get_loc(casted_key)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "pandas/_libs/index.pyx", line 172, in pandas._libs.index.IndexEngine.get_loc
-  File "pandas/_libs/index.pyx", line 201, in pandas._libs.index.IndexEngine.get_loc
-  File "pandas/_libs/hashtable_class_helper.pxi", line 7726, in pandas._libs.hashtable.PyObjectHashTable.get_item
-  File "pandas/_libs/hashtable_class_helper.pxi", line 7734, in pandas._libs.hashtable.PyObjectHashTable.get_item
-KeyError: 'timestamp'
-
-The above exception was the direct cause of the following exception:
-
-Traceback (most recent call last):
-  File "<stdin>", line 30, in <module>
-  File "<stdin>", line 25, in run_bt
-  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/pandas/core/series.py", line 1102, in __getitem__
-    return self._get_value(key)
-           ^^^^^^^^^^^^^^^^^^^^
-  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/pandas/core/series.py", line 1189, in _get_value
-    loc = self.index.get_loc(label)
-          ^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/pandas/core/indexes/base.py", line 3823, in get_loc
-    raise KeyError(key) from err
-KeyError: 'timestamp'
+default trades: 2 columns: ['symbol', 'timeframe', 'session', 'signal_time', 'entry_time', 'exit_time', 'entry_price', 'entry_candle_low', 'raw_stop_price', 'stop_price', 'sl_capped', 'risk', 'risk_pct', 'tp1_price']
+  ignition_1m_cum_close 2026-12-31 10:41:00 entry 346.0 sl 339.53 tp1 358.94
+  ignition_1m_cum_close 2026-12-31 11:57:00 entry 372.2 sl 363.83 tp1 388.95
+=== nocum: volscan backtest --csv runs/dbl_1m.csv --daily-csv runs/dbl_1d.csv --timeframe 1m --no-pdf --out runs/bt_nocum --no-1m-ignition-cum
+nocum trades: 0 columns: ['symbol', 'timeframe', 'session', 'signal_time', 'entry_time', 'exit_time', 'entry_price', 'entry_candle_low', 'raw_stop_price', 'stop_price', 'sl_capped', 'risk', 'risk_pct', 'tp1_price']
+=== DONE ===
