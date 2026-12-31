@@ -1289,18 +1289,34 @@ class YahooLiveScanner:
             for chunk in chunks:
                 if self._stop_event.is_set():
                     break
-                batch_data = self.batch_fetcher(chunk, interval="5m", period="1d")
+                try:
+                    batch_data = self.batch_fetcher(chunk, interval="5m", period="1d")
+                except Exception as exc:
+                    # One failed chunk must not abort the whole poll: queue its
+                    # symbols for the boundary-cycle retry passes and move on.
+                    log.warning("Batch fetch failed for chunk of %d symbols: %s", len(chunk), exc)
+                    if expected_bar_ts is not None:
+                        pending.extend(chunk)
+                    continue
                 for sym in chunk:
-                    self._process_symbol_bars(
-                        sym,
-                        batch_data.get(sym),
-                        cur_ist,
-                        expected_bar_ts,
-                        boundary_ist,
-                        fired,
-                        pending,
-                        include_forming=include_forming,
-                    )
+                    try:
+                        self._process_symbol_bars(
+                            sym,
+                            batch_data.get(sym),
+                            cur_ist,
+                            expected_bar_ts,
+                            boundary_ist,
+                            fired,
+                            pending,
+                            include_forming=include_forming,
+                        )
+                    except Exception as exc:
+                        # Per-symbol isolation: one bad frame must never skip the
+                        # remaining symbols this cycle (live scan is last-bar-only,
+                        # so an abort here would permanently miss their alerts).
+                        log.warning("5m scan failed for %s: %s", sym, exc)
+                        if expected_bar_ts is not None:
+                            pending.append(sym)
             return fired, pending
 
         # Prioritize hot symbols first for yahoo_v8 thread pool too
@@ -1317,16 +1333,21 @@ class YahooLiveScanner:
                     sym, raw_df = fut.result()
                 except Exception:
                     continue
-                self._process_symbol_bars(
-                    sym,
-                    raw_df,
-                    cur_ist,
-                    expected_bar_ts,
-                    boundary_ist,
-                    fired,
-                    pending,
-                    include_forming=include_forming,
-                )
+                try:
+                    self._process_symbol_bars(
+                        sym,
+                        raw_df,
+                        cur_ist,
+                        expected_bar_ts,
+                        boundary_ist,
+                        fired,
+                        pending,
+                        include_forming=include_forming,
+                    )
+                except Exception as exc:
+                    log.warning("5m scan failed for %s: %s", sym, exc)
+                    if expected_bar_ts is not None:
+                        pending.append(sym)
 
         return fired, pending
 
@@ -1377,13 +1398,17 @@ class YahooLiveScanner:
     def check_nse_holiday(self, today: date) -> bool:
         """Probe 5 liquid NSE bellwethers after 09:35 IST; True iff feed responded with 0 bars for today."""
 
-        frames = self._fetch_many(
-            list(NSE_HOLIDAY_BELLWETHERS),
-            interval="5m",
-            period="1d",
-            yf_batch_size=5,
-            timeout=6.0,
-        )
+        try:
+            frames = self._fetch_many(
+                list(NSE_HOLIDAY_BELLWETHERS),
+                interval="5m",
+                period="1d",
+                yf_batch_size=5,
+                timeout=6.0,
+            )
+        except Exception as exc:
+            log.warning("Holiday probe fetch failed (%s); assuming market open", exc)
+            return False
         if not frames:
             return False  # Network hiccup — do not falsely treat as holiday
         for df in frames.values():
@@ -1452,8 +1477,13 @@ class YahooLiveScanner:
                 self.notifier.close()
             return
 
-        self.load_universe()
-        self.prepare_session()
+        try:
+            self.load_universe()
+            self.prepare_session()
+        except Exception as exc:
+            # Transient startup fetch failure must not kill the shift: prepared_date
+            # stays unset, so the loop retries preparation at the 09:05 IST refresh.
+            log.error("Initial session preparation failed (%s); will retry at 09:05 IST refresh.", exc)
 
         shift_note = f" | Stop: {stop_after_ist} IST" if stop_after_ist else ""
         mode_note = (

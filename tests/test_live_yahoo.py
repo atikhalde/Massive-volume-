@@ -742,6 +742,134 @@ def test_hot_symbols_prioritized_in_chunk_one(tmp_path: Path):
     assert chunks[2] == ["DDD"]
 
 
+def _mini_5m_frame() -> pd.DataFrame:
+    ts = pd.date_range("2026-12-31 09:15", periods=3, freq="5min")
+    return pd.DataFrame(
+        {
+            "timestamp": ts,
+            "open": [100.0] * 3,
+            "high": [100.5] * 3,
+            "low": [99.5] * 3,
+            "close": [100.0] * 3,
+            "volume": [1000] * 3,
+        }
+    )
+
+
+def test_scan_once_isolates_per_symbol_failure_yfinance(tmp_path: Path):
+    """One symbol raising in the 5m yfinance poll must not skip later symbols;
+    the failed symbol is queued for the boundary-cycle retry passes."""
+    frame = _mini_5m_frame()
+    scanner = YahooLiveScanner(
+        config=StrategyConfig(),
+        symbols=["BAD5M", "GOOD5M"],
+        feed="yfinance",
+        notifier=None,
+        dry_run=True,
+        batch_fetcher=lambda syms, interval="5m", period="1d": {s: frame for s in syms},
+        clock=lambda: datetime(2026, 12, 31, 10, 45, 30),
+        state_path=tmp_path / "iso5_seen.json",
+        alert_log_path=tmp_path / "iso5_alerts.jsonl",
+    )
+    processed: list[str] = []
+
+    def flaky(sym, *args, **kwargs):
+        if sym == "BAD5M":
+            raise RuntimeError("boom")
+        processed.append(sym)
+
+    scanner._process_symbol_bars = flaky  # instance attribute (unbound)
+    fired, pending = scanner.scan_once(
+        symbols=["BAD5M", "GOOD5M"],
+        expected_bar_ts=datetime(2026, 12, 31, 10, 40),
+        boundary_ist=datetime(2026, 12, 31, 10, 45),
+    )
+    assert processed == ["GOOD5M"]
+    assert pending == ["BAD5M"]
+    assert fired == []
+
+
+def test_scan_once_isolates_batch_chunk_failure(tmp_path: Path):
+    """A batch_fetcher raising for one chunk must not abort later chunks."""
+    frame = _mini_5m_frame()
+
+    def batch(syms, interval="5m", period="1d"):
+        if "BAD5M" in syms:
+            raise RuntimeError("feed boom")
+        return {s: frame for s in syms}
+
+    scanner = YahooLiveScanner(
+        config=StrategyConfig(),
+        symbols=["BAD5M", "GOOD5M"],
+        feed="yfinance",
+        batch_size=1,
+        notifier=None,
+        dry_run=True,
+        batch_fetcher=batch,
+        clock=lambda: datetime(2026, 12, 31, 10, 45, 30),
+        state_path=tmp_path / "chunk_seen.json",
+        alert_log_path=tmp_path / "chunk_alerts.jsonl",
+    )
+    processed: list[str] = []
+    scanner._process_symbol_bars = lambda sym, *a, **k: processed.append(sym)
+    _fired, pending = scanner.scan_once(
+        symbols=["BAD5M", "GOOD5M"],
+        expected_bar_ts=datetime(2026, 12, 31, 10, 40),
+        boundary_ist=datetime(2026, 12, 31, 10, 45),
+    )
+    assert processed == ["GOOD5M"]
+    assert pending == ["BAD5M"]
+
+
+def test_scan_once_isolates_per_symbol_failure_yahoo_v8(tmp_path: Path):
+    """Same per-symbol isolation on the yahoo_v8 thread-pool branch."""
+    frame = _mini_5m_frame()
+    scanner = YahooLiveScanner(
+        config=StrategyConfig(),
+        symbols=["BAD5M", "GOOD5M"],
+        feed="yahoo_v8",
+        notifier=None,
+        dry_run=True,
+        fetcher=lambda s, interval="5m", range_str="1d", timeout=5.0: (frame, None),
+        clock=lambda: datetime(2026, 12, 31, 10, 45, 30),
+        state_path=tmp_path / "v8_seen.json",
+        alert_log_path=tmp_path / "v8_alerts.jsonl",
+    )
+    processed: list[str] = []
+
+    def flaky(sym, *args, **kwargs):
+        if sym == "BAD5M":
+            raise RuntimeError("boom")
+        processed.append(sym)
+
+    scanner._process_symbol_bars = flaky  # instance attribute (unbound)
+    _fired, pending = scanner.scan_once(
+        symbols=["BAD5M", "GOOD5M"],
+        expected_bar_ts=datetime(2026, 12, 31, 10, 40),
+        boundary_ist=datetime(2026, 12, 31, 10, 45),
+    )
+    assert processed == ["GOOD5M"]
+    assert pending == ["BAD5M"]
+
+
+def test_holiday_probe_survives_fetch_failure(tmp_path: Path):
+    """A raising probe fetch must read as 'market open' (False), never crash."""
+    scanner = YahooLiveScanner(
+        config=StrategyConfig(),
+        symbols=["RELIANCE"],
+        notifier=None,
+        dry_run=True,
+        state_path=tmp_path / "hol_seen.json",
+        alert_log_path=tmp_path / "hol_alerts.jsonl",
+    )
+
+    def raiser(*args, **kwargs):
+        raise RuntimeError("network down")
+
+    scanner._fetch_many = raiser  # instance attribute (unbound)
+    assert scanner.check_nse_holiday(date(2026, 12, 31)) is False
+
+
 
 
 
