@@ -1071,13 +1071,17 @@ class YahooLiveScanner:
         security_id = meta.security_id if meta else None
         features = compute_live_features(merged, self.config, daily_context=daily_ctx)
 
+        latest_ts = pd.Timestamp(merged["timestamp"].iloc[-1]).to_pydatetime()
         if self.ignition_1m_aggressive:
+            # Recent-window scan (ignition within the last 3 completed bars) so a
+            # lagging Yahoo poll can never skip the ignition bar: the alert still
+            # fires (isolated dedupe caps it at 1/day/track) with its true latency
+            # printed, instead of being missed entirely.
             agg_sigs = scan_bars(
                 merged,
                 self.config,
                 daily_context=daily_ctx,
                 precomputed_features=features,
-                last_bar_only=True,
                 is_forming=False,
                 ignition_1m_aggressive=True,
                 ignition_1m_confirmed=False,
@@ -1086,6 +1090,8 @@ class YahooLiveScanner:
             )
             for sig in agg_sigs:
                 if sig.track != "ignition_1m_close":
+                    continue
+                if sig.timestamp < latest_ts - timedelta(minutes=3):
                     continue
                 boundary = sig.timestamp + timedelta(minutes=1)
                 if self._dispatch_ignition_1m_alert(sig, boundary_ist=boundary):
@@ -1104,6 +1110,8 @@ class YahooLiveScanner:
             )
             for setup in conf_sigs:
                 if setup.track != "ignition_1m_confirm_high":
+                    continue
+                if setup.timestamp < latest_ts - timedelta(minutes=10):
                     continue
                 triggered = self._find_1m_confirm_trigger(merged, setup)
                 if triggered is None:

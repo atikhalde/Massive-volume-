@@ -216,125 +216,121 @@ def scan_bars(
         is_early = bool(early_valid.loc[idx])
         is_core = bool(core_valid.loc[idx])
         is_bar1 = (not is_early) and (not is_core) and bool(bar1_valid.loc[idx])
-        is_ign_agg = (
-            (not is_early)
-            and (not is_core)
-            and (not is_bar1)
-            and bool(ign_agg_valid.loc[idx])
-        )
-        is_ign_conf = (
-            (not is_early)
-            and (not is_core)
-            and (not is_bar1)
-            and (not is_ign_agg)
-            and bool(ign_conf_valid.loc[idx])
-        )
-        row = bar1_features.loc[idx] if is_bar1 else features.loc[idx]
 
+        # Candidate alerts for this bar. The ORIGINAL winner keeps its historical
+        # priority (Early > Core > Bar-1) as the only original-track signal, so
+        # 5m behaviour is byte-identical. The 1m ignition tracks emit
+        # INDEPENDENTLY alongside the winner (never suppressed), so no alert is
+        # ever missed merely because another track fired on the same bar.
+        candidates: list[tuple[str, StrategyConfig, Any, bool]] = []
         if is_early:
-            track = "early_2bar_close"
-            active_cfg = early_cfg if early_cfg is not None else config
+            candidates.append(
+                ("early_2bar_close", early_cfg if early_cfg is not None else config, features.loc[idx], True)
+            )
         elif is_core:
-            track = f"core_{config.entry_mode}"
-            active_cfg = config
+            candidates.append((f"core_{config.entry_mode}", config, features.loc[idx], False))
         elif is_bar1:
-            track = "bar1_ignition"
-            active_cfg = bar1_cfg if bar1_cfg is not None else config
-        elif is_ign_agg:
-            track = "ignition_1m_close"
-            active_cfg = ign_agg_cfg if ign_agg_cfg is not None else config
-        else:
-            track = "ignition_1m_confirm_high"
-            active_cfg = ign_conf_cfg if ign_conf_cfg is not None else config
+            candidates.append(
+                ("bar1_ignition", bar1_cfg if bar1_cfg is not None else config, bar1_features.loc[idx], True)
+            )
+        if bool(ign_agg_valid.loc[idx]):
+            candidates.append(
+                ("ignition_1m_close", ign_agg_cfg if ign_agg_cfg is not None else config, features.loc[idx], True)
+            )
+        if bool(ign_conf_valid.loc[idx]):
+            candidates.append(
+                ("ignition_1m_confirm_high", ign_conf_cfg if ign_conf_cfg is not None else config, features.loc[idx], True)
+            )
 
-        sig_open = float(row["open"])
-        sig_high = float(row["high"])
-        sig_low = float(row["low"])
-        sig_close = float(row["close"])
+        for track, active_cfg, row, use_min_dry in candidates:
+            sig_open = float(row["open"])
+            sig_high = float(row["high"])
+            sig_low = float(row["low"])
+            sig_close = float(row["close"])
 
-        # Entry price parity with backtest.py:
-        # - Track 0 (bar1_ignition) & Track A (early_2bar_close): immediate entry at live/close price
-        # - Track B (core_confirm_high): buy-stop entry when next 5m bar breaks signal candle HIGH
-        # - 1M Aggressive (ignition_1m_close): immediate entry at the ignition 1m CLOSE
-        # - 1M Confirmed (ignition_1m_confirm_high): buy-stop entry when a subsequent 1m bar breaks the ignition HIGH
-        if is_ign_conf:
-            entry_px = sig_high
-        elif is_ign_agg or is_early or is_bar1 or config.entry_mode != "confirm_high":
-            entry_px = sig_close
-        else:
-            entry_px = sig_high
-        vwap_val = float(row["vwap"])
-        plan = compute_trade_plan(
-            entry_price=entry_px,
-            sig_high=sig_high,
-            sig_low=sig_low,
-            sl_mode=getattr(config, "sl_mode", "candle_low"),
-            sl_buffer_pct=sl_buf,
-            max_sl_pct=getattr(config, "max_sl_pct", None),
-            tp1_rr=tp1_rr,
-            be_trigger_r=be_r,
-            max_entry_slippage_pct=getattr(config, "max_entry_slippage_pct", 0.0035),
-            swing_low_3=_opt_float(row.get("swing_low_3")),
-            vwap=vwap_val,
-            ema9=_opt_float(row.get("ema9")),
-            tick_size=tick_size,
-        )
-        if plan is None:
-            continue
-
-        # Exact parity with backtest.py enforce_entry_risk_cap (checked against raw structural extension)
-        if getattr(config, "enforce_entry_risk_cap", True) and active_cfg.max_risk_pct > 0:
-            if plan.raw_risk_pct > active_cfg.max_risk_pct:
+            # Entry price parity with backtest.py:
+            # - Track 0 (bar1_ignition) & Track A (early_2bar_close): immediate entry at live/close price
+            # - Track B (core_confirm_high): buy-stop entry when next 5m bar breaks signal candle HIGH
+            # - 1M Aggressive (ignition_1m_close): immediate entry at the ignition 1m CLOSE
+            # - 1M Confirmed (ignition_1m_confirm_high): buy-stop entry when a subsequent 1m bar breaks the ignition HIGH
+            if track == "ignition_1m_confirm_high":
+                entry_px = sig_high
+            elif track in ("ignition_1m_close", "early_2bar_close", "bar1_ignition") or config.entry_mode != "confirm_high":
+                entry_px = sig_close
+            else:
+                entry_px = sig_high
+            vwap_val = float(row["vwap"])
+            plan = compute_trade_plan(
+                entry_price=entry_px,
+                sig_high=sig_high,
+                sig_low=sig_low,
+                sl_mode=getattr(config, "sl_mode", "candle_low"),
+                sl_buffer_pct=sl_buf,
+                max_sl_pct=getattr(config, "max_sl_pct", None),
+                tp1_rr=tp1_rr,
+                be_trigger_r=be_r,
+                max_entry_slippage_pct=getattr(config, "max_entry_slippage_pct", 0.0035),
+                swing_low_3=_opt_float(row.get("swing_low_3")),
+                vwap=vwap_val,
+                ema9=_opt_float(row.get("ema9")),
+                tick_size=tick_size,
+            )
+            if plan is None:
                 continue
 
-        vwap_ext = ((sig_close - vwap_val) / vwap_val) if vwap_val > 0 else None
+            # Exact parity with backtest.py enforce_entry_risk_cap (checked against raw structural extension)
+            if getattr(config, "enforce_entry_risk_cap", True) and active_cfg.max_risk_pct > 0:
+                if plan.raw_risk_pct > active_cfg.max_risk_pct:
+                    continue
 
-        dry_5 = _opt_float(row.get("prior_vol_dry_ratio"))
-        dry_3 = _opt_float(row.get("prior_vol_dry_ratio_3d"))
-        if (is_early or is_bar1 or is_ign_agg or is_ign_conf) and dry_5 is not None and dry_3 is not None:
-            eff_dry = min(dry_5, dry_3)
-        else:
-            eff_dry = dry_5
+            vwap_ext = ((sig_close - vwap_val) / vwap_val) if vwap_val > 0 else None
 
-        signals.append(
-            Signal(
-                symbol=str(row["symbol"]),
-                timeframe=str(row["timeframe"]),
-                timestamp=row["timestamp"].to_pydatetime() if hasattr(row["timestamp"], "to_pydatetime") else row["timestamp"],
-                close=sig_close,
-                volume=float(row["volume"]),
-                relative_volume=float(row["rvol"]),
-                breakout_line=float(row["breakout_line"]),
-                vwap=vwap_val,
-                atr=_opt_float(row.get("atr")),
-                track=track,
-                open=sig_open,
-                high=sig_high,
-                low=sig_low,
-                entry_price=plan.entry_price,
-                limit_entry_price=plan.limit_entry_price,
-                stop_price=plan.stop_price,
-                raw_stop_price=plan.raw_stop_price,
-                sl_capped=plan.sl_capped,
-                tp1_price=plan.tp1_price,
-                be_price=plan.be_price,
-                risk_pct=plan.risk_pct,
-                turnover_cr=_opt_float(row.get("turnover")) / 1e7 if _opt_float(row.get("turnover")) is not None else None,
-                body_pct=_opt_float(row.get("body_pct")),
-                body_to_range=_opt_float(row.get("body_to_range")),
-                atr_mult=_opt_float(row.get("atr_mult")),
-                vwap_ext_pct=vwap_ext,
-                day_gain_pct=_opt_float(row.get("day_gain_from_prev_close_pct")),
-                dry_ratio=eff_dry,
-                bar_vol_pct_of_5d_daily=_opt_float(row.get("bar_vol_pct_of_recent_daily")),
-                prev_day_range_pct=_opt_float(row.get("prev_day_range_pct")),
-                prior_10d_return_pct=_opt_float(row.get("prior_10d_return_pct")),
-                ema9=_opt_float(row.get("ema9")),
-                is_forming=bool(is_forming),
-                tick_size=tick_size,
-                security_id=security_id,
+            dry_5 = _opt_float(row.get("prior_vol_dry_ratio"))
+            dry_3 = _opt_float(row.get("prior_vol_dry_ratio_3d"))
+            if use_min_dry and dry_5 is not None and dry_3 is not None:
+                eff_dry = min(dry_5, dry_3)
+            else:
+                eff_dry = dry_5
+
+            signals.append(
+                Signal(
+                    symbol=str(row["symbol"]),
+                    timeframe=str(row["timeframe"]),
+                    timestamp=row["timestamp"].to_pydatetime() if hasattr(row["timestamp"], "to_pydatetime") else row["timestamp"],
+                    close=sig_close,
+                    volume=float(row["volume"]),
+                    relative_volume=float(row["rvol"]),
+                    breakout_line=float(row["breakout_line"]),
+                    vwap=vwap_val,
+                    atr=_opt_float(row.get("atr")),
+                    track=track,
+                    open=sig_open,
+                    high=sig_high,
+                    low=sig_low,
+                    entry_price=plan.entry_price,
+                    limit_entry_price=plan.limit_entry_price,
+                    stop_price=plan.stop_price,
+                    raw_stop_price=plan.raw_stop_price,
+                    sl_capped=plan.sl_capped,
+                    tp1_price=plan.tp1_price,
+                    be_price=plan.be_price,
+                    risk_pct=plan.risk_pct,
+                    turnover_cr=_opt_float(row.get("turnover")) / 1e7 if _opt_float(row.get("turnover")) is not None else None,
+                    body_pct=_opt_float(row.get("body_pct")),
+                    body_to_range=_opt_float(row.get("body_to_range")),
+                    atr_mult=_opt_float(row.get("atr_mult")),
+                    vwap_ext_pct=vwap_ext,
+                    day_gain_pct=_opt_float(row.get("day_gain_from_prev_close_pct")),
+                    dry_ratio=eff_dry,
+                    bar_vol_pct_of_5d_daily=_opt_float(row.get("bar_vol_pct_of_recent_daily")),
+                    prev_day_range_pct=_opt_float(row.get("prev_day_range_pct")),
+                    prior_10d_return_pct=_opt_float(row.get("prior_10d_return_pct")),
+                    ema9=_opt_float(row.get("ema9")),
+                    is_forming=bool(is_forming),
+                    tick_size=tick_size,
+                    security_id=security_id,
+                )
             )
-        )
     return signals
 
 

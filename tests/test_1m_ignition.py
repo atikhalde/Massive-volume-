@@ -154,7 +154,10 @@ def test_1m_confirmed_setup_uses_ignition_high_as_buy_stop():
     assert conf[0].entry_price == pytest.approx(101.45)  # ignition HIGH = buy-stop
 
 
-def test_1m_aggressive_has_priority_over_confirmed_on_same_bar():
+def test_1m_both_modes_emit_independently_on_same_bar():
+    """Sequential suppression is NOT wanted for alerts: when both 1m modes qualify
+    on the ignition bar, BOTH signals must be emitted (aggressive = enter now,
+    confirmed = buy-stop setup) so neither alert is ever missed."""
     _df_ign, df_full, _coil, ctx = _make_1m_coil_session()
     sigs = scan_bars(
         df_full,
@@ -164,7 +167,28 @@ def test_1m_aggressive_has_priority_over_confirmed_on_same_bar():
         ignition_1m_confirmed=True,
     )
     tracks = [s.track for s in sigs if s.timestamp == IGN_TS]
-    assert tracks == ["ignition_1m_close"]
+    assert tracks == ["ignition_1m_close", "ignition_1m_confirm_high"]
+
+
+def test_1m_ignition_never_suppressed_by_original_track_same_bar():
+    """If an original track (Core here) also qualifies on the ignition bar, the
+    ignition alerts must STILL emit alongside it — never suppressed."""
+    df_ign, _df_full, _coil, ctx = _make_1m_coil_session()
+    df2 = df_ign.copy()
+    mask = df2["timestamp"] == pd.Timestamp(IGN_TS)
+    # Stronger ignition bar that also satisfies the original Core thresholds.
+    df2.loc[mask, ["open", "high", "low", "close"]] = [100.10, 102.00, 99.95, 101.85]
+    sigs = scan_bars(
+        df2,
+        StrategyConfig(),
+        daily_context=ctx,
+        ignition_1m_aggressive=True,
+        ignition_1m_confirmed=True,
+    )
+    tracks = [s.track for s in sigs if s.timestamp == IGN_TS]
+    assert "core_confirm_high" in tracks
+    assert "ignition_1m_close" in tracks
+    assert "ignition_1m_confirm_high" in tracks
 
 
 def _make_live_scanner(tmp_path: Path, df: pd.DataFrame, ctx: dict, **cfg_kw):
@@ -341,3 +365,21 @@ def test_workflow_1m_ignition_defaults_on():
     assert "github.event.inputs.ignition_1m_confirmed == '' && 'true'" in wf
     assert 'ARGS+=(--no-1m-ignition-aggressive)' in wf
     assert 'ARGS+=(--no-1m-ignition-confirmed)' in wf
+
+
+def test_live_aggressive_late_poll_still_fires_within_window(tmp_path: Path):
+    """A lagging Yahoo poll must not miss the ignition bar: with the follow bar
+    already completed (latest=10:46), the 10:45 ignition is inside the 3-bar
+    recent window and the aggressive alert still fires exactly once."""
+    _df_ign, df_full, _coil, ctx = _make_1m_coil_session()
+    scanner, _state = _make_live_scanner(
+        tmp_path, df_full, ctx, enable_1m_ignition_aggressive=True
+    )
+    fired: list = []
+    scanner._process_1m_symbol_bars("IGN1M", df_full, datetime(2026, 12, 31, 10, 47, 30), fired)
+    assert [s.track for s in fired] == ["ignition_1m_close"]
+    assert fired[0].timestamp == IGN_TS
+
+    fired2: list = []
+    scanner._process_1m_symbol_bars("IGN1M", df_full, datetime(2026, 12, 31, 10, 48, 30), fired2)
+    assert fired2 == []  # deduped — fires once only
